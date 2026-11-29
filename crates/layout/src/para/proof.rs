@@ -31,7 +31,8 @@ pub(super) fn lang_at(runs: &[ProofRun], off: usize) -> wordcraft_proof::ProofLa
 
 /// Spelling and grammar issues in a paragraph, in order: each word in its run's language
 /// ([`wordcraft_proof::check_text_with`]: what spelling skips, and grammar only with `grammar`),
-/// and none touching a run left unchecked.
+/// and none touching a run left unchecked. With `grammar`, an English paragraph also gets the
+/// findings of the host's own checker, when it has one ([`super::set_external_grammar`]).
 ///
 /// `list_item` (see [`is_list_item`]) turns off the capital-first-word grammar rule.
 pub fn paragraph_issues(
@@ -47,7 +48,11 @@ pub fn paragraph_issues(
     let text = proof_text(p);
     let spans: Vec<(std::ops::Range<usize>, wordcraft_proof::ProofLang)> = runs.iter().map(|r| (r.range.clone(), r.lang)).collect();
     let skipped = skipped_ranges(runs);
-    let issues = wordcraft_proof::check_text_with(&text, &spans, spelling, grammar, list_item);
+    let mut issues = wordcraft_proof::check_text_with(&text, &spans, spelling, grammar, list_item);
+    // An outside checker's findings (StarDocs 0019), for a paragraph written in English only.
+    if grammar && runs.iter().all(|r| r.lang.tag().to_string().starts_with("en")) {
+        issues = super::external::merge(&text, issues, |off| lang_at(runs, off));
+    }
     if skipped.is_empty() {
         return issues;
     }
