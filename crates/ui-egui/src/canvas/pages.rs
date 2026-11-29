@@ -27,6 +27,10 @@ pub(super) fn view_key(app: &WordApp, dim_body: bool, hidden: Option<&Pos>, hint
 /// comment selected or holding the caret.
 pub(super) fn host_comment_fill(app: &WordApp) -> Option<wordcraft_layout::display::CommentFill> {
     let m = super::geometry::host_margin_look(app)?;
+    // Hidden comments (StarDocs 0019) leave no trace on the page.
+    if app.comments_beside == crate::CommentsBeside::Hidden {
+        return None;
+    }
     let rgb = |c: egui::Color32| wordcraft_doc::Rgb(c.r(), c.g(), c.b());
     let active = if app.session.doc.comments.is_empty() { None } else { super::geometry::shown_comment(app) };
     Some(wordcraft_layout::display::CommentFill { fill: rgb(m.highlight), active, active_fill: rgb(m.highlight_active) })

@@ -76,10 +76,18 @@ pub(super) fn comments(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) {
                 ui.data_mut(|d| d.insert_temp(h_key, (ui.cursor().min.y - top).max(20.0)));
                 let drawn = egui::Rect::from_min_size(area.min, vec2(area.width(), (ui.cursor().min.y - top).max(20.0)));
                 app.canvas.pane_card_rects.push((u32::try_from(id).unwrap_or(0), drawn));
-                if hit.clicked()
+                // Anywhere on the card counts, its text, fields and buttons too (StarDocs 0019): they
+                // keep their own click, and the page shows this thread's text as well. A comment
+                // the click just deleted has nothing to show.
+                let anywhere = ui.rect_contains_pointer(drawn) && ui.input(|i| i.pointer.primary_clicked());
+                if (hit.clicked() || anywhere)
+                    && u32::try_from(id).is_ok_and(|i| app.session.doc.comments.contains_key(&i))
                     && let Some(a) = c.get("anchor").filter(|a| !a.is_null())
                 {
+                    // A card selected beside the page earlier would keep the highlight on its own text.
+                    crate::canvas::deselect_balloon(app);
                     let _ = app.run("caret.set", json!({"pos": a}));
+                    app.canvas.scroll_to_caret = true;
                 }
                 ui.add_space(look.card_gap);
             }

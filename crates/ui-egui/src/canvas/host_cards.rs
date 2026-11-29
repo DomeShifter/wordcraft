@@ -5,7 +5,9 @@
 //! caret is in) sits exactly level with its text and the others make way above and below it; it
 //! is the Comments pane's card, with its fields, Reply and Resolve. A window too narrow for the
 //! cards shows a comment icon at the page's edge per thread, and the clicked one's card over the
-//! page under its line.
+//! page under its line. A host can ask for those icons in any window
+//! ([`crate::CommentsBeside::Icons`], StarDocs 0019): then a thread's short card also opens
+//! while the pointer is on its icon or on that card.
 
 use std::collections::HashMap;
 
@@ -23,7 +25,7 @@ use crate::host_look::{CommentsLook, MarginLook};
 const CARD_GAP: f32 = 8.0;
 const FIRST_HEIGHT: f32 = 96.0;
 /// The comment icons of a narrow window.
-const ICON: f32 = 28.0;
+pub(super) const ICON: f32 = 28.0;
 
 /// One thread's card: its comment, where its text is on screen, and where the caret goes when
 /// it is clicked.
@@ -73,7 +75,8 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     let active = shown_comment(app).filter(|id| threads.iter().any(|t| t.id == *id));
     // Only the pages that have a thread count: with pages side by side the last page may be off
     // to the right, and then the cards beside the first are still the right thing (StarDocs 0017).
-    let wide = threads.iter().filter_map(|t| rects.get(t.page)).all(|pr| view.max.x - pr.max.x >= margin.card_width + margin.gap + 8.0);
+    let icons_only = app.comments_beside == crate::CommentsBeside::Icons;
+    let wide = !icons_only && threads.iter().filter_map(|t| rects.get(t.page)).all(|pr| view.max.x - pr.max.x >= margin.card_width + margin.gap + 8.0);
     let mut clicked: Option<usize> = None;
     if wide {
         let mut heights: HashMap<u32, f32> = ui.data(|d| d.get_temp(heights_key(app))).unwrap_or_default();
@@ -103,6 +106,12 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     } else {
         // Narrow: an icon per thread at the page's edge (inside its right margin when even the
         // icon has no room beside it), and the selected thread's card over the page.
+        // The thread whose card the pointer opened (icons only), and that card's place last
+        // frame: it stays open while the pointer is on the icon, the card or the gap between.
+        let hover_key = egui::Id::unique(("host_card_hover", app.session.document_id()));
+        let was: Option<(u32, Rect)> = ui.data(|d| d.get_temp(hover_key));
+        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
+        let mut hovered: Option<(usize, Rect)> = None;
         let mut last: Option<(usize, f32)> = None;
         for (i, t) in threads.iter().enumerate() {
             let Some(pr) = rects.get(t.page) else { continue };
@@ -121,13 +130,51 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
             let s = ICON * 0.7;
             crate::icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(s, s)), "comment", margin.icon_color, margin.icon_color);
             app.canvas.balloon_rects.push((t.id, r));
-            if resp.on_hover_text(tl!("Show comment")).clicked() {
+            if icons_only {
+                let kept = was.filter(|(id, c)| *id == t.id && pointer.is_some_and(|p| c.union(r).expand(4.0).contains(p)));
+                if resp.hovered() || (hovered.is_none() && kept.is_some()) {
+                    hovered = Some((i, r));
+                }
+                if resp.clicked() {
+                    clicked = Some(i);
+                }
+            } else if resp.on_hover_text(tl!("Show comment")).clicked() {
                 clicked = Some(i);
             }
         }
-        if let Some(t) = active.and_then(|a| threads.iter().find(|t| t.id == a)) {
+        // Beside its icon when the window has the room, else over the page under its line.
+        let place = |t: &Thread, icon: Option<Rect>| {
             let w = margin.card_width.min(view.width() - 16.0);
-            let at = pos2((view.max.x - w - 8.0).max(view.min.x + 8.0), t.bottom + 4.0);
+            match icon {
+                Some(r) if view.max.x - r.max.x >= w + 12.0 => (w, pos2(r.max.x + 4.0, t.top)),
+                _ => (w, pos2((view.max.x - w - 8.0).max(view.min.x + 8.0), t.bottom + 4.0)),
+            }
+        };
+        let icon_of = |app: &WordApp, id: u32| app.canvas.balloon_rects.iter().find(|(i, _)| *i == id).map(|(_, r)| *r).filter(|_| icons_only);
+        let mut open: Option<(u32, Rect)> = None;
+        if let Some((i, r)) = hovered
+            && let Some(t) = threads.get(i)
+            && active != Some(t.id)
+        {
+            let (w, at) = place(t, Some(r));
+            // Its height last frame, so the whole card takes the click.
+            let mut heights: HashMap<u32, f32> = was.filter(|(id, _)| *id == t.id).map(|(id, c)| (id, c.height())).into_iter().collect();
+            let m = MarginLook { card_width: w, ..margin.clone() };
+            if card(app, ui, &look, &m, &list, t.id, at, false, &mut heights) {
+                clicked = Some(i);
+            }
+            let h = heights.get(&t.id).copied().unwrap_or(FIRST_HEIGHT);
+            open = Some((t.id, Rect::from_min_size(at, vec2(w, h))));
+        }
+        ui.data_mut(|d| match open {
+            Some(o) => d.insert_temp(hover_key, o),
+            None => d.remove::<(u32, Rect)>(hover_key),
+        });
+        if icons_only && pointer.is_some() && open.map(|o| o.0) != was.map(|w| w.0) {
+            ui.ctx().request_repaint();
+        }
+        if let Some(t) = active.and_then(|a| threads.iter().find(|t| t.id == a)) {
+            let (w, at) = place(t, icon_of(app, t.id));
             let mut heights = HashMap::new();
             let m = MarginLook { card_width: w, ..margin.clone() };
             card(app, ui, &look, &m, &list, t.id, at, true, &mut heights);

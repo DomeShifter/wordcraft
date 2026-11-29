@@ -153,6 +153,7 @@ impl WordApp {
             host_chrome: super::HostChrome::default(),
             host_picture_menu: None,
             host_look: super::HostLook::default(),
+            comments_beside: super::CommentsBeside::default(),
             host_menu_paste: None,
             canvas,
             controls,
@@ -221,6 +222,19 @@ impl WordApp {
     /// WordCraft's own look back.
     pub fn set_host_look(&mut self, look: super::HostLook) {
         self.host_look = look;
+    }
+
+    /// How a host's comments show beside the page: cards, icons that open on hover, or not at
+    /// all (see [`super::CommentsBeside`], StarDocs 0019). Only a host with comment cards
+    /// ([`super::MarginLook`]) has them.
+    pub fn set_comments_beside(&mut self, show: super::CommentsBeside) {
+        self.comments_beside = show;
+    }
+
+    /// See [`WordApp::set_comments_beside`]; WordCraft itself turns `Hidden` into `Cards` when a
+    /// comment is added, so the new comment can be typed.
+    pub fn comments_beside(&self) -> super::CommentsBeside {
+        self.comments_beside
     }
 
     pub fn with_control(mut self, rx: std::sync::mpsc::Receiver<ControlRequest>) -> Self {

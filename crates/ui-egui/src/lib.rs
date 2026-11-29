@@ -109,7 +109,7 @@ pub use dialogs::dialogs_smart_art;
 pub use dialogs::dialogs_table_style;
 pub use dialogs::dialogs_templates;
 pub use file_dialogs::{FileDialogAnswer, FileDialogRequest, open_filters};
-pub use host_look::{ButtonLook, CommentsLook, DialogLook, HostLook, MarginLook};
+pub use host_look::{ButtonLook, CommentsBeside, CommentsLook, DialogLook, HostLook, MarginLook};
 
 mod app;
 mod clock;
@@ -815,6 +815,8 @@ pub struct WordApp {
     /// A host's look for the dialogs and the Comments pane ([`WordApp::set_host_look`],
     /// StarDocs 0008).
     pub(crate) host_look: HostLook,
+    /// How a host's comment cards show beside the page ([`WordApp::set_comments_beside`]).
+    pub(crate) comments_beside: CommentsBeside,
     /// A host's own menu Paste ([`WordApp::set_menu_paste`], StarDocs 0018).
     pub(crate) host_menu_paste: Option<MenuPaste>,
 }

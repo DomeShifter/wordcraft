@@ -107,7 +107,8 @@ pub(crate) fn host_margin(app: &WordApp) -> Option<&crate::host_look::MarginLook
         && s.prefs.markup.balloons != wordcraft_layout::display::BalloonMode::Inline
         && s.prefs.markup.comments
         && !s.doc.comments.is_empty()
-        && !v.comments_pane;
+        && !v.comments_pane
+        && app.comments_beside != crate::CommentsBeside::Hidden;
     host_margin_look(app).filter(|_| shown)
 }
 
@@ -198,7 +199,11 @@ pub fn geometry(app: &WordApp, l: &DocLayout, avail: egui::Vec2) -> Geometry {
     let markup = markup_width(app);
     // A host's comment cards get a column of their own beside every page, so side by side pages
     // keep the cards between them and never under the next page (StarDocs 0017).
-    let host_px = host_margin(app).map_or(0.0, |m| m.card_width + m.gap + 16.0);
+    // Icons alone (StarDocs 0019) need only their own width.
+    let host_px = host_margin(app).map_or(0.0, |m| match app.comments_beside {
+        crate::CommentsBeside::Icons => super::host_cards::ICON + 12.0,
+        _ => m.card_width + m.gap + 16.0,
+    });
     let maxw = l.pages.iter().map(|p| sane_dim(p.w, 1e5)).fold(0.0f32, f32::max).max(72.0) + markup;
     let maxh = l.pages.iter().map(|p| sane_dim(p.h, 20_000.0)).fold(0.0f32, f32::max).max(72.0);
     let web = v.mode != wordcraft_layout::ViewMode::Print;

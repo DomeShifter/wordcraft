@@ -106,6 +106,18 @@ pub struct MarginLook {
     pub icon_color: Color32,
 }
 
+/// How a host's comments show beside the page (StarDocs 0019): each thread's card (the
+/// default), only a comment icon at the page's edge whose card opens while the pointer is on it
+/// (or when it is clicked), or nothing at all: no cards, no icons and no fill behind the
+/// commented text. Adding a comment while they are hidden shows the cards again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommentsBeside {
+    #[default]
+    Cards,
+    Icons,
+    Hidden,
+}
+
 fn buttons_key() -> egui::Id {
     egui::Id::unique("wordcraft_host_buttons")
 }

@@ -102,6 +102,10 @@ impl WordApp {
             // as Google Docs does, so the Comments pane stays as it was.
             if self.host_look.comments.as_ref().is_some_and(|l| l.margin.is_some()) {
                 self.session.view.comments_pane = pane_before;
+                // Hidden comments come back for the new one, or its field would have nowhere to be.
+                if !pane_before && self.comments_beside == crate::CommentsBeside::Hidden {
+                    self.comments_beside = crate::CommentsBeside::Cards;
+                }
             }
         }
         // User proofing opens the persistent task pane; scripts keep structured results.
