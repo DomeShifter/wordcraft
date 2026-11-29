@@ -100,7 +100,14 @@ pub(super) fn english_from_host(text: &str, runs: &[ProofRun], opts: &Options, m
             if super::proof::lang_at(runs, r.start) != lang || ignored.contains(&word.to_lowercase()) {
                 continue;
             }
-            issues.push(Issue { start: r.start, end: r.end, kind: IssueKind::Spelling, message: "Possible spelling mistake".to_string(), suggestions: Vec::new(), lang });
+            issues.push(Issue {
+                start: r.start,
+                end: r.end,
+                kind: IssueKind::Spelling,
+                message: "Possible spelling mistake".to_string(),
+                suggestions: Vec::new(),
+                lang,
+            });
         }
     }
     issues.sort_by_key(|i| (i.start, i.end));
@@ -131,7 +138,11 @@ mod tests {
         let before = proof_generation();
         set_host_english(HostEnglish::Loading);
         assert_ne!(proof_generation(), before, "paragraphs are checked again");
-        assert_eq!(english_from_host(text, &runs, &opts, given.clone()), vec![grammar.clone(), craft(ProofLang::Pl)], "loading: no English spelling marks");
+        assert_eq!(
+            english_from_host(text, &runs, &opts, given.clone()),
+            vec![grammar.clone(), craft(ProofLang::Pl)],
+            "loading: no English spelling marks"
+        );
         assert!(suggest_in("teh", 3, ProofLang::EnGb).is_empty());
 
         set_host_english(HostEnglish::Ready(Arc::new(HostSpeller {
