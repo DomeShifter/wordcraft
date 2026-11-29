@@ -879,6 +879,6 @@ pub const CONTEXT_MENU_ITEMS: &str = "wordcraft.context_menu_items";
 /// Notes one right-click menu entry's place (see [`CONTEXT_MENU_ITEMS`]).
 pub(crate) fn note_context_item(ctx: &egui::Context, label: &str, rect: egui::Rect) {
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Vec<(String, egui::Rect)>>(egui::Id::new(CONTEXT_MENU_ITEMS)).push((label.to_string(), rect));
+        d.get_temp_mut_or_default::<Vec<(String, egui::Rect)>>(egui::Id::unique(CONTEXT_MENU_ITEMS)).push((label.to_string(), rect));
     });
 }
