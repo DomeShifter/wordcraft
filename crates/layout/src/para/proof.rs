@@ -53,6 +53,7 @@ pub fn paragraph_issues(
     if grammar && runs.iter().all(|r| r.lang.tag().to_string().starts_with("en")) {
         issues = super::external::merge(&text, issues, |off| lang_at(runs, off));
     }
+    let issues = super::host_spell::english_from_host(&text, runs, spelling, issues);
     if skipped.is_empty() {
         return issues;
     }
