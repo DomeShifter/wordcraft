@@ -67,7 +67,9 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     let item = |ui: &mut Ui, app: &mut WordApp, label: &str, id: &str, params: serde_json::Value| {
         let sc = crate::widgets::shortcut_text(app, id);
         let on = crate::widgets::enabled(app, id);
-        if ui.add_enabled(on, crate::rtl::menu_item(ui, tl!(label), &sc, 0.0)).clicked() {
+        let r = ui.add_enabled(on, crate::rtl::menu_item(ui, tl!(label), &sc, 0.0));
+        crate::note_context_item(ui.ctx(), label, r.rect);
+        if r.clicked() {
             let _ = app.run(id, params);
             ui.close();
         }
