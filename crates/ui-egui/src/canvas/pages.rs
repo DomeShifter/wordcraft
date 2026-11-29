@@ -267,6 +267,11 @@ pub(super) fn page_render_options(app: &WordApp, dim_body: bool) -> wordcraft_re
     opts.display.hide_ink = app.session.view.hide_ink || app.session.view.draw.replay;
     opts.display.revisions = app.session.prefs.markup.clone();
     opts.display.comment_fill = host_comment_fill(app);
+    // A host's hidden comments (StarDocs 0019) leave no fill behind their text either: without
+    // this the page fell back to WordCraft's own light purple.
+    if app.comments_beside == crate::CommentsBeside::Hidden && super::geometry::host_margin_look(app).is_some() {
+        opts.display.revisions.comments = false;
+    }
     opts.dark = dark_page(app);
     opts.dark_paper = wordcraft_render::DARK_PAPER;
     // A screen tint (View › Paper color) paints the page, unless the page is drawn dark.
