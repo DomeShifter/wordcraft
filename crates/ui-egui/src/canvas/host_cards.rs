@@ -167,7 +167,9 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
             open = Some((t.id, Rect::from_min_size(at, vec2(w, h))));
         }
         ui.data_mut(|d| match open {
-            Some(o) => d.insert_temp(hover_key, o),
+            Some(o) => {
+                d.insert_temp(hover_key, o);
+            }
             None => d.remove::<(u32, Rect)>(hover_key),
         });
         if icons_only && pointer.is_some() && open.map(|o| o.0) != was.map(|w| w.0) {
