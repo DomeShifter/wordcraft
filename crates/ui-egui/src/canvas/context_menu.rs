@@ -85,7 +85,10 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             ui.label(egui::RichText::new(tl!("(no suggestions)")).italics());
         }
         for sgt in sugg {
-            if ui.button(egui::RichText::new(&sgt).strong()).clicked() {
+            let r = ui.button(egui::RichText::new(&sgt).strong());
+            // A place for scripts to click, like the menu's other entries (StarDocs 0019).
+            crate::note_context_item(ui.ctx(), &format!("Suggestion: {sgt}"), r.rect);
+            if r.clicked() {
                 let _ = app.run("review.applySuggestion", json!({"text": sgt}));
                 ui.close();
             }
