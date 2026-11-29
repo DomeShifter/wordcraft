@@ -415,6 +415,7 @@ impl Ctx<'_> {
             hide_deleted: self.hide_deleted,
             sref: if self.fields.styleref.is_some() && styleref::has_styleref(p) { self.fields.styleref_key(p) } else { 0 },
             typing: self.opts.typing_word.filter(|t| t.rev == p.rev).map(|t| (t.start, t.end)),
+            grammar: if self.opts.proofing && self.opts.proof.grammar { para::external_stamp(p) } else { 0 },
         };
         (key, eq_number)
     }

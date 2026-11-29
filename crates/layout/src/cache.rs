@@ -27,6 +27,8 @@ pub(crate) struct Key {
     pub(crate) sref: u64,
     /// The word being typed in this paragraph, left without a spelling squiggle.
     pub(crate) typing: Option<(usize, usize)>,
+    /// The outside grammar findings this text was laid out with ([`crate::para::set_external_grammar`]).
+    pub(crate) grammar: u64,
 }
 
 /// Memoised paragraph layouts.

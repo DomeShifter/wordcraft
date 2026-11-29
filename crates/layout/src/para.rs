@@ -19,6 +19,7 @@ use crate::fields::{FIELD_SHADING, FieldCtx, field_code_text, field_text_on, ref
 mod bidi;
 mod builder;
 mod chars;
+mod external;
 mod grid;
 mod justify;
 mod lines;
@@ -35,6 +36,11 @@ pub(crate) use chars::{caps_char, push_caps};
 pub use chars::{draws_something, east_asian_substitute_face, reported_font_name, substitute_face};
 #[cfg(test)]
 pub(crate) use chars::{ligature_features, remap_range, thai_run_face};
+pub(crate) use external::stamp as external_stamp;
+pub use external::{
+    ExternalIssue, clear_external_grammar, external_grammar_enabled, external_grammar_generation, put_external_grammar, set_external_grammar,
+    take_external_grammar_requests,
+};
 pub use grid::{Exclusion, Grid, is_east_asian};
 #[cfg(test)]
 use lines::break_lines;
