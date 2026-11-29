@@ -714,7 +714,8 @@ fn proofing_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 y0: y,
                 x1: ctx.x + x1,
                 y1: y,
-                width: 0.8,
+                // Blue on white reads thinner than red at the same width, so grammar's wave is a touch heavier (Docs 77).
+                width: if *grammar { 1.1 } else { 0.8 },
                 color,
                 stroke: Stroke::Wave,
                 alpha: ctx.alpha,
