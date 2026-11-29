@@ -80,7 +80,10 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
-        ui.label(egui::RichText::new(issue_heading(&issue)).small().weak());
+        let heading = issue_heading(&issue);
+        let r = ui.label(egui::RichText::new(&heading).small().weak());
+        // A place for scripts to read the heading (StarDocs 0019, card 77 polish).
+        crate::note_context_item(ui.ctx(), &format!("Heading: {heading}"), r.rect);
         if sugg.is_empty() {
             ui.label(egui::RichText::new(tl!("(no suggestions)")).italics());
         }
