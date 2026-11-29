@@ -21,11 +21,11 @@ mod builder;
 mod chars;
 mod external;
 mod grid;
+pub mod host_spell;
 mod justify;
 mod lines;
 mod model;
 mod paragraph;
-pub mod host_spell;
 mod proof;
 mod tabs;
 
