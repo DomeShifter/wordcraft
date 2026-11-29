@@ -25,6 +25,7 @@ mod justify;
 mod lines;
 mod model;
 mod paragraph;
+pub mod host_spell;
 mod proof;
 mod tabs;
 

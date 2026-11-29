@@ -29,8 +29,11 @@ impl Session {
         let shown = (self.view.marks || self.prefs.marks.hidden, self.view.field_codes);
         // A dictionary or Language pack installed, removed or edited (in this document's window or
         // any other) proofs it again, open or parked.
-        // So does an answer from the host's own grammar checker (StarDocs 0019).
-        let rev = (self.rev, wordcraft_proof::dictionary_generation().wrapping_add(wordcraft_layout::para::external_grammar_generation()));
+        // So does an answer from the host's own grammar checker (StarDocs 0019), or its own dictionary.
+        let generation = wordcraft_proof::dictionary_generation()
+            .wrapping_add(wordcraft_layout::para::external_grammar_generation())
+            .wrapping_add(wordcraft_layout::para::host_spell::proof_generation());
+        let rev = (self.rev, generation);
         let (proofing, numeral) = (self.view.proofing, self.view.numeral);
         let fits = |e: &Option<LayoutEntry>| {
             e.as_ref().is_some_and(|(r, w, h, m, sp, _, pf, o, hd, n, t, sh)| {
