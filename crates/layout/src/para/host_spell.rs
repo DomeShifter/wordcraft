@@ -110,7 +110,9 @@ pub(super) fn english_from_host(text: &str, runs: &[ProofRun], opts: &Options, m
             });
         }
     }
-    issues.sort_by_key(|i| (i.start, i.end));
+    // A word marked for both ("teh" opening a sentence is misspelt and uncapitalised) offers its
+    // spelling first, as the built-in checker does: the right-click menu takes the first issue.
+    issues.sort_by_key(|i| (i.start, i.end, i.kind != IssueKind::Spelling));
     issues
 }
 
@@ -156,6 +158,11 @@ mod tests {
         assert_eq!(marks, vec![(0, 3, spelling, ProofLang::Pl), (0, 3, spelling, en), (4, 10, IssueKind::Grammar, en), (11, 15, spelling, en)]);
         assert_eq!(found.len(), 4, "{found:?}");
         assert_eq!(suggest_in("teh", 3, ProofLang::EnGb), vec!["the".to_string()]);
+        // "teh" opening a sentence is also a capitalisation issue: its spelling one comes first.
+        let capital = Issue { start: 0, end: 3, kind: IssueKind::Grammar, ..grammar.clone() };
+        let found = english_from_host(text, &runs, &opts, vec![capital]);
+        let kinds: Vec<(usize, IssueKind)> = found.iter().map(|i| (i.start, i.kind)).collect();
+        assert_eq!(kinds, vec![(0, spelling), (0, IssueKind::Grammar), (11, spelling)], "spelling first on the same word");
 
         ignore_word("Wrld");
         let found = english_from_host(text, &runs, &opts, Vec::new());
