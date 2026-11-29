@@ -36,6 +36,8 @@ struct Store {
     known: HashMap<u64, (u64, Vec<ExternalIssue>)>,
     asked: HashSet<u64>,
     pending: Vec<String>,
+    /// (flagged text, message) pairs the user chose to ignore this session (right-click > Ignore).
+    ignored: HashSet<(String, String)>,
 }
 
 fn store() -> MutexGuard<'static, Store> {
@@ -100,6 +102,28 @@ pub fn put_external_grammar(text: &str, issues: Vec<ExternalIssue>) {
     s.known.insert(k, (stamp, issues));
 }
 
+/// Hides every grammar finding (the host's or a built-in rule's) that flags exactly `flagged`
+/// with `message`, for the rest of this session, as Word's "Ignore". Paragraphs with findings are
+/// laid out again (their stamps move to the new generation).
+pub fn ignore_external_grammar(flagged: &str, message: &str) {
+    let mut s = store();
+    if flagged.is_empty() || !s.ignored.insert((flagged.to_string(), message.to_string())) {
+        return;
+    }
+    s.generation = s.generation.wrapping_add(1);
+    let g = s.generation;
+    for (stamp, issues) in s.known.values_mut() {
+        if !issues.is_empty() {
+            *stamp = g;
+        }
+    }
+}
+
+/// Whether a grammar finding on `text[start..end]` with `message` was ignored this session.
+fn is_ignored(s: &Store, text: &str, start: usize, end: usize, message: &str) -> bool {
+    !s.ignored.is_empty() && text.get(start..end).is_some_and(|f| s.ignored.contains(&(f.to_string(), message.to_string())))
+}
+
 /// Forgets every answer and everything waiting (the checker's rules or dialect changed).
 pub fn clear_external_grammar() {
     let mut s = store();
@@ -127,7 +151,7 @@ pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
     }
     let k = key(text);
     if let Some((_, issues)) = s.known.get(&k) {
-        return issues.clone();
+        return issues.iter().filter(|i| !is_ignored(&s, text, i.start, i.end, &i.message)).cloned().collect();
     }
     if s.pending.len() < MAX_PENDING && s.asked.insert(k) {
         s.pending.push(text.to_string());
@@ -142,6 +166,12 @@ pub(super) fn merge(
     mut own: Vec<wordcraft_proof::Issue>,
     lang: impl Fn(usize) -> wordcraft_proof::ProofLang,
 ) -> Vec<wordcraft_proof::Issue> {
+    {
+        let s = store();
+        if !s.ignored.is_empty() {
+            own.retain(|i| i.kind != wordcraft_proof::IssueKind::Grammar || !is_ignored(&s, text, i.start, i.end, &i.message));
+        }
+    }
     let found = lookup(text);
     if found.is_empty() {
         return own;
@@ -203,6 +233,20 @@ mod tests {
         assert_ne!(external_grammar_generation(), before);
         assert_eq!(lookup("We was here."), vec![issue(3, 6)]);
         assert!(take_external_grammar_requests(10).is_empty(), "a known text is not asked again");
+        set_external_grammar(false);
+    }
+
+    #[test]
+    fn an_ignored_finding_is_hidden_for_the_session() {
+        let _t = turn();
+        set_external_grammar(true);
+        let text = "They was late.";
+        put_external_grammar(text, vec![issue(5, 8)]);
+        assert_eq!(lookup(text).len(), 1);
+        let before = external_grammar_generation();
+        ignore_external_grammar("was", "m");
+        assert_ne!(external_grammar_generation(), before, "paragraphs are laid out again");
+        assert!(lookup(text).is_empty());
         set_external_grammar(false);
     }
 

@@ -121,6 +121,18 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"ignored": w}))
         })
         .pure(),
+        CommandSpec::new("review.ignoreGrammar", "Ignore", "Review › Proofing", |s, _v| {
+            // The grammar finding under the caret, hidden for this session only (Word's Ignore).
+            let Some((a, b, i)) = issue_at(s, &s.sel.focus.clone()) else { return Ok(Value::Null) };
+            if i.kind != wordcraft_proof::IssueKind::Grammar {
+                return Ok(Value::Null);
+            }
+            let flagged = s.doc.para_at(&a).and_then(|p| p.text.get(a.off..b.off).map(str::to_string)).unwrap_or_default();
+            wordcraft_layout::para::ignore_external_grammar(&flagged, &i.message);
+            s.relayout();
+            Ok(json!({"ignored": flagged, "message": i.message}))
+        })
+        .pure(),
         CommandSpec::new("review.applySuggestion", "Change", "Review › Proofing", |s, v| {
             let text = p::req_str(v, "text")?.to_string();
             let at = s.sel.focus.clone();

@@ -96,6 +96,8 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         if issue.get("kind").and_then(|k| k.as_str()) == Some("spelling") {
             item(ui, app, "Ignore All", "review.ignoreAll", json!({}));
             item(ui, app, "Add to Dictionary", "review.addToDictionary", json!({}));
+        } else {
+            item(ui, app, "Ignore", "review.ignoreGrammar", json!({}));
         }
         ui.separator();
     }

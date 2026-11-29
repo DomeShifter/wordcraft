@@ -707,7 +707,8 @@ fn proofing_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 continue;
             }
             let y = ctx.base + 2.5;
-            let color = if *grammar { Rgb(0x2B, 0x57, 0xC0) } else { Rgb(0xE0, 0x24, 0x24) };
+            // Grammar: a soft blue wave, told apart from spelling's red one by colour (Docs 77).
+            let color = if *grammar { Rgb(0x4A, 0x86, 0xE8) } else { Rgb(0xE0, 0x24, 0x24) };
             out.push(Draw::Line {
                 x0: ctx.x + x0,
                 y0: y,
@@ -715,7 +716,7 @@ fn proofing_marks(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 y1: y,
                 width: 0.8,
                 color,
-                stroke: if *grammar { Stroke::Double } else { Stroke::Wave },
+                stroke: Stroke::Wave,
                 alpha: ctx.alpha,
                 text_bg: None,
             });
