@@ -820,6 +820,9 @@ pub struct WordApp {
     /// The host draws the Comments pane itself, in its own side panel ([`WordApp::set_comments_hosted`],
     /// StarDocs 0020): the docked pane stays away.
     pub(crate) comments_hosted: bool,
+    /// The host's colour for a person (StarDocs: one colour per account), used by comment
+    /// avatars; `None` keeps the host look's button fill ([`WordApp::set_person_colour`]).
+    pub(crate) person_colour: Option<fn(&str) -> egui::Color32>,
     /// A host's own menu Paste ([`WordApp::set_menu_paste`], StarDocs 0018).
     pub(crate) host_menu_paste: Option<MenuPaste>,
 }

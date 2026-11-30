@@ -184,7 +184,7 @@ pub(crate) fn header(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, c: &Va
     let when = u32::try_from(id).ok().and_then(|i| app.session.doc.comments.get(&i)).map(crate::local_time::comment_time).unwrap_or_default();
     let hover = look.icon_color.gamma_multiply(0.1);
     ui.horizontal(|ui| {
-        avatar(ui, &author, look.buttons.fill);
+        avatar(ui, &author, app.author_avatar_colour(&author, look.buttons.fill));
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -223,4 +223,22 @@ fn avatar(ui: &mut Ui, author: &str, fill: Color32) {
     ui.painter().circle_filled(rect.center(), AVATAR / 2.0, fill);
     let initial: String = author.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, egui::FontId::proportional(15.0), Color32::WHITE);
+}
+
+#[cfg(test)]
+mod person_colour_tests {
+    use super::*;
+
+    fn red(_: &str) -> Color32 {
+        Color32::from_rgb(0xD9, 0x30, 0x25)
+    }
+
+    #[test]
+    fn comment_avatar_takes_the_hosts_person_colour() {
+        let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        let blue = Color32::from_rgb(0x0B, 0x57, 0xD0);
+        assert_eq!(app.author_avatar_colour("Ada", blue), blue);
+        app.set_person_colour(red);
+        assert_eq!(app.author_avatar_colour("Ada", blue), red("Ada"));
+    }
 }

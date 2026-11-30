@@ -155,6 +155,7 @@ impl WordApp {
             host_look: super::HostLook::default(),
             comments_beside: super::CommentsBeside::default(),
             comments_hosted: false,
+            person_colour: None,
             host_menu_paste: None,
             canvas,
             controls,
@@ -229,6 +230,17 @@ impl WordApp {
     /// docked pane is not drawn, and the host calls [`WordApp::comments_body`] inside its panel.
     pub fn set_comments_hosted(&mut self, hosted: bool) {
         self.comments_hosted = hosted;
+    }
+
+    /// A host that gives each person one colour says how to find it from a comment's author:
+    /// comment avatars take it instead of the host look's button fill.
+    pub fn set_person_colour(&mut self, colour: fn(&str) -> egui::Color32) {
+        self.person_colour = Some(colour);
+    }
+
+    /// The avatar colour of a comment's author: the host's person colour, else `fallback`.
+    pub fn author_avatar_colour(&self, author: &str, fallback: egui::Color32) -> egui::Color32 {
+        self.person_colour.map_or(fallback, |f| f(author))
     }
 
     /// The Comments pane's content without its header (the host's panel has one): the All / Open /
