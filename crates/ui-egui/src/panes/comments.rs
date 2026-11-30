@@ -1,6 +1,6 @@
 mod host;
 
-pub(crate) use host::{card as host_card, header as host_card_header};
+pub(crate) use host::{body as host_body, card as host_card, header as host_card_header};
 
 use super::{BTreeMap, StoryRef, Stroke, Tokens, Ui, Value, WordApp, json, regular, semibold};
 

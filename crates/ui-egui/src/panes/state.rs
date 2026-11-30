@@ -49,7 +49,7 @@ pub fn open(app: &WordApp) -> Vec<Pane> {
         (Pane::FormatShape, v.format_shape_pane),
         (Pane::RestrictEditing, app.restrict.open),
         (Pane::Proofing, app.spelling_review.is_some()),
-        (Pane::Comments, v.comments_pane),
+        (Pane::Comments, v.comments_pane && !app.comments_hosted),
     ]
     .into_iter()
     .filter_map(|(pane, shown)| shown.then_some(pane))

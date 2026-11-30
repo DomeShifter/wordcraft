@@ -154,6 +154,7 @@ impl WordApp {
             host_picture_menu: None,
             host_look: super::HostLook::default(),
             comments_beside: super::CommentsBeside::default(),
+            comments_hosted: false,
             host_menu_paste: None,
             canvas,
             controls,
@@ -222,6 +223,20 @@ impl WordApp {
     /// WordCraft's own look back.
     pub fn set_host_look(&mut self, look: super::HostLook) {
         self.host_look = look;
+    }
+
+    /// A host that shows the Comments pane in its own side panel (StarDocs 0020) says so: the
+    /// docked pane is not drawn, and the host calls [`WordApp::comments_body`] inside its panel.
+    pub fn set_comments_hosted(&mut self, hosted: bool) {
+        self.comments_hosted = hosted;
+    }
+
+    /// The Comments pane's content without its header (the host's panel has one): the All / Open /
+    /// Resolved filter and the thread cards, under the host's [`CommentsLook`]. Returns false and
+    /// draws nothing when there is no thread, so the host can show its own empty state.
+    pub fn comments_body(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(look) = self.host_look.comments.clone() else { return false };
+        crate::panes::host_body(self, ui, &look)
     }
 
     /// How a host's comments show beside the page: cards, icons that open on hover, or not at

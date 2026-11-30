@@ -817,6 +817,9 @@ pub struct WordApp {
     pub(crate) host_look: HostLook,
     /// How a host's comment cards show beside the page ([`WordApp::set_comments_beside`]).
     pub(crate) comments_beside: CommentsBeside,
+    /// The host draws the Comments pane itself, in its own side panel ([`WordApp::set_comments_hosted`],
+    /// StarDocs 0020): the docked pane stays away.
+    pub(crate) comments_hosted: bool,
     /// A host's own menu Paste ([`WordApp::set_menu_paste`], StarDocs 0018).
     pub(crate) host_menu_paste: Option<MenuPaste>,
 }

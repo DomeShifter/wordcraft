@@ -30,16 +30,26 @@ pub(super) fn comments(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) {
         });
     });
     ui.add_space(8.0);
+    if !body(app, ui, look) {
+        empty_hint(ui, look);
+    }
+}
+
+fn empty_hint(ui: &mut Ui, look: &CommentsLook) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(32.0);
+        ui.label(RichText::new(tl!("No comments yet")).font(look.author_font.clone()).color(look.author_color));
+        ui.add_space(4.0);
+        ui.label(RichText::new(tl!("Select some text, then click + to add a comment.")).font(look.meta_font.clone()).color(look.meta_color));
+    });
+}
+
+/// The filter and the thread cards, without the header; false (nothing drawn) when no thread exists.
+pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool {
     let list: Vec<Value> = app.session.run("review.comments", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let is_root = |c: &Value| c.get("parent").is_none_or(Value::is_null);
     if !list.iter().any(is_root) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(32.0);
-            ui.label(RichText::new(tl!("No comments yet")).font(look.author_font.clone()).color(look.author_color));
-            ui.add_space(4.0);
-            ui.label(RichText::new(tl!("Select some text, then click + to add a comment.")).font(look.meta_font.clone()).color(look.meta_color));
-        });
-        return;
+        return false;
     }
     // Show all / only open / only resolved threads (kept per document while it is open).
     let filter_key = egui::Id::unique(("host_comment_filter", app.session.document_id()));
@@ -93,6 +103,7 @@ pub(super) fn comments(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) {
             }
         });
     });
+    true
 }
 
 /// One thread: the comment, its replies, and the reply box (or Comment / Cancel on a new one),
