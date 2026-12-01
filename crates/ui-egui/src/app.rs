@@ -152,6 +152,7 @@ impl WordApp {
             print_document: None,
             host_chrome: super::HostChrome::default(),
             host_picture_menu: None,
+            host_menu_look: None,
             host_look: super::HostLook::default(),
             comments_beside: super::CommentsBeside::default(),
             comments_hosted: false,
@@ -209,6 +210,12 @@ impl WordApp {
     /// WordCraft's back.
     pub fn set_picture_menu(&mut self, menu: Option<super::PictureMenu>) {
         self.host_picture_menu = menu;
+    }
+
+    /// A host draws every row of the page's right-click menus with its own look (see
+    /// [`super::MenuLook`]); `None` puts WordCraft's rows back.
+    pub fn set_menu_look(&mut self, look: Option<super::MenuLook>) {
+        self.host_menu_look = look;
     }
 
     /// A host with its own clipboard rules (a browser page can't read the clipboard on plain

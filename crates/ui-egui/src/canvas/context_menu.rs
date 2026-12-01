@@ -8,8 +8,45 @@ pub(super) fn context_suggestions(app: &mut WordApp) {
 }
 
 /// Right-click inside an equation: its structures' actions, display and conversion.
+/// A divider: the host's (StarDocs 0021) or egui's.
+fn sep(app: &WordApp, ui: &mut Ui) {
+    match app.host_menu_look {
+        Some(look) => (look.sep)(ui),
+        None => {
+            ui.separator();
+        }
+    }
+}
+
+/// A plain button row (no shortcut): the host's (StarDocs 0021) or egui's.
+fn plain_row(app: &WordApp, ui: &mut Ui, label: &str) -> egui::Response {
+    match app.host_menu_look {
+        Some(look) => ui.add((look.row)(label, "")),
+        None => ui.button(label),
+    }
+}
+
+/// A row opening a submenu: the host's rows inside it too (StarDocs 0021), or egui's.
+fn sub(app: &mut WordApp, ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui, &mut WordApp)) {
+    match app.host_menu_look {
+        Some(look) => {
+            let (r, _) = egui::containers::menu::SubMenuButton::from_button((look.sub)(label)).ui(ui, |ui| {
+                (look.style)(ui);
+                add(ui, app)
+            });
+            crate::note_context_item(ui.ctx(), label, r.rect);
+        }
+        None => {
+            ui.menu_button(label, |ui| add(ui, app));
+        }
+    }
+}
+
 fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
-    ui.set_min_width(260.0);
+    match app.host_menu_look {
+        Some(look) => (look.style)(ui),
+        None => ui.set_min_width(260.0),
+    }
     let acts = app.session.run("equation.structureActions", &json!({})).ok().and_then(|v| v.get("actions").cloned()).unwrap_or_default();
     let mut last_level = None;
     for a in acts.as_array().into_iter().flatten() {
@@ -19,17 +56,17 @@ fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
             continue;
         };
         if last_level.is_some_and(|l| l != level) {
-            ui.separator();
+            sep(app, ui);
         }
         last_level = Some(level);
-        if ui.button(tl!(label)).clicked() {
+        if plain_row(app, ui, tl!(label)).clicked() {
             let _ = app.run("equation.structure", json!({"action": action, "level": level}));
             app.canvas.want_focus = true;
             ui.close();
         }
     }
     if last_level.is_some() {
-        ui.separator();
+        sep(app, ui);
     }
     let display = app.session.run("equation.get", &json!({})).ok().and_then(|v| v.get("display").and_then(|d| d.as_bool())).unwrap_or(false);
     let items: [(&str, &str, serde_json::Value); 5] = [
@@ -40,7 +77,7 @@ fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
         ("Close Equation", "equation.exit", json!({})),
     ];
     for (label, id, params) in items {
-        if ui.button(tl!(label)).clicked() {
+        if plain_row(app, ui, tl!(label)).clicked() {
             let _ = app.run(id, params);
             app.canvas.want_focus = true;
             ui.close();
@@ -63,11 +100,17 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     if app.session.math.is_some() {
         return equation_menu(app, ui);
     }
-    ui.set_min_width(220.0);
+    match app.host_menu_look {
+        Some(look) => (look.style)(ui),
+        None => ui.set_min_width(220.0),
+    }
     let item = |ui: &mut Ui, app: &mut WordApp, label: &str, id: &str, params: serde_json::Value| {
         let sc = crate::widgets::shortcut_text(app, id);
         let on = crate::widgets::enabled(app, id);
-        let r = ui.add_enabled(on, crate::rtl::menu_item(ui, tl!(label), &sc, 0.0));
+        let r = match app.host_menu_look {
+            Some(look) => ui.add_enabled(on, (look.row)(tl!(label), &sc)),
+            None => ui.add_enabled(on, crate::rtl::menu_item(ui, tl!(label), &sc, 0.0)),
+        };
         crate::note_context_item(ui.ctx(), label, r.rect);
         if r.clicked() {
             let _ = app.run(id, params);
@@ -88,7 +131,10 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             ui.label(egui::RichText::new(tl!("(no suggestions)")).italics());
         }
         for sgt in sugg {
-            let r = ui.button(egui::RichText::new(&sgt).strong());
+            let r = match app.host_menu_look {
+                Some(look) => ui.add((look.row)(&sgt, "")),
+                None => ui.button(egui::RichText::new(&sgt).strong()),
+            };
             // A place for scripts to click, like the menu's other entries (StarDocs 0019).
             crate::note_context_item(ui.ctx(), &format!("Suggestion: {sgt}"), r.rect);
             if r.clicked() {
@@ -102,7 +148,7 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         } else {
             item(ui, app, "Ignore", "review.ignoreGrammar", json!({}));
         }
-        ui.separator();
+        sep(app, ui);
     }
     item(ui, app, "Cut", "edit.cut", json!({}));
     item(ui, app, "Copy", "edit.copy", json!({}));
@@ -112,12 +158,12 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     item(ui, app, "Keep Text Only", "edit.pasteText", json!({}));
     item(ui, app, "Merge Formatting", "edit.pasteMerge", json!({}));
     item(ui, app, "Paste Special…", "edit.pasteSpecial", json!({}));
-    ui.separator();
+    sep(app, ui);
     if let Some(syn) = app.canvas.context_synonyms.clone().and_then(|v| v.as_array().cloned()).filter(|a| !a.is_empty()) {
-        ui.menu_button(tl!("Synonyms"), |ui| {
+        sub(app, ui, tl!("Synonyms"), |ui, app| {
             crate::rtl::root(ui, |ui| {
                 for w in syn.iter().filter_map(|x| x.as_str()) {
-                    if ui.button(w).clicked() {
+                    if plain_row(app, ui, w).clicked() {
                         let _ = app.run("select.word", json!({}));
                         let (a, b) = app.session.sel.ordered();
                         let trimmed = app.session.doc.para_at(&a).and_then(|p| p.text.get(a.off..b.off)).map(|t| t.trim_end().len()).unwrap_or(0);
@@ -135,13 +181,13 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     item(ui, app, "Link…", "ui.dialog", json!({"name": "link"}));
     item(ui, app, "New Comment", "review.newComment", json!({}));
     if !wordcraft_engine::cmd::fields::selected(&app.session).is_empty() {
-        ui.separator();
+        sep(app, ui);
         item(ui, app, tl!("Update Field"), "references.updateFields", json!({}));
         item(ui, app, tl!("Edit Field…"), "fields.setCode", json!({}));
         item(ui, app, tl!("Toggle Field Codes"), "fields.toggleCode", json!({}));
     } else if wordcraft_engine::cmd::references::caret_in_toc(&app.session) {
         // The TOC field sits in the table's heading; its entries are plain paragraphs.
-        ui.separator();
+        sep(app, ui);
         item(ui, app, tl!("Update Field"), "references.updateToc", json!({}));
         item(ui, app, tl!("Remove Table of Contents"), "references.removeToc", json!({}));
     }
@@ -155,7 +201,7 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         item(ui, app, "View Alt Text…", "view.altTextPane", json!({"value": true}));
     }
     if picture || object {
-        ui.separator();
+        sep(app, ui);
     }
     if let Some(menu) = host_menu {
         menu(app, ui);
@@ -175,7 +221,7 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         item(ui, app, "Insert Caption…", "references.caption", json!({}));
     }
     if object && host_menu.is_none() {
-        ui.menu_button(tl!("Wrap Text"), |ui| crate::ribbon::wrap_text_items(ui, app));
+        sub(app, ui, tl!("Wrap Text"), |ui, app| crate::ribbon::wrap_text_items(ui, app));
     }
     if crate::widgets::enabled(app, "shape.fill") {
         item(ui, app, "Format Shape…", "view.formatShapePane", json!({"value": true}));
@@ -183,8 +229,8 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     if app.session.sel.focus.path.cell().is_some() {
         // The table's items follow what is selected, as in Word (2019, Windows).
         let pick = table_pick(&app.session);
-        ui.separator();
-        ui.menu_button(tl!("Insert"), |ui| {
+        sep(app, ui);
+        sub(app, ui, tl!("Insert"), |ui, app| {
             crate::rtl::root(ui, |ui| {
                 item(ui, app, "Insert Columns to the Left", "table.insertColumnLeft", json!({}));
                 item(ui, app, "Insert Columns to the Right", "table.insertColumnRight", json!({}));
@@ -194,7 +240,7 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         });
         // Every Delete is there whatever is selected, as on Word's Delete button: with the caret
         // in a cell, Delete Table is how the table goes (#1198).
-        ui.menu_button(tl!("Delete"), |ui| {
+        sub(app, ui, tl!("Delete"), |ui, app| {
             item(ui, app, "Delete Cells", "table.deleteCells", json!({}));
             item(ui, app, "Delete Columns", "table.deleteColumn", json!({}));
             item(ui, app, "Delete Rows", "table.deleteRow", json!({}));
@@ -211,7 +257,7 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             item(ui, app, "Distribute Columns", "table.distributeColumns", json!({}));
         }
         if pick == TablePick::Table {
-            ui.menu_button(tl!("AutoFit"), |ui| {
+            sub(app, ui, tl!("AutoFit"), |ui, app| {
                 crate::rtl::root(ui, |ui| {
                     item(ui, app, "AutoFit Contents", "table.autofit", json!({"mode": "contents"}));
                     item(ui, app, "AutoFit Window", "table.autofit", json!({"mode": "window"}));

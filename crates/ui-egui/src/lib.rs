@@ -812,6 +812,8 @@ pub struct WordApp {
     /// A host's own items for a selected picture in the page's right-click menu
     /// ([`WordApp::set_picture_menu`], StarDocs 0007).
     pub(crate) host_picture_menu: Option<PictureMenu>,
+    /// A host's rows for the page's right-click menus ([`WordApp::set_menu_look`], StarDocs 0021).
+    pub(crate) host_menu_look: Option<MenuLook>,
     /// A host's look for the dialogs and the Comments pane ([`WordApp::set_host_look`],
     /// StarDocs 0008).
     pub(crate) host_look: HostLook,
@@ -829,6 +831,21 @@ pub struct WordApp {
 
 /// Draws a host's items for a selected picture into the page's right-click menu.
 pub type PictureMenu = fn(&mut WordApp, &mut egui::Ui);
+
+/// How a host draws the page's right-click menus (text, table, link, spelling, equation and the
+/// host's own picture items) with its own rows, so they look like the rest of its menus
+/// (StarDocs 0021, widening 0007). WordCraft still decides what is in them.
+#[derive(Clone, Copy)]
+pub struct MenuLook {
+    /// Called first thing in every right-click menu and submenu (spacing, hover, width).
+    pub style: fn(&mut egui::Ui),
+    /// One item: its label and its shortcut (empty for none).
+    pub row: fn(&str, &str) -> egui::Button<'static>,
+    /// A row that opens a submenu.
+    pub sub: fn(&str) -> egui::Button<'static>,
+    /// A divider between groups of items.
+    pub sep: fn(&mut egui::Ui),
+}
 
 /// A host's menu Paste: called for `edit.paste` without text (the ribbon, menus and right-click
 /// Paste; Ctrl+V always brings its text). `Some` when the host handled it (pasted, or asked for

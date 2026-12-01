@@ -213,6 +213,7 @@ impl WordApp {
             print_document: _,
             host_chrome: _,
             host_picture_menu: _,
+            host_menu_look: _,
             host_menu_paste: _,
             host_look: _,
             comments_beside: _,
