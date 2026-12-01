@@ -91,13 +91,21 @@ impl SpellingForm {
 /// The shared task-pane host supplies the title, menu, Close button, docking and keyboard routing.
 pub fn show(app: &mut WordApp, ui: &mut Ui) {
     let Some(mut form) = app.spelling_review.take() else { return };
-    egui::Frame::NONE.inner_margin(egui::Margin { left: 4, right: 16, top: 0, bottom: 0 }).show(ui, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| body(app, ui, &mut form));
+    // A host look (StarDocs) gives the actions its own buttons instead of WordCraft's links.
+    let buttons = app.host_look.dialog.as_ref().map(|d| d.buttons.clone());
+    crate::host_look::with_buttons(&ui.ctx().clone(), buttons.as_ref(), || {
+        egui::Frame::NONE.inner_margin(egui::Margin { left: 4, right: 16, top: 0, bottom: 0 }).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| body(app, ui, &mut form));
+        });
     });
     app.spelling_review = Some(form);
 }
 
 fn action_link(ui: &mut Ui, text: &str) -> bool {
+    if let Some(b) = crate::host_look::buttons(ui.ctx()) {
+        ui.add_space(2.0);
+        return crate::host_look::pill(ui, &b, tl!(text), false).clicked();
+    }
     ui.add(egui::Button::new(egui::RichText::new(tl!(text)).color(Tokens::get(ui.ctx()).text).underline()).frame(false)).clicked()
 }
 
@@ -235,7 +243,7 @@ fn body(app: &mut WordApp, ui: &mut Ui, form: &mut SpellingForm) {
         ui.add_space(8.0);
         let label = ui.label(tl!("Change to:"));
         ui.add(egui::TextEdit::singleline(&mut form.replacement).char_limit(1024)).labelled_by(label.id);
-        if ui.button(tl!("Change")).clicked() {
+        if crate::host_look::text_button(ui, tl!("Change")).clicked() {
             form.act(app, Some("review.applySuggestion"));
         }
     }
