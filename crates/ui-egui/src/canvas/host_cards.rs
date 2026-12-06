@@ -190,6 +190,9 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     }
 }
 
+/// Rows of a comment an unselected card shows before "Show more".
+const CARD_ROWS: usize = 3;
+
 /// One thread's card at `at`: the Comments pane's card when `selected`, else a short one
 /// (author, time, the text's first lines, how many replies) that selects the thread when
 /// clicked. Notes its height in `heights`; true when clicked.
@@ -217,6 +220,15 @@ fn card(
     );
     if selected {
         crate::panes::host_card(app, &mut child, look, margin.active_card, c, &replies);
+        // "Show less" under a card whose text would be cut when it is not selected.
+        let text = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let job = egui::text::LayoutJob::simple(text, look.text_font.clone(), look.author_color, margin.card_width);
+        if child.fonts_mut(|f| f.layout_job(job).rows.len()) > CARD_ROWS {
+            let less = child.add(egui::Label::new(egui::RichText::new(tl!("Show less")).font(look.meta_font.clone()).color(look.buttons.fill).underline()).sense(Sense::click()));
+            if less.clicked() {
+                crate::canvas::deselect_balloon(app);
+            }
+        }
     } else {
         let resolved = c.get("resolved").and_then(Value::as_bool).unwrap_or(false);
         look.card.show(&mut child, |ui| {
@@ -225,8 +237,18 @@ fn card(
             ui.add_space(4.0);
             let text = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
             let mut job = egui::text::LayoutJob::simple(text, look.text_font.clone(), look.author_color, ui.available_width());
-            job.wrap.max_rows = 3;
-            ui.label(job);
+            // The full text's rows decide whether it is cut: only then is there more to show.
+            let mut full = job.clone();
+            full.wrap.max_rows = usize::MAX;
+            let cut = ui.fonts_mut(|f| f.layout_job(full).rows.len()) > CARD_ROWS;
+            job.wrap.max_rows = CARD_ROWS;
+            // Not selectable: a selectable label takes the click, so only the avatar (which takes none)
+            // opened the card (#282).
+            ui.add(egui::Label::new(job).selectable(false));
+            if cut {
+                // A look-alike link: the click lands on the card, which selects it and shows all of it.
+                ui.add(egui::Label::new(egui::RichText::new(tl!("Show more")).font(look.meta_font.clone()).color(look.buttons.fill).underline()).selectable(false));
+            }
             if !replies.is_empty() {
                 ui.add_space(4.0);
                 let n = replies.len();
