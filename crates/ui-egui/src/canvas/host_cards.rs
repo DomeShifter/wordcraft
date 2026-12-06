@@ -76,7 +76,10 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     // Only the pages that have a thread count: with pages side by side the last page may be off
     // to the right, and then the cards beside the first are still the right thing (StarDocs 0017).
     let icons_only = app.comments_beside == crate::CommentsBeside::Icons;
-    let wide = !icons_only && threads.iter().filter_map(|t| rects.get(t.page)).all(|pr| view.max.x - pr.max.x >= margin.card_width + margin.gap + 8.0);
+    // Expanded always shows the cards: `geometry` reserves their column beside every page (the
+    // window scrolls sideways when it is too narrow), so there is no "no room" case to fall back
+    // from (card 282: Expanded showed icons only whenever the page sat near the window's edge).
+    let wide = !icons_only;
     let mut clicked: Option<usize> = None;
     if wide {
         let mut heights: HashMap<u32, f32> = ui.data(|d| d.get_temp(heights_key(app))).unwrap_or_default();

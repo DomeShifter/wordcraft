@@ -238,6 +238,19 @@ pub fn comment_list(s: &Session) -> Vec<(u32, Option<Pos>)> {
             }
         }
     }
+    // A file from another program may lose a comment's range start: anchor it at its range end.
+    for story in s.doc.shown_stories() {
+        for path in s.doc.para_paths(story) {
+            let Some(p) = s.doc.para(story, &path) else { continue };
+            for o in p.object_offsets() {
+                if let Some(InlineObject::CommentEnd { id }) = p.object_at(o)
+                    && !found.iter().any(|(x, _)| x == id)
+                {
+                    found.push((*id, Some(Pos { story, path: path.clone(), off: o })));
+                }
+            }
+        }
+    }
     for id in s.doc.comments.keys() {
         if !found.iter().any(|(x, _)| x == id) {
             found.push((*id, None));
