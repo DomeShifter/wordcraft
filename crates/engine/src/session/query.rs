@@ -147,7 +147,7 @@ impl Session {
 
     /// Searches the body again for the live search after an edit: one search shared by the
     /// marks and the list, and the current match is the nearest one at or after where it was.
-    fn find_live_refresh(&mut self) {
+    pub(crate) fn find_live_refresh(&mut self) {
         let old = self.find.results.get(self.find.current).map(|(a, _)| a.clone());
         self.find.searches += 1;
         let found = crate::cmd::edit::search(self, StoryRef::Body).unwrap_or_default();

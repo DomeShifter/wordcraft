@@ -132,6 +132,12 @@ pub fn specs() -> Vec<CommandSpec> {
         .key(super::mac_or("Mod+Shift+G / Mod+PageUp", "Mod+PageUp"))
         .params(r#"{"text"?: string, "matchCase"?: bool, "wholeWord"?: bool, "regex"?: bool}"#)
         .pure(),
+        CommandSpec::new("edit.findGoto", "Go to Find Result", "Home › Editing › Find", find_goto)
+            .params(r#"{"index": number (0-based, into the Navigation pane's live results)}"#)
+            .pure(),
+        CommandSpec::new("edit.findStep", "Step Through Find Results", "Home › Editing › Find", find_step)
+            .params(r#"{"dir": 1|-1 (next or previous, wrapping round, in the Navigation pane's live results)}"#)
+            .pure(),
         CommandSpec::new("edit.replace", "Replace", "Home › Editing", replace).params(r#"{"text": string, "with": string, …options of edit.replaceAll}"#),
         // Ctrl+H, Home › Replace: the Find and Replace dialog on its Replace tab (#712). Opening
         // it changes nothing, so it is its own command and never marks the document edited.
@@ -733,7 +739,55 @@ fn advanced_find(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"count": n, "matches": matches, "highlight": s.find.highlight}))
 }
 
+/// The live results of the Navigation pane's search, searched again first if an edit made them
+/// older (the host's debounce may not have fired yet): never act on a list from another revision.
+fn live_results(s: &mut Session) -> Result<usize, CmdError> {
+    if !s.find.live {
+        return Err(CmdError::Failed("the Navigation pane's search is not open".into()));
+    }
+    if s.find.results_rev != Some(s.rev()) {
+        s.find_live_refresh();
+    }
+    Ok(s.find.results.len())
+}
+
+/// Makes match `idx` of the live results the current one (strong mark) and selects it.
+fn live_pick(s: &mut Session, idx: usize) {
+    s.find.current = idx;
+    if let Some((a, b)) = s.find.results.get(idx).cloned() {
+        s.sel = Selection { anchor: a, focus: b };
+    }
+}
+
+/// Click on a row of the pane's list (#353): that match becomes the current one.
+fn find_goto(s: &mut Session, v: &Value) -> CmdResult {
+    let n = live_results(s)?;
+    let i = v.get("index").and_then(Value::as_u64).ok_or_else(|| CmdError::Params("`index` (number) is required".into()))? as usize;
+    if i >= n {
+        return Err(CmdError::Params(format!("`index` {i} is past the {n} matches")));
+    }
+    live_pick(s, i);
+    Ok(json!({"index": i, "count": n}))
+}
+
+/// The pane's up/down arrows, Enter and Shift+Enter, F3: the next or previous match, wrapping
+/// round. No matches: nothing happens (not an error).
+fn find_step(s: &mut Session, v: &Value) -> CmdResult {
+    let n = live_results(s)?;
+    if n == 0 {
+        return Ok(json!({"index": 0, "count": 0}));
+    }
+    let dir = v.get("dir").and_then(Value::as_i64).filter(|d| *d == 1 || *d == -1).ok_or_else(|| CmdError::Params("`dir` is 1 or -1".into()))?;
+    let idx = (s.find.current.min(n - 1) as i64 + dir).rem_euclid(n as i64) as usize;
+    live_pick(s, idx);
+    Ok(json!({"index": idx, "count": n}))
+}
+
 fn step(s: &mut Session, dir: i64) -> CmdResult {
+    if s.find.live {
+        // One meaning of "current" while the pane's search is open.
+        return find_step(s, &json!({"dir": dir}));
+    }
     let story = s.sel.focus.story;
     s.find.results = search(s, story)?;
     let n = s.find.results.len();

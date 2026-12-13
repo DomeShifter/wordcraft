@@ -36,7 +36,10 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
         let small = app.session.layout().pages.len() <= 2;
         if q.is_empty() || small || now - at >= 0.15 {
             ui.data_mut(|d| d.remove_temp::<f64>(pending_id));
-            let _ = app.session.run("edit.find", &json!({"text": q, "live": true}));
+            let ok = app.session.run("edit.find", &json!({"text": q, "live": true})).is_ok();
+            ui.data_mut(|d| d.insert_temp(app.window_id("nav_query_bad"), !ok));
+            // The first match after the caret is current: bring it into view if it is not.
+            app.canvas.scroll_to_caret |= ok && app.session.find.live && !app.session.find.results.is_empty();
         } else {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
@@ -50,6 +53,26 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
         }
     });
     ui.separator();
+    // Enter / Shift+Enter in the box step through the matches, as the arrows do (#353). A search
+    // still waiting for typing to pause has run by now (above), so the step is on the new list.
+    // (Shift is read from the key event itself, which carries it in every host.)
+    let enter_key = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } => Some(modifiers.shift),
+            _ => None,
+        })
+    });
+    let (enter, shift) = (enter_key.is_some(), enter_key == Some(true));
+    if r.lost_focus() && enter && app.session.find.live {
+        find_step(app, if shift { -1 } else { 1 });
+        r.request_focus();
+    }
+    if app.ui.nav_tab == "results" && !q.is_empty() {
+        let bad = ui.data(|d| d.get_temp::<bool>(app.window_id("nav_query_bad"))).unwrap_or(false);
+        if let Some(dir) = find_header(app, ui, bad) {
+            find_step(app, dir);
+        }
+    }
     egui::ScrollArea::vertical().show(ui, |ui| match app.ui.nav_tab.as_str() {
         "pages" => {
             let l = app.session.layout();
@@ -62,24 +85,49 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
         }
         "results" => {
             let results = app.session.find.results.clone();
-            ui.label(egui::RichText::new(format!("{} results", results.len())).small().weak());
-            for (a, b) in results.iter().take(500) {
+            let t = Tokens::get(ui.ctx());
+            let current = app.session.find.live.then_some(app.session.find.current);
+            // The current row scrolls into view when it changes (a step, a click, a new search).
+            let seen_id = app.window_id("nav_current_seen");
+            let changed = ui.data(|d| d.get_temp::<Option<usize>>(seen_id)) != Some(current);
+            app.canvas.find_rects.retain(|(k, _)| *k != "row");
+            ui.data_mut(|d| d.insert_temp(seen_id, current));
+            for (i, (a, b)) in results.iter().enumerate().take(500) {
                 let Some(p) = app.session.doc.para_at(a) else { continue };
+                let is_current = current == Some(i);
                 let from = p.clamp(a.off.saturating_sub(30));
                 let to = p.clamp((b.off + 40).min(p.len()));
                 let pre = p.text.get(from..a.off).unwrap_or("");
                 let hit = p.text.get(a.off..b.off).unwrap_or("");
                 let post = p.text.get(b.off..to).unwrap_or("");
                 let mut job = egui::text::LayoutJob::default();
-                let fmt = |c| egui::TextFormat { font_id: regular(12.0), color: c, ..Default::default() };
+                let fmt = |c| egui::TextFormat { font_id: regular(13.0), color: c, ..Default::default() };
                 job.append(pre, 0.0, fmt(ui.visuals().text_color()));
-                // The match is marked the way Find marks it on the page, per theme (#656).
-                let mark = Tokens::get(ui.ctx()).find_highlight;
-                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(12.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
+                // The match is marked the way Find marks it on the page, per theme (#656); the
+                // current one in the stronger colour.
+                let mark = if is_current { t.find_current } else { t.find_highlight };
+                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(13.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
                 job.append(post, 0.0, fmt(ui.visuals().text_color()));
                 job.wrap.max_width = ui.available_width();
-                if ui.add(egui::Button::new(job).frame(false)).clicked() {
-                    let _ = app.run("select.range", json!({"anchor": a, "focus": b}));
+                let mut btn = egui::Button::new(job).frame(false);
+                if is_current {
+                    btn = btn.fill(t.selection);
+                }
+                let resp = ui.add(btn);
+                app.canvas.find_rects.push(("row", [resp.rect.min.x, resp.rect.min.y, resp.rect.width(), resp.rect.height()]));
+                if is_current {
+                    // A bar at the left edge, as the selected row of a list has.
+                    let bar = egui::Rect::from_min_size(resp.rect.min, vec2(3.0, resp.rect.height()));
+                    ui.painter().rect_filled(bar, 0.0, t.accent);
+                    if changed {
+                        resp.scroll_to_me(None);
+                    }
+                }
+                if resp.clicked() {
+                    // That match becomes the current one: strong mark, selected, page scrolled to it.
+                    if app.run("edit.findGoto", json!({"index": i})).is_ok() {
+                        app.canvas.scroll_to_caret = true;
+                    }
                 }
                 ui.separator();
             }
@@ -117,6 +165,50 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// Steps the current match of the pane's search one way (wrapping) and brings it into view.
+fn find_step(app: &mut WordApp, dir: i64) {
+    if app.run("edit.findStep", json!({"dir": dir})).is_ok() {
+        app.canvas.scroll_to_caret = true;
+    }
+}
+
+/// The row under the Results tab's tabs: "n of N" and the up / down arrows (the look of the
+/// Sheets find bar). `Some(dir)` when an arrow was clicked. Nothing to step: "No results" and
+/// the arrows greyed.
+fn find_header(app: &mut WordApp, ui: &mut Ui, bad: bool) -> Option<i64> {
+    let t = Tokens::get(ui.ctx());
+    let n = app.session.find.results.len();
+    let mut go = None;
+    app.canvas.find_rects.clear();
+    let mut rects = Vec::new();
+    ui.horizontal(|ui| {
+        let text = if bad {
+            "Not a valid pattern".to_string()
+        } else if n == 0 {
+            "No results".to_string()
+        } else {
+            format!("{} of {n}", app.session.find.current.min(n - 1) + 1)
+        };
+        ui.label(egui::RichText::new(text).size(13.0).color(t.text_dim));
+        for (icon, tip, dir) in [("chevronUp", "Previous match", -1), ("chevronDown", "Next match", 1)] {
+            let enabled = n > 0 && !bad;
+            let (r, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+            if enabled && resp.hovered() {
+                ui.painter().rect_filled(r, 3.0, t.hover);
+            }
+            let c = if enabled { t.icon } else { t.text_disabled };
+            crate::icons::paint(ui.painter(), egui::Rect::from_center_size(r.center(), vec2(18.0, 18.0)), icon, c, c);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
+            rects.push((if dir < 0 { "prev" } else { "next" }, [r.min.x, r.min.y, r.width(), r.height()]));
+            if resp.on_hover_text(tip).clicked() {
+                go = Some(dir);
+            }
+        }
+    });
+    app.canvas.find_rects = rects;
+    go
 }
 
 /// Which headings the pane shows: those under a collapsed heading (every following heading

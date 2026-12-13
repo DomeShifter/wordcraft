@@ -150,9 +150,14 @@ pub struct CanvasState {
     /// search looks again only once typing has paused (#353).
     find_rev: (u64, f64),
     /// Match marks as page rectangles, for what they were worked out from ([`FindMarksKey`]).
-    find_marks: Option<(FindMarksKey, Vec<(usize, wordcraft_geom::Rect)>)>,
+    find_marks: Option<(FindMarksKey, Vec<(usize, wordcraft_geom::Rect, usize)>)>,
     /// How many match marks the last frame painted (tests read it).
     pub find_painted: usize,
+    /// How many of those the last frame painted as the current match (#353: one, or none).
+    pub find_painted_current: usize,
+    /// Where the pane's find controls were drawn last frame (screen points): "prev", "next" and "row"s in
+    /// list order. For the test hook, so a real-input script can click them.
+    pub find_rects: Vec<(&'static str, [f32; 4])>,
     /// An animated column-turn destination; intermediate offsets are allowed during the motion.
     read_target_page: Option<usize>,
     pub caret_visible_since: f64,
@@ -236,7 +241,7 @@ pub struct CanvasState {
     /// Middle-click scrolling (#1065).
     pub(crate) auto_scroll: crate::autoscroll::AutoScroll,
     /// The scroll offset and its maximum at the end of last frame.
-    pub(crate) scroll_offset: egui::Vec2,
+    pub scroll_offset: egui::Vec2,
     scroll_max: egui::Vec2,
     /// Explicit scroll position to apply on the next frame (reading navigation buttons/keys, a
     /// window moving into another viewport).
@@ -412,6 +417,8 @@ impl Default for CanvasState {
             find_rev: (0, 0.0),
             find_marks: None,
             find_painted: 0,
+            find_painted_current: 0,
+            find_rects: Vec::new(),
             read_target_page: None,
             caret_visible_since: 0.0,
             caret_bg: None,
@@ -1650,16 +1657,19 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             let key: FindMarksKey = (rev, std::sync::Arc::as_ptr(&layout) as usize, found.len(), found.first().cloned(), found.last().cloned());
             if app.canvas.find_marks.as_ref().is_none_or(|(k, _)| *k != key) {
                 let mut rects_out = Vec::new();
-                for (a, b) in &found {
-                    rects_out.extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint));
+                for (i, (a, b)) in found.iter().enumerate() {
+                    rects_out.extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint).into_iter().map(|(pi, r)| (pi, r, i)));
                 }
                 app.canvas.find_marks = Some((key, rects_out));
             }
             // Only the pages on screen (and one either side) are painted.
             let on_screen: Vec<usize> = rects.iter().enumerate().filter(|(_, r)| r.intersects(view_rect.expand(view_rect.height()))).map(|(i, _)| i).collect();
             let mut painted = 0;
+            let mut painted_current = 0;
+            // The current match (strong mark) is only a match of the pane's live search.
+            let current = app.session.find.live.then_some(app.session.find.current);
             if let Some((_, marks)) = &app.canvas.find_marks {
-                for (pi, r) in marks {
+                for (pi, r, mi) in marks {
                     if !on_screen.contains(pi) {
                         continue;
                     }
@@ -1667,11 +1677,19 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                         let scale = layout.pages.get(*pi).map_or(geo.scale, |page| page_screen_scale(*pr, page, geo.scale));
                         let hr = Rect::from_min_size(pos2(pr.min.x + r.x * scale, pr.min.y + r.y * scale), vec2(r.w * scale, r.h * scale));
                         painter.rect_filled(hr, 0.0, t.find_highlight);
+                        if current == Some(*mi) {
+                            // Over the soft mark, under the (translucent) selection; the outline keeps it
+                            // distinct from the blue selection of the same text.
+                            painter.rect_filled(hr, 0.0, t.find_current);
+                            painter.rect_stroke(hr, 0.0, egui::Stroke::new(1.0, t.find_current_edge), egui::StrokeKind::Inside);
+                            painted_current += 1;
+                        }
                         painted += 1;
                     }
                 }
             }
             app.canvas.find_painted = painted;
+            app.canvas.find_painted_current = painted_current;
         }
         // Selection (a selected object shows its frame instead): whole table cells shade the
         // cells (an empty one too), a column selection each row's piece, text running into or

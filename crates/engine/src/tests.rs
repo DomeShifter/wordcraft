@@ -6696,6 +6696,47 @@ fn live_find_starts_from_the_caret_where_the_search_began() {
     assert_eq!(s.find.results.len(), 2);
 }
 
+/// #353 B: `edit.findGoto` makes a match current and selects it; `edit.findStep` steps and wraps;
+/// both need the pane's search, refuse a bad index and are not an edit of the document.
+#[test]
+fn live_find_goto_and_step_wrap_and_refuse_bad_input() {
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "cat dog cat dog cat"}));
+    run(&mut s, "view.navigationPane", json!({"value": true}));
+    // Not searching with the pane: nothing to step, an error rather than a guess.
+    assert!(s.run("edit.findStep", &json!({"dir": 1})).is_err());
+    assert!(s.run("edit.findGoto", &json!({"index": 0})).is_err());
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "edit.find", json!({"text": "cat", "live": true}));
+    let rev = s.rev();
+    assert_eq!(s.find.current, 0);
+    assert_eq!(run(&mut s, "edit.findStep", json!({"dir": -1}))["index"], 2, "up on the first wraps to the last");
+    assert_eq!(run(&mut s, "edit.findStep", json!({"dir": 1}))["index"], 0, "down on the last wraps to the first");
+    assert_eq!(run(&mut s, "edit.findStep", json!({"dir": 1}))["index"], 1);
+    assert_eq!(run(&mut s, "edit.findGoto", json!({"index": 2}))["index"], 2);
+    assert_eq!(s.find.current, 2);
+    assert_eq!((s.sel.anchor.off, s.sel.focus.off), (16, 19), "the current match is selected");
+    assert!(s.run("edit.findGoto", &json!({"index": 3})).is_err(), "past the last match");
+    assert!(s.run("edit.findGoto", &json!({})).is_err());
+    assert!(s.run("edit.findStep", &json!({"dir": 0})).is_err());
+    assert!(s.run("edit.findStep", &json!({})).is_err());
+    assert_eq!(s.find.current, 2, "a refused call changes nothing");
+    // F3 while the pane's search is open is the same step.
+    assert_eq!(run(&mut s, "edit.findNext", json!({}))["index"], 0);
+    assert_eq!(s.rev(), rev, "stepping is not an edit");
+    // An edit the pane has not searched again yet: the step searches first, on the new text.
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "text.insert", json!({"text": "cat "}));
+    let r = run(&mut s, "edit.findStep", json!({"dir": 1}));
+    assert_eq!(r["count"], 4);
+    // No matches: not an error, nothing moves.
+    run(&mut s, "edit.find", json!({"text": "zebra", "live": true}));
+    let before = s.sel.clone();
+    assert_eq!(run(&mut s, "edit.findStep", json!({"dir": 1}))["count"], 0);
+    assert_eq!(s.sel, before);
+    assert!(s.run("edit.findGoto", &json!({"index": 0})).is_err());
+}
+
 /// Home › Editing › Find › Advanced Find: every match, in the body or a selection, with Reading Highlight.
 #[test]
 fn advanced_find_lists_and_highlights_matches() {
