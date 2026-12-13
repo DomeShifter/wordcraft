@@ -73,6 +73,10 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
             find_step(app, dir);
         }
     }
+    if app.ui.nav_tab == "results" {
+        results_list(app, ui);
+        return;
+    }
     egui::ScrollArea::vertical().show(ui, |ui| match app.ui.nav_tab.as_str() {
         "pages" => {
             let l = app.session.layout();
@@ -83,55 +87,7 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
                 }
             }
         }
-        "results" => {
-            let results = app.session.find.results.clone();
-            let t = Tokens::get(ui.ctx());
-            let current = app.session.find.live.then_some(app.session.find.current);
-            // The current row scrolls into view when it changes (a step, a click, a new search).
-            let seen_id = app.window_id("nav_current_seen");
-            let changed = ui.data(|d| d.get_temp::<Option<usize>>(seen_id)) != Some(current);
-            app.canvas.find_rects.retain(|(k, _)| *k != "row");
-            ui.data_mut(|d| d.insert_temp(seen_id, current));
-            for (i, (a, b)) in results.iter().enumerate().take(500) {
-                let Some(p) = app.session.doc.para_at(a) else { continue };
-                let is_current = current == Some(i);
-                let from = p.clamp(a.off.saturating_sub(30));
-                let to = p.clamp((b.off + 40).min(p.len()));
-                let pre = p.text.get(from..a.off).unwrap_or("");
-                let hit = p.text.get(a.off..b.off).unwrap_or("");
-                let post = p.text.get(b.off..to).unwrap_or("");
-                let mut job = egui::text::LayoutJob::default();
-                let fmt = |c| egui::TextFormat { font_id: regular(13.0), color: c, ..Default::default() };
-                job.append(pre, 0.0, fmt(ui.visuals().text_color()));
-                // The match is marked the way Find marks it on the page, per theme (#656); the
-                // current one in the stronger colour.
-                let mark = if is_current { t.find_current } else { t.find_highlight };
-                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(13.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
-                job.append(post, 0.0, fmt(ui.visuals().text_color()));
-                job.wrap.max_width = ui.available_width();
-                let mut btn = egui::Button::new(job).frame(false);
-                if is_current {
-                    btn = btn.fill(t.selection);
-                }
-                let resp = ui.add(btn);
-                app.canvas.find_rects.push(("row", [resp.rect.min.x, resp.rect.min.y, resp.rect.width(), resp.rect.height()]));
-                if is_current {
-                    // A bar at the left edge, as the selected row of a list has.
-                    let bar = egui::Rect::from_min_size(resp.rect.min, vec2(3.0, resp.rect.height()));
-                    ui.painter().rect_filled(bar, 0.0, t.accent);
-                    if changed {
-                        resp.scroll_to_me(None);
-                    }
-                }
-                if resp.clicked() {
-                    // That match becomes the current one: strong mark, selected, page scrolled to it.
-                    if app.run("edit.findGoto", json!({"index": i})).is_ok() {
-                        app.canvas.scroll_to_caret = true;
-                    }
-                }
-                ui.separator();
-            }
-        }
+        "results" => {}
         _ => {
             let caret = app.session.sel.focus.clone();
             let items = nav_headings(&app.session.doc);
@@ -165,6 +121,83 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// Height of one row of the Results list: one line of 13 px text and the button's padding.
+const RESULT_ROW_H: f32 = 22.0;
+
+/// The Results tab's list. Only the rows in view are laid out (a 100-page document can have tens
+/// of thousands of matches, and laying out hundreds of rows every frame made each step slow); the
+/// rows are one line each so they all have the same height.
+fn results_list(app: &mut WordApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let n = app.session.find.results.len().min(500);
+    let current = app.session.find.live.then_some(app.session.find.current);
+    // The current row scrolls into view when it changes (a step, a click, a new search).
+    let seen_id = app.window_id("nav_current_seen");
+    let range_id = app.window_id("nav_rows_seen");
+    let changed = ui.data(|d| d.get_temp::<Option<usize>>(seen_id)) != Some(current);
+    let seen_rows = ui.data(|d| d.get_temp::<(usize, usize)>(range_id)).unwrap_or((0, 0));
+    ui.data_mut(|d| d.insert_temp(seen_id, current));
+    app.canvas.find_rects.retain(|(k, _)| *k != "row");
+    let mut area = egui::ScrollArea::vertical();
+    if changed && let Some(c) = current.filter(|c| *c < n && !(seen_rows.0 < *c && *c + 1 < seen_rows.1)) {
+        // Not among the rows drawn last frame: put it a little below the top.
+        let step = RESULT_ROW_H + ui.spacing().item_spacing.y;
+        area = area.vertical_scroll_offset((c.saturating_sub(2)) as f32 * step);
+    }
+    let mut clicked = None;
+    let mut rects: Vec<(&'static str, [f32; 4])> = Vec::new();
+    let mut shown = (0, 0);
+    area.show_rows(ui, RESULT_ROW_H, n, |ui, range| {
+        shown = (range.start, range.end);
+        for i in range {
+            let (a, b) = app.session.find.results[i].clone();
+            let Some(p) = app.session.doc.para_at(&a) else { continue };
+            let is_current = current == Some(i);
+            let from = p.clamp(a.off.saturating_sub(30));
+            let to = p.clamp((b.off + 40).min(p.len()));
+            let pre = p.text.get(from..a.off).unwrap_or("");
+            let hit = p.text.get(a.off..b.off).unwrap_or("");
+            let post = p.text.get(b.off..to).unwrap_or("");
+            let mut job = egui::text::LayoutJob::default();
+            let fmt = |c| egui::TextFormat { font_id: regular(13.0), color: c, ..Default::default() };
+            job.append(pre, 0.0, fmt(ui.visuals().text_color()));
+            // The match is marked the way Find marks it on the page, per theme (#656); the
+            // current one in the stronger colour.
+            let mark = if is_current { t.find_current } else { t.find_highlight };
+            job.append(hit, 0.0, egui::TextFormat { font_id: semibold(13.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
+            job.append(post, 0.0, fmt(ui.visuals().text_color()));
+            job.wrap.max_width = ui.available_width();
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let mut btn = egui::Button::new(job).frame(false);
+            if is_current {
+                btn = btn.fill(t.selection);
+            }
+            let resp = ui.add_sized([ui.available_width(), RESULT_ROW_H], btn);
+            rects.push(("row", [resp.rect.min.x, resp.rect.min.y, resp.rect.width(), resp.rect.height()]));
+            if is_current {
+                // A bar at the left edge, as the selected row of a list has.
+                let bar = egui::Rect::from_min_size(resp.rect.min, vec2(3.0, resp.rect.height()));
+                ui.painter().rect_filled(bar, 0.0, t.accent);
+                if changed {
+                    resp.scroll_to_me(None);
+                }
+            }
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(range_id, shown));
+    app.canvas.find_rects.extend(rects);
+    // That match becomes the current one: strong mark, selected, page scrolled to it.
+    if let Some(i) = clicked
+        && app.run("edit.findGoto", json!({"index": i})).is_ok()
+    {
+        app.canvas.scroll_to_caret = true;
+    }
 }
 
 /// Steps the current match of the pane's search one way (wrapping) and brings it into view.

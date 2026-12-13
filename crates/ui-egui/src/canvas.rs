@@ -1653,12 +1653,25 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(FIND_SETTLE_MS as u64));
             }
             let preview = preview_sel(app).is_some();
-            let found: Vec<(Pos, Pos)> = if preview { Vec::new() } else { app.session.find_highlights_settled(settled).iter().take(5000).cloned().collect() };
+            // The marks are read in place (cloning tens of thousands of positions every frame made
+            // each step slow); the call only brings the search up to date.
+            let n_found = if preview { 0 } else { app.session.find_highlights_settled(settled).len() };
+            // At most 5000 marks are laid out; with more matches the window follows the current one
+            // (moved in steps of 2500, so a step does not lay them out again every time).
+            let start = if app.session.find.live { (app.session.find.current / 2500).saturating_sub(1) * 2500 } else { 0 };
+            let start = start.min(n_found.saturating_sub(5000));
+            let found: &[(Pos, Pos)] = if n_found == 0 {
+                &[]
+            } else if app.session.find.live {
+                &app.session.find.results[start..n_found.min(start + 5000)]
+            } else {
+                app.session.find.highlights.as_ref().map_or(&[][..], |(_, v)| &v[..n_found.min(5000)])
+            };
             let key: FindMarksKey = (rev, std::sync::Arc::as_ptr(&layout) as usize, found.len(), found.first().cloned(), found.last().cloned());
             if app.canvas.find_marks.as_ref().is_none_or(|(k, _)| *k != key) {
                 let mut rects_out = Vec::new();
                 for (i, (a, b)) in found.iter().enumerate() {
-                    rects_out.extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint).into_iter().map(|(pi, r)| (pi, r, i)));
+                    rects_out.extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint).into_iter().map(|(pi, r)| (pi, r, start + i)));
                 }
                 app.canvas.find_marks = Some((key, rects_out));
             }
@@ -1716,13 +1729,21 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         } else {
             Vec::new()
         };
+        // The chosen Find match is also the selection; the blue wash over the orange mark made its
+        // text hard to read, so the mark alone shows it (its outline keeps it visible).
+        let sel_is_current_match = app.session.find.live && app.session.find.results_rev == Some(app.session.rev()) && {
+            let (a, b) = app.session.sel.ordered();
+            app.session.find.results.get(app.session.find.current).is_some_and(|m| m.0 == a && m.1 == b)
+        };
         let visible_clip = ui.clip_rect();
         let mut screen_rects: Vec<Rect> = Vec::with_capacity(selected.len());
         for (pi, r) in selected {
             if let Some(pr) = rects.get(pi) {
                 let scale = layout.pages.get(pi).map_or(geo.scale, |page| page_screen_scale(*pr, page, geo.scale));
                 let sr = Rect::from_min_size(pos2(pr.min.x + r.x * scale, pr.min.y + r.y * scale), vec2(r.w * scale, r.h * scale));
-                painter.rect_filled(sr, 0.0, t.selection);
+                if !sel_is_current_match {
+                    painter.rect_filled(sr, 0.0, t.selection);
+                }
                 screen_rects.push(sr);
             }
         }
