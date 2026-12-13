@@ -31,12 +31,12 @@ mod reading;
 mod rulers;
 mod story;
 
-#[cfg(test)]
 /// What the cached match marks were worked out from: revision, layout, count, first and last match.
 type FindMarksKey = (u64, usize, usize, Option<(Pos, Pos)>, Option<(Pos, Pos)>);
 /// How long typing must pause before a live search looks again (#353).
 const FIND_SETTLE_MS: f64 = 150.0;
 
+#[cfg(test)]
 use balloons::balloon_text;
 use balloons::{balloons, dashed, over_balloon};
 pub use balloons::{deselect_balloon, select_balloon};
