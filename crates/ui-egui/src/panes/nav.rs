@@ -67,6 +67,10 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
         find_step(app, if shift { -1 } else { 1 });
         r.request_focus();
     }
+    // Where the Results tab's own part (count, arrows, list) starts: a click there is not a click
+    // away from the box, so the keyboard stays in it and Enter keeps stepping (#353 D: a click on
+    // an arrow handed the page the keyboard and the next Enter replaced the selected match).
+    let results_top = ui.cursor().top();
     if app.ui.nav_tab == "results" && !q.is_empty() {
         let bad = ui.data(|d| d.get_temp::<bool>(app.window_id("nav_query_bad"))).unwrap_or(false);
         if let Some(dir) = find_header(app, ui, bad) {
@@ -75,6 +79,10 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
     }
     if app.ui.nav_tab == "results" {
         results_list(app, ui);
+        let below = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), results_top), ui.max_rect().max);
+        if !q.is_empty() && ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| below.contains(p))) {
+            r.request_focus();
+        }
         return;
     }
     egui::ScrollArea::vertical().show(ui, |ui| match app.ui.nav_tab.as_str() {
