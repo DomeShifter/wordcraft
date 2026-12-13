@@ -215,6 +215,7 @@ impl WordApp {
             host_picture_menu: _,
             host_menu_look: _,
             host_menu_paste: _,
+            host_find_stepper: _,
             host_look: _,
             comments_beside: _,
             comments_hosted: _,

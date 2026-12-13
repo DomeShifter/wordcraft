@@ -827,6 +827,8 @@ pub struct WordApp {
     pub(crate) person_colour: Option<fn(&str) -> egui::Color32>,
     /// A host's own menu Paste ([`WordApp::set_menu_paste`], StarDocs 0018).
     pub(crate) host_menu_paste: Option<MenuPaste>,
+    /// A host's own "n of N" row with its up and down arrows ([`WordApp::set_find_stepper`], StarDocs card 353 C).
+    pub(crate) host_find_stepper: Option<FindStepper>,
 }
 
 /// Draws a host's items for a selected picture into the page's right-click menu.
@@ -845,6 +847,22 @@ pub struct MenuLook {
     pub sub: fn(&str) -> egui::Button<'static>,
     /// A divider between groups of items.
     pub sep: fn(&mut egui::Ui),
+}
+
+/// A host's drawing of the Find row: the count text and the two arrows, left to right, in the row
+/// `ui` is laying out. `can_step` false = both arrows greyed. Gives which way an arrow was
+/// clicked (-1 up, 1 down) and the two arrows' screen rectangles.
+pub type FindStepper = fn(&mut egui::Ui, &str, bool) -> FindStepped;
+
+/// What a host's [`FindStepper`] did this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FindStepped {
+    /// -1 = the up arrow was clicked, 1 = the down arrow, none = neither.
+    pub step: Option<i64>,
+    /// The up arrow's rectangle `[x, y, w, h]`.
+    pub prev: [f32; 4],
+    /// The down arrow's rectangle.
+    pub next: [f32; 4],
 }
 
 /// A host's menu Paste: called for `edit.paste` without text (the ribbon, menus and right-click

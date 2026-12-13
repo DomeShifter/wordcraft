@@ -167,7 +167,8 @@ fn results_list(app: &mut WordApp, ui: &mut Ui) {
             // The match is marked the way Find marks it on the page, per theme (#656); the
             // current one in the stronger colour.
             let mark = if is_current { t.find_current } else { t.find_highlight };
-            job.append(hit, 0.0, egui::TextFormat { font_id: semibold(13.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
+            let hit_ink = if is_current { current_hit_ink(&t, ui.visuals().text_color()) } else { ui.visuals().text_color() };
+            job.append(hit, 0.0, egui::TextFormat { font_id: semibold(13.0), background: mark, color: hit_ink, ..Default::default() });
             job.append(post, 0.0, fmt(ui.visuals().text_color()));
             job.wrap.max_width = ui.available_width() - 12.0;
             job.wrap.max_rows = 2;
@@ -206,6 +207,54 @@ fn results_list(app: &mut WordApp, ui: &mut Ui) {
     }
 }
 
+/// `top` (translucent) painted over the opaque `under`, as the screen mixes them.
+fn over(top: egui::Color32, under: egui::Color32) -> egui::Color32 {
+    let [r, g, b, a] = top.to_srgba_unmultiplied();
+    let a = f32::from(a) / 255.0;
+    let mix = |t: u8, u: u8| (f32::from(t) * a + f32::from(u) * (1.0 - a)).round() as u8;
+    egui::Color32::from_rgb(mix(r, under.r()), mix(g, under.g()), mix(b, under.b()))
+}
+
+/// WCAG contrast ratio of two opaque colours.
+fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+    let lum = |c: egui::Color32| {
+        let f = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The ink of the current match inside its list row (#353 C): the pane's text colour while that
+/// reads at 4.5:1 or better on the row as painted (row tint, then the strong mark over it);
+/// otherwise black or white, whichever reads better. Dark mode's light text on the orange mark
+/// was 4.28:1.
+fn current_hit_ink(t: &Tokens, text: egui::Color32) -> egui::Color32 {
+    let bg = over(t.find_current, over(t.selection, t.panel));
+    if contrast(text, bg) >= 4.5 {
+        return text;
+    }
+    [egui::Color32::BLACK, egui::Color32::WHITE].into_iter().max_by(|a, b| contrast(*a, bg).total_cmp(&contrast(*b, bg))).unwrap_or(text)
+}
+
+#[cfg(test)]
+mod find_ink_tests {
+    use super::*;
+
+    /// The current match in the list reads at 4.5:1 or better in both themes (the dark one was 4.28:1).
+    #[test]
+    fn the_current_hit_in_the_list_reads_at_4_5_to_1_in_both_themes() {
+        for (t, text) in [(Tokens::light(), egui::Color32::from_rgb(0x20, 0x21, 0x24)), (Tokens::dark(), egui::Color32::from_rgb(0xE8, 0xEA, 0xED))] {
+            let bg = over(t.find_current, over(t.selection, t.panel));
+            let ink = current_hit_ink(&t, text);
+            assert!(contrast(ink, bg) >= 4.5, "{ink:?} on {bg:?} is {:.2}:1", contrast(ink, bg));
+        }
+    }
+}
+
 /// Steps the current match of the pane's search one way (wrapping) and brings it into view.
 fn find_step(app: &mut WordApp, dir: i64) {
     if app.run("edit.findStep", json!({"dir": dir})).is_ok() {
@@ -222,17 +271,25 @@ fn find_header(app: &mut WordApp, ui: &mut Ui, bad: bool) -> Option<i64> {
     let mut go = None;
     app.canvas.find_rects.clear();
     let mut rects = Vec::new();
+    let enabled = n > 0 && !bad;
+    let text = if bad {
+        "Not a valid pattern".to_string()
+    } else if n == 0 {
+        "No results".to_string()
+    } else {
+        format!("{} of {n}", app.session.find.current.min(n - 1) + 1)
+    };
+    if let Some(host) = app.host_find_stepper {
+        // The host's own row (Starbase draws this one for Docs and Sheets alike).
+        let out = ui.horizontal(|ui| host(ui, &text, enabled)).inner;
+        rects = vec![("prev", out.prev), ("next", out.next)];
+        go = out.step.filter(|_| enabled);
+        app.canvas.find_rects = rects;
+        return go;
+    }
     ui.horizontal(|ui| {
-        let text = if bad {
-            "Not a valid pattern".to_string()
-        } else if n == 0 {
-            "No results".to_string()
-        } else {
-            format!("{} of {n}", app.session.find.current.min(n - 1) + 1)
-        };
-        ui.label(egui::RichText::new(text).size(13.0).color(t.text_dim));
+        ui.label(egui::RichText::new(&text).size(13.0).color(t.text_dim));
         for (icon, tip, dir) in [("chevronUp", "Previous match", -1), ("chevronDown", "Next match", 1)] {
-            let enabled = n > 0 && !bad;
             let (r, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
             if enabled && resp.hovered() {
                 ui.painter().rect_filled(r, 3.0, t.hover);

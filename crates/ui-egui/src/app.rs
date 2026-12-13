@@ -158,6 +158,7 @@ impl WordApp {
             comments_hosted: false,
             person_colour: None,
             host_menu_paste: None,
+            host_find_stepper: None,
             canvas,
             controls,
             dialog,
@@ -222,6 +223,12 @@ impl WordApp {
     /// http) handles menu Paste itself: `edit.paste` without text, from the ribbon, a menu or the
     /// page's right-click menu, goes to `paste` first. Ctrl+V carries its text and never does.
     /// `None` puts WordCraft's own back.
+    /// A host that shares its "n of N" row with another app (Starbase: Sheets' find bar) draws the
+    /// Find pane's count and arrows itself. `None` puts WordCraft's own back.
+    pub fn set_find_stepper(&mut self, stepper: Option<super::FindStepper>) {
+        self.host_find_stepper = stepper;
+    }
+
     pub fn set_menu_paste(&mut self, paste: Option<super::MenuPaste>) {
         self.host_menu_paste = paste;
     }
