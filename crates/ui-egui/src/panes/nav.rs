@@ -82,6 +82,9 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
         let below = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), results_top), ui.max_rect().max);
         if !q.is_empty() && ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| below.contains(p))) {
             r.request_focus();
+            // The page's click-on-chrome hook (app/input.rs) must not hand it the keyboard this pass.
+            let pass = ui.ctx().cumulative_pass_nr();
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("nav_box_keeps_keyboard"), pass));
         }
         return;
     }
