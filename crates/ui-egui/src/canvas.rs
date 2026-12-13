@@ -32,6 +32,11 @@ mod rulers;
 mod story;
 
 #[cfg(test)]
+/// What the cached match marks were worked out from: revision, layout, count, first and last match.
+type FindMarksKey = (u64, usize, usize, Option<(Pos, Pos)>, Option<(Pos, Pos)>);
+/// How long typing must pause before a live search looks again (#353).
+const FIND_SETTLE_MS: f64 = 150.0;
+
 use balloons::balloon_text;
 use balloons::{balloons, dashed, over_balloon};
 pub use balloons::{deselect_balloon, select_balloon};
@@ -145,7 +150,7 @@ pub struct CanvasState {
     /// search looks again only once typing has paused (#353).
     find_rev: (u64, f64),
     /// Match marks as page rectangles, for what they were worked out from ([`FindMarksKey`]).
-    find_marks: Option<(FindMarksKey, Vec<(usize, Rect)>)>,
+    find_marks: Option<(FindMarksKey, Vec<(usize, wordcraft_geom::Rect)>)>,
     /// How many match marks the last frame painted (tests read it).
     pub find_painted: usize,
     /// An animated column-turn destination; intermediate offsets are allowed during the motion.
@@ -1642,7 +1647,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             }
             let preview = preview_sel(app).is_some();
             let found: Vec<(Pos, Pos)> = if preview { Vec::new() } else { app.session.find_highlights_settled(settled).iter().take(5000).cloned().collect() };
-            let key: FindMarksKey = (rev, Arc::as_ptr(&layout) as usize, found.len(), found.first().cloned(), found.last().cloned());
+            let key: FindMarksKey = (rev, std::sync::Arc::as_ptr(&layout) as usize, found.len(), found.first().cloned(), found.last().cloned());
             if app.canvas.find_marks.as_ref().is_none_or(|(k, _)| *k != key) {
                 let mut rects_out = Vec::new();
                 for (a, b) in &found {
