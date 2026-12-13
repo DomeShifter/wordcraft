@@ -506,6 +506,7 @@ fn editing_beside_an_existing_match_still_gets_a_fallback_face() {
     };
     let mut a = app();
     a.run("text.insert", json!({"text": "Before some text After"})).unwrap();
+    a.run("view.navigationPane", json!({"value": true})).unwrap();
     a.run("edit.find", json!({"text": "some text", "live": true})).unwrap();
     frame(&mut a);
     assert!(a.canvas.ime_faces.is_empty(), "a Latin query and result need no extra face yet");
