@@ -1689,9 +1689,11 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                     if let Some(pr) = rects.get(*pi) {
                         let scale = layout.pages.get(*pi).map_or(geo.scale, |page| page_screen_scale(*pr, page, geo.scale));
                         let hr = Rect::from_min_size(pos2(pr.min.x + r.x * scale, pr.min.y + r.y * scale), vec2(r.w * scale, r.h * scale));
-                        painter.rect_filled(hr, 0.0, t.find_highlight);
+                        if current != Some(*mi) {
+                            painter.rect_filled(hr, 0.0, t.find_highlight);
+                        }
                         if current == Some(*mi) {
-                            // Over the soft mark, under the (translucent) selection; the outline keeps it
+                            // Instead of the soft mark (two washes over the text made it hard to read); the outline keeps it
                             // distinct from the blue selection of the same text.
                             painter.rect_filled(hr, 0.0, t.find_current);
                             painter.rect_stroke(hr, 0.0, egui::Stroke::new(1.0, t.find_current_edge), egui::StrokeKind::Inside);

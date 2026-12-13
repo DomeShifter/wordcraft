@@ -123,12 +123,12 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-/// Height of one row of the Results list: one line of 13 px text and the button's padding.
-const RESULT_ROW_H: f32 = 22.0;
+/// Height of one row of the Results list: two lines of 13 px text and the padding.
+const RESULT_ROW_H: f32 = 40.0;
 
 /// The Results tab's list. Only the rows in view are laid out (a 100-page document can have tens
 /// of thousands of matches, and laying out hundreds of rows every frame made each step slow); the
-/// rows are one line each so they all have the same height.
+/// rows are two lines at most so they all have the same height.
 fn results_list(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let n = app.session.find.results.len().min(500);
@@ -160,6 +160,7 @@ fn results_list(app: &mut WordApp, ui: &mut Ui) {
             let pre = p.text.get(from..a.off).unwrap_or("");
             let hit = p.text.get(a.off..b.off).unwrap_or("");
             let post = p.text.get(b.off..to).unwrap_or("");
+            let label = format!("{pre}{hit}{post}");
             let mut job = egui::text::LayoutJob::default();
             let fmt = |c| egui::TextFormat { font_id: regular(13.0), color: c, ..Default::default() };
             job.append(pre, 0.0, fmt(ui.visuals().text_color()));
@@ -168,14 +169,19 @@ fn results_list(app: &mut WordApp, ui: &mut Ui) {
             let mark = if is_current { t.find_current } else { t.find_highlight };
             job.append(hit, 0.0, egui::TextFormat { font_id: semibold(13.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
             job.append(post, 0.0, fmt(ui.visuals().text_color()));
-            job.wrap.max_width = ui.available_width();
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            let mut btn = egui::Button::new(job).frame(false);
+            job.wrap.max_width = ui.available_width() - 12.0;
+            job.wrap.max_rows = 2;
+            job.wrap.overflow_character = Some('\u{2026}');
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), RESULT_ROW_H), egui::Sense::click());
             if is_current {
-                btn = btn.fill(t.selection);
+                ui.painter().rect_filled(rect, 0.0, t.selection);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 0.0, t.hover);
             }
-            let resp = ui.add_sized([ui.available_width(), RESULT_ROW_H], btn);
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(rect.min + vec2(6.0, 4.0), galley, ui.visuals().text_color());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             rects.push(("row", [resp.rect.min.x, resp.rect.min.y, resp.rect.width(), resp.rect.height()]));
             if is_current {
                 // A bar at the left edge, as the selected row of a list has.
