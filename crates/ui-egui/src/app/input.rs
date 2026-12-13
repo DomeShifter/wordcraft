@@ -135,9 +135,7 @@ impl WordApp {
             return;
         }
         let on_chrome = on_focus_ribbon || ctx.layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background);
-        // A click the Find pane's search box kept the keyboard for (#353 D) is not a click away from it.
-        let kept = ctx.data(|d| d.get_temp::<u64>(egui::Id::new("nav_box_keeps_keyboard"))).is_some_and(|p| p + 1 >= ctx.cumulative_pass_nr());
-        if on_chrome && !kept && ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ctx) {
+        if on_chrome && ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ctx) {
             self.canvas.want_focus = true;
             // The page has already been drawn, so it only sees `want_focus` next frame, and its own
             // `focused` flag (which gates the keys) isn't recomputed until then either. Claim both
