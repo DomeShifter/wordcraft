@@ -141,6 +141,13 @@ pub struct CanvasState {
     /// First text position on the column currently leading the reading viewport, captured from
     /// last frame's layout. Survives changing page sizes, even when the caret stays elsewhere.
     pub(crate) read_first_visible: Option<Pos>,
+    /// The document revision last seen by the match marks and when it changed (ms): a live
+    /// search looks again only once typing has paused (#353).
+    find_rev: (u64, f64),
+    /// Match marks as page rectangles, for what they were worked out from ([`FindMarksKey`]).
+    find_marks: Option<(FindMarksKey, Vec<(usize, Rect)>)>,
+    /// How many match marks the last frame painted (tests read it).
+    pub find_painted: usize,
     /// An animated column-turn destination; intermediate offsets are allowed during the motion.
     read_target_page: Option<usize>,
     pub caret_visible_since: f64,
@@ -397,6 +404,9 @@ impl Default for CanvasState {
             web_viewport: Settle::default(),
             read_force_reflow: false,
             read_first_visible: None,
+            find_rev: (0, 0.0),
+            find_marks: None,
+            find_painted: 0,
             read_target_page: None,
             caret_visible_since: 0.0,
             caret_bg: None,
@@ -1617,17 +1627,46 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         } else {
             balloons(app, ui, &painter, &rects, &layout, geo.scale, view_rect);
         }
-        // Find › Reading Highlight. Its places are the document's, not the preview's.
-        let marks: Vec<(Pos, Pos)> =
-            if preview_sel(app).is_some() { Vec::new() } else { app.session.find_highlights().iter().take(5000).cloned().collect() };
-        for (a, b) in &marks {
-            for (pi, r) in layout.selection_rects(&app.session.doc, a, b, app.session.page_hint) {
-                if let Some(pr) = rects.get(pi) {
-                    let scale = layout.pages.get(pi).map_or(geo.scale, |page| page_screen_scale(*pr, page, geo.scale));
-                    let hr = Rect::from_min_size(pos2(pr.min.x + r.x * scale, pr.min.y + r.y * scale), vec2(r.w * scale, r.h * scale));
-                    painter.rect_filled(hr, 0.0, t.find_highlight);
+        // The Navigation pane's search and Find › Reading Highlight. Their places are the
+        // document's, not the preview's. Marks are screen-only: print and export never read them.
+        {
+            let now = crate::now_ms();
+            let rev = app.session.rev();
+            if app.canvas.find_rev.0 != rev {
+                app.canvas.find_rev = (rev, now);
+            }
+            let small = layout.pages.len() <= 2;
+            let settled = small || now - app.canvas.find_rev.1 >= FIND_SETTLE_MS;
+            if !settled && app.session.find.live {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(FIND_SETTLE_MS as u64));
+            }
+            let preview = preview_sel(app).is_some();
+            let found: Vec<(Pos, Pos)> = if preview { Vec::new() } else { app.session.find_highlights_settled(settled).iter().take(5000).cloned().collect() };
+            let key: FindMarksKey = (rev, Arc::as_ptr(&layout) as usize, found.len(), found.first().cloned(), found.last().cloned());
+            if app.canvas.find_marks.as_ref().is_none_or(|(k, _)| *k != key) {
+                let mut rects_out = Vec::new();
+                for (a, b) in &found {
+                    rects_out.extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint));
+                }
+                app.canvas.find_marks = Some((key, rects_out));
+            }
+            // Only the pages on screen (and one either side) are painted.
+            let on_screen: Vec<usize> = rects.iter().enumerate().filter(|(_, r)| r.intersects(view_rect.expand(view_rect.height()))).map(|(i, _)| i).collect();
+            let mut painted = 0;
+            if let Some((_, marks)) = &app.canvas.find_marks {
+                for (pi, r) in marks {
+                    if !on_screen.contains(pi) {
+                        continue;
+                    }
+                    if let Some(pr) = rects.get(*pi) {
+                        let scale = layout.pages.get(*pi).map_or(geo.scale, |page| page_screen_scale(*pr, page, geo.scale));
+                        let hr = Rect::from_min_size(pos2(pr.min.x + r.x * scale, pr.min.y + r.y * scale), vec2(r.w * scale, r.h * scale));
+                        painter.rect_filled(hr, 0.0, t.find_highlight);
+                        painted += 1;
+                    }
                 }
             }
+            app.canvas.find_painted = painted;
         }
         // Selection (a selected object shows its frame instead): whole table cells shade the
         // cells (an empty one too), a column selection each row's piece, text running into or

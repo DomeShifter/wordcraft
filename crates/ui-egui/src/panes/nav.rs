@@ -19,13 +19,26 @@ pub(super) fn nav(app: &mut WordApp, ui: &mut Ui) {
         out.state.cursor.set_char_range(Some(all));
         out.state.store(ui.ctx(), r.id);
     }
+    // The search runs once typing has paused (#353): on a document of a page or two, at once.
+    let pending_id = app.window_id("nav_query_pending");
+    if r.gained_focus() || picked.is_some() {
+        // A new visit to the box starts from where the caret is now.
+        app.session.find.anchor = None;
+    }
     if r.changed() || picked.is_some() {
         app.ui.nav_tab = "results".into();
         ui.data_mut(|d| d.insert_temp(qid, q.clone()));
-        if !q.is_empty() {
-            let _ = app.session.run("edit.find", &json!({"text": q}));
+        let now = ui.input(|i| i.time);
+        ui.data_mut(|d| d.insert_temp(pending_id, now));
+    }
+    if let Some(at) = ui.data(|d| d.get_temp::<f64>(pending_id)) {
+        let now = ui.input(|i| i.time);
+        let small = app.session.layout().pages.len() <= 2;
+        if q.is_empty() || small || now - at >= 0.15 {
+            ui.data_mut(|d| d.remove_temp::<f64>(pending_id));
+            let _ = app.session.run("edit.find", &json!({"text": q, "live": true}));
         } else {
-            app.session.find.results.clear();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
     ui.add_space(4.0);

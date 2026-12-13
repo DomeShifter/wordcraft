@@ -6633,6 +6633,69 @@ fn style_inspector_pane_and_hostile_params() {
     assert!(s.run("styles.inspectorClear", &json!({"level": "characterFormatting"})).is_ok());
 }
 
+/// #353: the Navigation pane's search marks every match of the body (table cells too) while the
+/// query stands, searches once per revision, waits for typing to pause when asked, and ends when
+/// the query is cleared, the pane closes or the dialog searches.
+#[test]
+fn live_find_marks_every_body_match_and_follows_edits() {
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "the cat and the dog"}));
+    run(&mut s, "insert.table", json!({"rows": 1, "cols": 2}));
+    run(&mut s, "text.insert", json!({"text": "in the cell"}));
+    run(&mut s, "view.navigationPane", json!({"value": true}));
+    assert!(s.find_highlights().is_empty(), "no marks before a search");
+    let r = run(&mut s, "edit.find", json!({"text": "the", "live": true}));
+    assert_eq!(r["count"], 3, "two in the text, one in the table cell");
+    assert_eq!(s.find_highlights().len(), 3);
+    let n = s.find.searches;
+    assert_eq!(s.find_highlights().len(), 3);
+    assert_eq!(s.find.searches, n, "marks and list share one search per revision");
+    // An edit: until the host lets the search run, no marks (never at the wrong places).
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "text.insert", json!({"text": "the "}));
+    assert!(s.find_highlights_settled(false).is_empty());
+    assert_eq!(s.find.searches, n, "waiting costs no search");
+    assert_eq!(s.find_highlights_settled(true).len(), 4);
+    assert_eq!(s.find.searches, n + 1);
+    // Clearing the box ends the marks.
+    run(&mut s, "edit.find", json!({"text": "", "live": true}));
+    assert!(s.find_highlights().is_empty() && s.find.results.is_empty() && !s.find.live);
+    // Closing the pane ends them too.
+    run(&mut s, "edit.find", json!({"text": "the", "live": true}));
+    assert_eq!(s.find_highlights().len(), 4);
+    run(&mut s, "view.navigationPane", json!({"value": false}));
+    assert!(s.find_highlights().is_empty() && !s.find.live);
+    // The dialog's search takes over from the pane's marks; Reading Highlight is unchanged.
+    run(&mut s, "view.navigationPane", json!({"value": true}));
+    run(&mut s, "edit.find", json!({"text": "the", "live": true}));
+    run(&mut s, "edit.advancedFind", json!({"text": "cat"}));
+    assert!(!s.find.live && s.find_highlights().is_empty());
+    run(&mut s, "edit.advancedFind", json!({"text": "cat", "highlight": true}));
+    assert_eq!(s.find_highlights().len(), 1);
+    // A half-typed pattern marks nothing and leaves no stale list.
+    run(&mut s, "edit.advancedFind", json!({"highlight": false}));
+    run(&mut s, "edit.find", json!({"text": "the", "live": true}));
+    assert!(s.run("edit.find", &json!({"text": "(", "regex": true, "live": true})).is_err());
+    assert!(s.find_highlights().is_empty() && s.find.results.is_empty());
+}
+
+/// #353: where the pane search started picks the current match (typing more letters does not
+/// walk it on from the match the search selected itself).
+#[test]
+fn live_find_starts_from_the_caret_where_the_search_began() {
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "cat dog cat dog cat"}));
+    run(&mut s, "view.navigationPane", json!({"value": true}));
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "caret.right", json!({}));
+    run(&mut s, "caret.right", json!({}));
+    run(&mut s, "edit.find", json!({"text": "c", "live": true}));
+    assert_eq!(s.find.results[s.find.current].0.off, 8, "the first c after the caret");
+    run(&mut s, "edit.find", json!({"text": "dog", "live": true}));
+    assert_eq!(s.find.results[s.find.current].0.off, 4, "from where the search began, not from the c it selected");
+    assert_eq!(s.find.results.len(), 2);
+}
+
 /// Home › Editing › Find › Advanced Find: every match, in the body or a selection, with Reading Highlight.
 #[test]
 fn advanced_find_lists_and_highlights_matches() {

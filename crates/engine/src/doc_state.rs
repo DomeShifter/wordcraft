@@ -117,6 +117,20 @@ pub struct FindState {
     /// Highlighted matches, for the document revision they were found in.
     #[serde(skip)]
     pub highlights: Option<(u64, Vec<(Pos, Pos)>)>,
+    /// The Navigation pane's search is open: every match of `query` in the body is marked
+    /// (#353). Screen state only: never saved, printed or part of an undo step.
+    #[serde(skip)]
+    pub live: bool,
+    /// Where the caret was when the pane search started: each typed letter re-picks the first
+    /// match at or after it, so the current match does not walk forward with the selection.
+    #[serde(skip)]
+    pub anchor: Option<Pos>,
+    /// The document revision `results` was searched in, in live mode.
+    #[serde(skip)]
+    pub results_rev: Option<u64>,
+    /// How many searches live mode has run (tests count one per keystroke or edit).
+    #[serde(skip)]
+    pub searches: u64,
 }
 
 #[derive(Clone)]

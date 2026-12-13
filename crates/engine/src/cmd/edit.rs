@@ -652,6 +652,9 @@ fn find(s: &mut Session, v: &Value) -> CmdResult {
         s.push_ui_request(json!({"focus": "navSearch"}));
         return Ok(json!({"count": s.find.results.len()}));
     }
+    if p::bool(v, "live").unwrap_or(false) {
+        return find_live(s);
+    }
     let story = s.sel.focus.story;
     s.find.results = search(s, story)?;
     // Select the first match after the caret.
@@ -667,6 +670,38 @@ fn find(s: &mut Session, v: &Value) -> CmdResult {
     }))
 }
 
+/// The Navigation pane's search (#353): every match in the body (table cells too, whatever story
+/// the caret is in) is marked on the page while the query stands. One search per query; edits
+/// search again once (see `Session::find_highlights_settled`).
+fn find_live(s: &mut Session) -> CmdResult {
+    if s.find.query.is_empty() {
+        s.find_live_off();
+        return Ok(json!({"count": 0}));
+    }
+    s.find.live = true;
+    s.find.highlights = None;
+    let anchor = s.find.anchor.get_or_insert_with(|| s.sel.focus.clone()).clone();
+    s.find.searches += 1;
+    let found = match search(s, StoryRef::Body) {
+        Ok(f) => f,
+        Err(e) => {
+            // A half-typed pattern: no marks, and no stale list either.
+            s.find.results.clear();
+            s.find.results_rev = Some(s.rev());
+            s.find.current = 0;
+            return Err(e);
+        }
+    };
+    let idx = found.iter().position(|(a, _)| *a >= anchor).unwrap_or(0);
+    s.find.current = idx;
+    s.find.results = found;
+    s.find.results_rev = Some(s.rev());
+    if let Some((a, b)) = s.find.results.get(idx).cloned() {
+        s.sel = Selection { anchor: a, focus: b };
+    }
+    Ok(json!({"count": s.find.results.len()}))
+}
+
 /// Find in the classic dialog: every match in the body or the selection, optionally highlighted while you read.
 fn advanced_find(s: &mut Session, v: &Value) -> CmdResult {
     if p::str(v, "text").is_none() && v.get("highlight").is_none() {
@@ -674,6 +709,8 @@ fn advanced_find(s: &mut Session, v: &Value) -> CmdResult {
         return Ok(json!({"count": s.find.results.len()}));
     }
     read_opts(s, v);
+    // One owner at a time: the dialog's search replaces the pane's marks.
+    s.find_live_off();
     let within = match p::str(v, "in").unwrap_or("main") {
         "main" => None,
         "selection" if !s.sel.is_collapsed() => Some(s.sel.ordered()),

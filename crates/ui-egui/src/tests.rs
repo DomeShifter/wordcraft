@@ -496,7 +496,8 @@ fn georgian_find_text_is_drawn_in_the_navigation_pane() {
 /// #3257 review: the cache key didn't include the document revision, so editing text right
 /// beside an existing match — adding Georgian next to a Latin match already found — left the
 /// newly-visible Georgian in the Results list's context window without a fallback face, since
-/// neither the query nor the (stale, not recomputed by typing alone) result count changed.
+/// neither the query nor the result count changed. (#353: the Navigation pane's search is live,
+/// so an edit does recompute its results, once, when the page next asks for the marks.)
 #[test]
 fn editing_beside_an_existing_match_still_gets_a_fallback_face() {
     let ctx = egui::Context::default();
@@ -505,14 +506,21 @@ fn editing_beside_an_existing_match_still_gets_a_fallback_face() {
     };
     let mut a = app();
     a.run("text.insert", json!({"text": "Before some text After"})).unwrap();
-    a.run("edit.find", json!({"text": "some text"})).unwrap();
+    a.run("edit.find", json!({"text": "some text", "live": true})).unwrap();
     frame(&mut a);
     assert!(a.canvas.ime_faces.is_empty(), "a Latin query and result need no extra face yet");
 
-    let before = a.session.find.results.clone();
+    let searched = a.session.find.searches;
     a.run("caret.docEnd", json!({})).unwrap();
     a.run("text.insert", json!({"text": " ტექსტი"})).unwrap();
-    assert_eq!(a.session.find.results, before, "typing alone doesn't recompute the stale results");
+    assert_eq!(a.session.find.searches, searched, "typing alone doesn't search; the page asks for the marks next");
+    assert_ne!(a.session.find.results_rev, Some(a.session.rev()), "until then the results are the old revision's");
+    // What the canvas asks for each frame: the search runs once for the edit.
+    assert_eq!(a.session.find_highlights().len(), 1);
+    assert_eq!(a.session.find.searches, searched + 1, "one search for the edit");
+    assert_eq!(a.session.find.results_rev, Some(a.session.rev()), "the results are the new revision's");
+    assert_eq!(a.session.find_highlights().len(), 1);
+    assert_eq!(a.session.find.searches, searched + 1, "asking again does not search again");
     frame(&mut a);
     let letter = 'ტ';
     if wordcraft_fonts::FontDb::global().fallback_for(letter, u32::MAX).is_some_and(|f| f.data().len() <= 16 << 20) {

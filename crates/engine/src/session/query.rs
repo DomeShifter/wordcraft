@@ -103,8 +103,29 @@ impl Session {
         self.dirty = true;
     }
 
-    /// Reading Highlight ranges for the current document (searched again after edits); empty when it's off.
+    /// Match ranges to mark on the page: the Navigation pane's live search (#353) or Reading
+    /// Highlight; empty when both are off. Searched again after edits.
     pub fn find_highlights(&mut self) -> &[(Pos, Pos)] {
+        self.find_highlights_settled(true)
+    }
+
+    /// [`Session::find_highlights`]; with `settled` false a live search whose results are from an
+    /// older revision is not searched again yet (the host waits for typing to pause) and shows
+    /// no marks, never marks at the wrong places.
+    pub fn find_highlights_settled(&mut self, settled: bool) -> &[(Pos, Pos)] {
+        if self.find.live && !self.view.nav_pane {
+            // Closing the pane ends the search marks.
+            self.find_live_off();
+        }
+        if self.find.live {
+            if self.find.results_rev != Some(self.rev) {
+                if !settled {
+                    return &[];
+                }
+                self.find_live_refresh();
+            }
+            return &self.find.results;
+        }
         if !self.find.highlight {
             return &[];
         }
@@ -113,6 +134,27 @@ impl Session {
             self.find.highlights = Some((self.rev, found));
         }
         self.find.highlights.as_ref().map(|(_, v)| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// Ends the live search: marks, list and anchor go.
+    pub fn find_live_off(&mut self) {
+        self.find.live = false;
+        self.find.anchor = None;
+        self.find.results_rev = None;
+        self.find.results.clear();
+        self.find.current = 0;
+    }
+
+    /// Searches the body again for the live search after an edit: one search shared by the
+    /// marks and the list, and the current match is the nearest one at or after where it was.
+    fn find_live_refresh(&mut self) {
+        let old = self.find.results.get(self.find.current).map(|(a, _)| a.clone());
+        self.find.searches += 1;
+        let found = crate::cmd::edit::search(self, StoryRef::Body).unwrap_or_default();
+        let n = found.len();
+        self.find.current = old.and_then(|o| found.iter().position(|(a, _)| *a >= o)).unwrap_or(n.saturating_sub(1));
+        self.find.results = found;
+        self.find.results_rev = Some(self.rev);
     }
 
     /// Whether the markup area beside the page can show balloons: markup shown in Print Layout
