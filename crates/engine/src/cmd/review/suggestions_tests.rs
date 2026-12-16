@@ -218,8 +218,9 @@ fn other_person_format_stays_pending() {
 fn old_half_accepted_doc() {
     let mut s = tracked("Keep old words", "Ana");
     type_over(&mut s, (0, 5), (0, 8), "new");
+    // Typing over a selection puts the new text before the removed: "Keep newold words".
     // Accepted one run at a time before: only the removal.
-    sel(&mut s, (0, 5), (0, 8));
+    sel(&mut s, (0, 8), (0, 11));
     s.run("review.accept", &json!({})).unwrap();
     assert_eq!(rows(&mut s), vec![row("Ana", "insert", "", "new")]);
     click(&mut s, "review.reject", (0, 6), "after").unwrap();
@@ -329,11 +330,11 @@ fn review_changes_unchanged() {
     // The Reviewing Pane still lists the removed and the added part of a replace.
     let mut s = tracked("Keep old words", "Ana");
     type_over(&mut s, (0, 5), (0, 8), "new");
-    assert_eq!(change_kinds(&mut s), ["delete", "insert"]);
+    assert_eq!(change_kinds(&mut s), ["insert", "delete"]);
     // Accept without `pos` or `group` still takes the change at the selection only.
     sel(&mut s, (0, 5), (0, 8));
     s.run("review.accept", &json!({})).unwrap();
-    assert_eq!(change_kinds(&mut s), ["insert"]);
+    assert_eq!(change_kinds(&mut s), ["delete"]);
 }
 
 /// A .docx as Word writes a replace: a `w:del` and a `w:ins` of their own, with their own ids and
