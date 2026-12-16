@@ -351,52 +351,74 @@ pub(crate) struct ClipComments {
     items: Vec<Dropped>,
 }
 
+/// The comment ids with a start mark, with an end mark, and the paragraphs of a clipboard copy.
+fn marks_in(frag: &mut wordcraft_doc::edit::Fragment) -> (BTreeSet<u32>, BTreeSet<u32>, usize) {
+    let (mut starts, mut ends, mut paras) = (BTreeSet::new(), BTreeSet::new(), 0usize);
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            paras += 1;
+            for o in &p.objects {
+                if let InlineObject::CommentStart { id } = o {
+                    starts.insert(*id);
+                } else if let InlineObject::CommentEnd { id } = o {
+                    ends.insert(*id);
+                }
+            }
+        });
+    }
+    (starts, ends, paras)
+}
+
+/// Puts a start mark at the front of the copy, and an end mark at its back, for each of `ids`
+/// that has none there. `false`: a mark could not be put in.
+fn add_missing_marks(frag: &mut wordcraft_doc::edit::Fragment, ids: &[u32]) -> bool {
+    let (starts, ends, paras) = marks_in(frag);
+    let (mut at, mut ok) = (0usize, true);
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            at += 1;
+            for id in ids {
+                if at == 1 && !starts.contains(id) {
+                    ok &= p.insert_object(0, InlineObject::CommentStart { id: *id }, &Default::default()).is_ok();
+                }
+                if at == paras && !ends.contains(id) {
+                    let end = p.len();
+                    ok &= p.insert_object(end, InlineObject::CommentEnd { id: *id }, &Default::default()).is_ok();
+                }
+            }
+        });
+    }
+    ok
+}
+
 /// After a Cut: if comments went with the text, put their marks into the clipboard copy (a mark
 /// outside the cut text goes at its start or end) and keep them with it.
 pub(crate) fn keep_cut_comments(s: &mut Session) -> Result<(), CmdError> {
     let items = std::mem::take(&mut s.dropped_comments);
     let document_id = s.document_id();
+    let ids: Vec<u32> = items.iter().filter(|d| d.anchored).map(|d| d.id).collect();
     let Some(frag) = s.clipboard.as_mut() else { return Ok(()) };
-    if !items.iter().any(|d| d.anchored) {
-        return Ok(());
-    }
-    let (mut starts, mut ends) = (BTreeSet::new(), BTreeSet::new());
-    let mut paras = 0usize;
-    for b in &mut frag.blocks {
-        crate::cmd::paste::each_para(b, 0, &mut |p| {
-            paras += 1;
-            for o in &p.objects {
-                match o {
-                    InlineObject::CommentStart { id } => starts.insert(*id),
-                    InlineObject::CommentEnd { id } => ends.insert(*id),
-                    _ => false,
-                };
-            }
-        });
-    }
-    let mut at = 0usize;
-    let mut failed = false;
-    for b in &mut frag.blocks {
-        crate::cmd::paste::each_para(b, 0, &mut |p| {
-            at += 1;
-            for d in items.iter().filter(|d| d.anchored) {
-                if at == 1 && !starts.contains(&d.id) && p.insert_object(0, InlineObject::CommentStart { id: d.id }, &Default::default()).is_err() {
-                    failed = true;
-                }
-                if at == paras && !ends.contains(&d.id) {
-                    let end = p.len();
-                    if p.insert_object(end, InlineObject::CommentEnd { id: d.id }, &Default::default()).is_err() {
-                        failed = true;
-                    }
-                }
-            }
-        });
-    }
     // A copy that can't carry its marks carries no comments (the cut itself stands).
-    if !failed {
+    if !ids.is_empty() && add_missing_marks(frag, &ids) {
         s.clip_comments = Some(ClipComments { document_id, fragment: frag.clone(), items });
     }
     Ok(())
+}
+
+/// Gives the marks of `frag` their new ids.
+fn renumber_marks(frag: &mut wordcraft_doc::edit::Fragment, map: &BTreeMap<u32, u32>) {
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            for o in &mut p.objects {
+                if let InlineObject::CommentStart { id } | InlineObject::CommentEnd { id } = o
+                    && let Some(n) = map.get(id)
+                {
+                    *id = *n;
+                }
+            }
+            p.touch();
+        });
+    }
 }
 
 /// Before a Paste of `frag`: the comments of the cut it is a copy of, if it is pasted in the
@@ -419,22 +441,8 @@ pub(crate) fn take_clip_comments(s: &mut Session, frag: &mut wordcraft_doc::edit
         used.insert(id);
         map.insert(d.id, id);
     }
-    for b in &mut frag.blocks {
-        crate::cmd::paste::each_para(b, 0, &mut |p| {
-            for o in &mut p.objects {
-                match o {
-                    InlineObject::CommentStart { id } | InlineObject::CommentEnd { id } => {
-                        if let Some(n) = map.get(id) {
-                            *id = *n;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            p.touch();
-        });
-    }
-    c.items.into_iter().map(|d| (map[&d.id], d)).collect()
+    renumber_marks(frag, &map);
+    c.items.into_iter().filter_map(|d| Some((*map.get(&d.id)?, d))).collect()
 }
 
 /// After the Paste: the carried comments and replies, with their own text and reply links.
