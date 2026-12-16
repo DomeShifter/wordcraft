@@ -219,6 +219,111 @@ pub(super) fn delete_comment(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"deleted": ids}))
 }
 
+/// What a story holds of each comment: its start mark, its end mark, and anything but comment
+/// marks between them (a letter, a picture, a paragraph break).
+#[derive(Default)]
+struct Span {
+    start: bool,
+    end: bool,
+    text: bool,
+}
+
+fn comment_spans(s: &Session, story: StoryRef) -> BTreeMap<u32, Span> {
+    let mut out: BTreeMap<u32, Span> = BTreeMap::new();
+    let mut open: Vec<u32> = Vec::new();
+    let mut first = true;
+    for path in s.doc.para_paths(story) {
+        let Some(p) = s.doc.para(story, &path) else { continue };
+        // The break between two paragraphs is part of a range running across it.
+        if !first {
+            for id in &open {
+                out.entry(*id).or_default().text = true;
+            }
+        }
+        first = false;
+        if open.is_empty() && !p.text.contains(wordcraft_doc::para::OBJ) {
+            continue;
+        }
+        let mut marks = p.objects_with_offsets().peekable();
+        for (off, c) in p.text.char_indices() {
+            if c == wordcraft_doc::para::OBJ {
+                match marks.next() {
+                    Some((o, InlineObject::CommentStart { id })) if o == off => {
+                        out.entry(*id).or_default().start = true;
+                        open.push(*id);
+                        continue;
+                    }
+                    Some((o, InlineObject::CommentEnd { id })) if o == off => {
+                        out.entry(*id).or_default().end = true;
+                        open.retain(|x| x != id);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            for id in &open {
+                out.entry(*id).or_default().text = true;
+            }
+        }
+    }
+    out
+}
+
+/// The comments of `story` that have a start mark, an end mark and something between them.
+/// Taken before a deletion, for [`drop_emptied_comments`].
+pub(crate) fn comments_with_text(s: &Session, story: StoryRef) -> BTreeSet<u32> {
+    if s.doc.comments.is_empty() {
+        return BTreeSet::new();
+    }
+    comment_spans(s, story).into_iter().filter(|(_, c)| c.start && c.end && c.text).map(|(id, _)| id).collect()
+}
+
+/// After text was deleted down to `at` (StarDocs card 359): a comment of `had_text` whose
+/// text is now all gone is deleted with its replies, in the same undo step as the deletion. One
+/// that lost only a mark with the text it covered stays on what is left: the mark goes back at
+/// `at`. Returns the caret place, moved for marks removed before it.
+pub(crate) fn drop_emptied_comments(s: &mut Session, had_text: &BTreeSet<u32>, at: Pos) -> Result<Pos, CmdError> {
+    if had_text.is_empty() {
+        return Ok(at);
+    }
+    let seen = comment_spans(s, at.story);
+    for id in had_text {
+        let span = seen.get(id);
+        let (start, end) = span.map_or((false, false), |c| (c.start, c.end));
+        // The deletion took a mark but not the text on its far side: put it back at the cut.
+        let obj = match (start, end) {
+            (false, true) => Some(InlineObject::CommentStart { id: *id }),
+            (true, false) => Some(InlineObject::CommentEnd { id: *id }),
+            _ => None,
+        };
+        if let Some(o) = obj {
+            s.doc.insert_object(&at, o, &Default::default())?;
+        }
+    }
+    let now = comment_spans(s, at.story);
+    let gone: BTreeSet<u32> = had_text.iter().copied().filter(|id| !now.get(id).is_some_and(|c| c.start && c.end && c.text)).collect();
+    if gone.is_empty() {
+        return Ok(at);
+    }
+    let mut ids: BTreeSet<u32> = BTreeSet::new();
+    for id in &gone {
+        ids.extend(thread_of(s, *id));
+    }
+    // Marks before the caret in its paragraph go, and move it.
+    let mut off = at.off;
+    if let Some(p) = s.doc.para(at.story, &at.path) {
+        let n = p.objects_with_offsets().filter(|(o, x)| *o < at.off && matches!(x, InlineObject::CommentStart { id } | InlineObject::CommentEnd { id } if ids.contains(id))).count();
+        off = off.saturating_sub(n * wordcraft_doc::para::OBJ.len_utf8());
+    }
+    remove_anchors(s, &ids)?;
+    for id in &ids {
+        if let Some(c) = s.doc.comments.remove(id) {
+            s.doc.parts.remove(&c.part);
+        }
+    }
+    Ok(Pos { off, ..at })
+}
+
 /// Comments in reading order with their anchors: every story the reader sees, in
 /// `Document::shown_stories` order (#2289). A comment anchored only in a story nothing shows
 /// (a removed header) has no anchor.

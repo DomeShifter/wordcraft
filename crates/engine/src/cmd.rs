@@ -184,7 +184,10 @@ pub(crate) fn delete_selection_effect(s: &mut Session) -> Result<SelectionDelete
             SelectionDelete { at: deleted.at, content_changed: deleted.changed, state_changed: deleted.changed }
         }
     } else {
+        // StarDocs card 359: a comment whose text is all gone goes with it.
+        let had_text = review::comments_with_text(s, a.story);
         let at = s.doc.delete_range(&a, &b)?;
+        let at = review::drop_emptied_comments(s, &had_text, at)?;
         SelectionDelete { at, content_changed: true, state_changed: true }
     };
     s.sel = crate::Selection::caret(effect.at.clone());
