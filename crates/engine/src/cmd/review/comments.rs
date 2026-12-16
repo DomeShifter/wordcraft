@@ -309,6 +309,13 @@ pub(crate) fn drop_emptied_comments(s: &mut Session, had_text: &BTreeSet<u32>, a
     for id in &gone {
         ids.extend(thread_of(s, *id));
     }
+    // Kept for Cut: the comments and replies, to put back on pasted text (see `keep_cut_comments`).
+    for id in &ids {
+        if let Some(c) = s.doc.comments.get(id) {
+            let text = s.doc.parts.get(&c.part).map(|p| p.blocks.clone()).unwrap_or_default();
+            s.dropped_comments.push(Dropped { id: *id, comment: c.clone(), text, anchored: gone.contains(id) });
+        }
+    }
     // Marks before the caret in its paragraph go, and move it.
     let mut off = at.off;
     if let Some(p) = s.doc.para(at.story, &at.path) {
@@ -322,6 +329,123 @@ pub(crate) fn drop_emptied_comments(s: &mut Session, had_text: &BTreeSet<u32>, a
         }
     }
     Ok(Pos { off, ..at })
+}
+
+/// A comment (or reply) a deletion took out with all its text.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Dropped {
+    pub id: u32,
+    pub comment: Comment,
+    /// Its own text (the story `comment.part` held).
+    pub text: wordcraft_doc::Blocks,
+    /// It had marks in the text (a reply has none).
+    pub anchored: bool,
+}
+
+/// What the last Cut took out: the document it was cut from, the clipboard copy it goes with
+/// (a Paste brings the comments only for that very copy), and the comments.
+#[derive(Clone, Debug)]
+pub(crate) struct ClipComments {
+    document_id: u64,
+    fragment: wordcraft_doc::edit::Fragment,
+    items: Vec<Dropped>,
+}
+
+/// After a Cut: if comments went with the text, put their marks into the clipboard copy (a mark
+/// outside the cut text goes at its start or end) and keep them with it.
+pub(crate) fn keep_cut_comments(s: &mut Session) -> Result<(), CmdError> {
+    let items = std::mem::take(&mut s.dropped_comments);
+    let document_id = s.document_id();
+    let Some(frag) = s.clipboard.as_mut() else { return Ok(()) };
+    if !items.iter().any(|d| d.anchored) {
+        return Ok(());
+    }
+    let (mut starts, mut ends) = (BTreeSet::new(), BTreeSet::new());
+    let mut paras = 0usize;
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            paras += 1;
+            for o in &p.objects {
+                match o {
+                    InlineObject::CommentStart { id } => starts.insert(*id),
+                    InlineObject::CommentEnd { id } => ends.insert(*id),
+                    _ => false,
+                };
+            }
+        });
+    }
+    let mut at = 0usize;
+    let mut failed = false;
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            at += 1;
+            for d in items.iter().filter(|d| d.anchored) {
+                if at == 1 && !starts.contains(&d.id) && p.insert_object(0, InlineObject::CommentStart { id: d.id }, &Default::default()).is_err() {
+                    failed = true;
+                }
+                if at == paras && !ends.contains(&d.id) {
+                    let end = p.len();
+                    if p.insert_object(end, InlineObject::CommentEnd { id: d.id }, &Default::default()).is_err() {
+                        failed = true;
+                    }
+                }
+            }
+        });
+    }
+    // A copy that can't carry its marks carries no comments (the cut itself stands).
+    if !failed {
+        s.clip_comments = Some(ClipComments { document_id, fragment: frag.clone(), items });
+    }
+    Ok(())
+}
+
+/// Before a Paste of `frag`: the comments of the cut it is a copy of, if it is pasted in the
+/// document it was cut from and those comments are not there now (an Undo of the cut brought
+/// them back). They go once: a second Paste of the same cut carries none. The marks in `frag`
+/// are renumbered to the ids the comments will have.
+pub(crate) fn take_clip_comments(s: &mut Session, frag: &mut wordcraft_doc::edit::Fragment) -> Vec<(u32, Dropped)> {
+    let Some(c) = s.clip_comments.take() else { return Vec::new() };
+    let back = c.items.iter().any(|d| s.doc.comments.values().any(|x| x.author == d.comment.author && x.date == d.comment.date && x.date_utc == d.comment.date_utc));
+    if c.document_id != s.document_id() || c.fragment != *frag || back {
+        return Vec::new();
+    }
+    let mut used: BTreeSet<u32> = s.doc.comments.keys().copied().collect();
+    let mut map: BTreeMap<u32, u32> = BTreeMap::new();
+    for d in &c.items {
+        let mut id = d.id;
+        while used.contains(&id) {
+            id = id.saturating_add(1);
+        }
+        used.insert(id);
+        map.insert(d.id, id);
+    }
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            for o in &mut p.objects {
+                match o {
+                    InlineObject::CommentStart { id } | InlineObject::CommentEnd { id } => {
+                        if let Some(n) = map.get(id) {
+                            *id = *n;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            p.touch();
+        });
+    }
+    c.items.into_iter().map(|d| (map[&d.id], d)).collect()
+}
+
+/// After the Paste: the carried comments and replies, with their own text and reply links.
+pub(crate) fn restore_clip_comments(s: &mut Session, carried: Vec<(u32, Dropped)>) -> Result<(), CmdError> {
+    let map: BTreeMap<u32, u32> = carried.iter().map(|(n, d)| (d.id, *n)).collect();
+    for (id, d) in carried {
+        let part = s.doc.try_add_part(PartKind::Comment, d.text)?;
+        let parent = d.comment.parent.and_then(|p| map.get(&p).copied());
+        s.doc.comments.insert(id, Comment { part, parent, durable_id: None, ..d.comment });
+    }
+    Ok(())
 }
 
 /// Comments in reading order with their anchors: every story the reader sees, in

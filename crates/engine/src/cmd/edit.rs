@@ -234,6 +234,8 @@ pub(crate) fn copy_result(s: &mut Session) -> Value {
 fn cut(s: &mut Session, _: &Value) -> CmdResult {
     let whole = super::table::selected_table(s);
     let r = copy_with(s, whole.as_ref())?;
+    s.clip_comments = None;
+    s.dropped_comments.clear();
     // A whole table selected: Cut removes the table, as Delete Table does (#1744). With Track
     // Changes on, the cut below marks its text deleted (a tracked cut may become a move).
     if !s.doc.settings.track_changes
@@ -254,6 +256,8 @@ fn cut(s: &mut Session, _: &Value) -> CmdResult {
     // A tracked cut of a paragraph or sentence may become a move when pasted.
     if !super::moves::cut_tracked(s)? {
         delete_selection(s)?;
+        // StarDocs card 359: comments whose text all went with the cut ride with the clipboard.
+        super::review::keep_cut_comments(s)?;
     }
     super::controls::restore_placeholder(s)?;
     Ok(r)
@@ -292,7 +296,12 @@ fn insert_spike(s: &mut Session, _: &Value) -> CmdResult {
 /// as Keep Text Only does.
 fn paste(s: &mut Session, v: &Value) -> CmdResult {
     match super::paste::paste_content(s, v)? {
-        super::paste::Pasted::Fragment(frag) => super::paste::insert(s, frag)?,
+        super::paste::Pasted::Fragment(mut frag) => {
+            // StarDocs card 359: our own cut, pasted in the document it came from, brings its comments.
+            let carried = super::review::take_clip_comments(s, &mut frag);
+            super::paste::insert(s, frag)?;
+            super::review::restore_clip_comments(s, carried)?;
+        }
         super::paste::Pasted::Text(text) => super::paste::insert_text(s, &text)?,
     }
     sel_result(s)

@@ -185,6 +185,7 @@ pub(crate) fn delete_selection_effect(s: &mut Session) -> Result<SelectionDelete
         }
     } else {
         // StarDocs card 359: a comment whose text is all gone goes with it.
+        s.dropped_comments.clear();
         let had_text = review::comments_with_text(s, a.story);
         let at = s.doc.delete_range(&a, &b)?;
         let at = review::drop_emptied_comments(s, &had_text, at)?;

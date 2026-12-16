@@ -95,6 +95,8 @@ impl Session {
             user_dict_path: None,
             dirty,
             clipboard: None,
+            clip_comments: None,
+            dropped_comments: Vec::new(),
             pending_move,
             clipboard_text: String::new(),
             clipboard_html: String::new(),

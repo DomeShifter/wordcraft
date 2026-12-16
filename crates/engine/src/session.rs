@@ -64,6 +64,12 @@ pub struct Session {
     /// Add to Dictionary and File › Options › Proofing save through it (#40).
     pub user_dict_path: Option<std::path::PathBuf>,
     pub clipboard: Option<Fragment>,
+    /// The comments a Cut took out with all their text (StarDocs card 359), for the Paste of that
+    /// same cut in the same document to put back on the pasted text.
+    pub(crate) clip_comments: Option<crate::cmd::review::ClipComments>,
+    /// Comments the last text deletion removed because all their text went (see
+    /// `cmd::review::drop_emptied_comments`); Cut reads them.
+    pub(crate) dropped_comments: Vec<crate::cmd::review::Dropped>,
     /// A tracked cut the next paste can turn into a move (see `cmd::moves`).
     pub pending_move: Option<crate::cmd::moves::PendingMove>,
     /// Plain text mirror of the clipboard (for the system clipboard).
