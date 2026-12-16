@@ -509,7 +509,7 @@ pub(super) fn nav_change(s: &mut Session, dir: i32) -> CmdResult {
 /// After a change at the caret is resolved: select the first change from the caret on, including
 /// one that starts and ends there (an empty paragraph's, a paragraph mark's or a table's
 /// formatting), else the first change in the document.
-fn select_next_unresolved(s: &mut Session) -> CmdResult {
+pub(super) fn select_next_unresolved(s: &mut Session) -> CmdResult {
     let list = changes(s);
     let caret = s.sel.ordered().0;
     if let Some(c) = list.iter().find(|c| c.a >= caret).or(list.first()) {

@@ -1,0 +1,286 @@
+//! Suggestions (StarDocs card 360): tracked insertions and deletions grouped as a person sees
+//! them, so a replacement is one suggestion with one Accept and one Reject.
+//!
+//! A suggestion is every touching added or removed run (and tracked paragraph mark) by one
+//! author, whatever the time between the edits. Comment anchors inside it don't end it. Another
+//! author's run, untouched text, a formatting-only change or one end of a move does. Text one
+//! person added and another removed belongs to the remover's suggestion. Settling a suggestion
+//! clears only its added/removed marks: anyone's pending formatting change stays pending, and
+//! rejecting a removal of someone else's pending text leaves that text as their pending addition.
+
+use super::{CmdError, CmdResult, Selection, Session, StoryRef, Value, json, p, pos_json, sel_result};
+use wordcraft_doc::Pos;
+use wordcraft_doc::para::InlineObject;
+
+/// One run (or paragraph mark) of a suggestion: its paragraph, its range there (a mark is at the
+/// paragraph's end), and its insertion / deletion revisions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub path: wordcraft_doc::Path,
+    pub from: usize,
+    pub to: usize,
+    pub mark: bool,
+    pub ins: Option<u32>,
+    pub del: Option<u32>,
+}
+
+/// One suggestion: where it starts and ends, whose it is, its newest revision date, the text it
+/// removes (`old`) and adds (`new`), shortened to [`super::DELETION_TEXT_CHARS`], and its pieces in
+/// document order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    pub start: Pos,
+    pub end: Pos,
+    pub author: String,
+    pub date: String,
+    pub old: String,
+    pub new: String,
+    pub pieces: Vec<Piece>,
+}
+
+impl Suggestion {
+    /// `replace`, `insert` or `delete`.
+    pub fn kind(&self) -> &'static str {
+        match (self.old.is_empty(), self.new.is_empty()) {
+            (false, false) => "replace",
+            (true, _) => "insert",
+            (false, true) => "delete",
+        }
+    }
+}
+
+/// The suggestions in `story`, in document order. The one grouping rule for the margin cards,
+/// the list and accept/reject.
+pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
+    let doc = &s.doc;
+    let rev = |r: Option<u32>| r.and_then(|r| doc.revisions.get(r as usize));
+    let mut out: Vec<Suggestion> = Vec::new();
+    // Where the last suggestion ends while the next piece may still join it.
+    let mut open: Option<Pos> = None;
+    for path in doc.para_paths(story) {
+        let Some(para) = doc.para(story, &path) else {
+            open = None;
+            continue;
+        };
+        let mk = |off| Pos { story, path: path.clone(), off };
+        let after_mark = if crate::cmd::has_next_para(s, story, &path) {
+            Pos { story, path: path.with_last(path.last().saturating_add(1)), off: 0 }
+        } else {
+            mk(para.len())
+        };
+        let runs = para.run_ranges().map(|(r, c)| (r.start, r.end, false, c.ins, c.del));
+        let mark = std::iter::once((para.len(), para.len(), true, para.mark.ins, para.mark.del));
+        for (from, to, is_mark, ins, del) in runs.chain(mark) {
+            let a = mk(from);
+            let b = if is_mark { after_mark.clone() } else { mk(to) };
+            if ins.is_none() && del.is_none() {
+                // A comment anchor inside a suggestion doesn't end it; other text does.
+                let anchor = !is_mark && matches!(para.object_at(from), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }));
+                open = if anchor && open.as_ref() == Some(&a) { Some(b) } else { None };
+                continue;
+            }
+            // One end of a move keeps its own Moved balloon and never joins.
+            if doc.move_name(ins).is_some() || doc.move_name(del).is_some() {
+                open = None;
+                continue;
+            }
+            // Text added by one person and removed by another is the remover's.
+            let author = rev(del.or(ins)).map(|r| r.author.clone()).unwrap_or_default();
+            let joins = open.as_ref() == Some(&a) && out.last().is_some_and(|g| g.author == author);
+            if !joins {
+                out.push(Suggestion {
+                    start: a.clone(),
+                    end: a.clone(),
+                    author,
+                    date: String::new(),
+                    old: String::new(),
+                    new: String::new(),
+                    pieces: Vec::new(),
+                });
+            }
+            let Some(g) = out.last_mut() else { continue };
+            g.end = b.clone();
+            for r in [rev(ins), rev(del)].into_iter().flatten() {
+                if r.date > g.date {
+                    g.date = r.date.clone();
+                }
+            }
+            let text = if is_mark { "¶" } else { para.text.get(from..to).unwrap_or("") };
+            push_text(if del.is_some() { &mut g.old } else { &mut g.new }, text);
+            g.pieces.push(Piece { path: path.clone(), from, to, mark: is_mark, ins, del });
+            open = Some(b);
+        }
+    }
+    out
+}
+
+/// Add `text` to a suggestion's shown text, shortened as a deletion balloon's is.
+fn push_text(out: &mut String, text: &str) {
+    let max = super::DELETION_TEXT_CHARS;
+    let mut n = out.chars().count();
+    for c in text.chars() {
+        if n > max {
+            return;
+        }
+        let c = match c {
+            wordcraft_doc::para::OBJ => continue,
+            '\t' | wordcraft_doc::para::LINE_BREAK | wordcraft_doc::para::PAGE_BREAK | wordcraft_doc::para::COLUMN_BREAK => ' ',
+            c if c.is_control() => continue,
+            c => c,
+        };
+        n += 1;
+        out.push(if n > max { '…' } else { c });
+    }
+}
+
+/// The suggestion whose own piece holds the letter at `pos`: the one after it, or with `before`
+/// the one before it. At a border between two suggestions the clicked letter decides.
+fn at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usize> {
+    let hit = |pc: &Piece| {
+        if pc.path != pos.path {
+            return false;
+        }
+        if pc.mark {
+            return !before && pos.off == pc.from;
+        }
+        let c = if before { pos.off.checked_sub(1) } else { Some(pos.off) };
+        c.is_some_and(|c| pc.from <= c && c < pc.to)
+    };
+    list.iter().position(|g| g.start.story == pos.story && g.pieces.iter().any(hit))
+}
+
+/// Accept or reject one whole suggestion. Its pieces are settled from the end back (a paragraph's
+/// text before its mark), so the earlier pieces' places stay right.
+fn resolve(s: &mut Session, g: &Suggestion, accept: bool) -> Result<(), CmdError> {
+    let story = g.start.story;
+    let mut i = g.pieces.len();
+    while i > 0 {
+        let path = g.pieces[i - 1].path.clone();
+        let mut j = i;
+        while j > 0 && g.pieces[j - 1].path == path {
+            j -= 1;
+        }
+        let chunk = &g.pieces[j..i];
+        for pc in chunk.iter().rev().filter(|pc| !pc.mark) {
+            let para = s.doc.para_mut(story, &pc.path)?;
+            let removes = if pc.del.is_some() { accept } else { !accept };
+            if removes {
+                para.delete(pc.from, pc.to)?;
+            } else if pc.del.is_some() {
+                // A rejected removal: the text stays; someone's pending addition of it stays too.
+                para.format(pc.from, pc.to, &|c| c.del = None)?;
+            } else {
+                para.format(pc.from, pc.to, &|c| c.ins = None)?;
+            }
+        }
+        if chunk.iter().any(|pc| pc.mark) {
+            resolve_mark(s, story, &path, accept)?;
+        }
+        i = j;
+    }
+    Ok(())
+}
+
+/// Accept or reject the added / removed paragraph mark at `path`, leaving its formatting change.
+fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, accept: bool) -> Result<(), CmdError> {
+    let para = s.doc.para_mut(story, path)?;
+    let (ins, del) = (para.mark.ins, para.mark.del);
+    let removes = if del.is_some() { accept } else { ins.is_some() && !accept };
+    if removes {
+        // As Accept / Reject at the caret: an emptied paragraph goes whole; an empty one with a
+        // section break hands its section to the next.
+        let sectioned = story == StoryRef::Body
+            && path.0.len() == 1
+            && s.doc.para(story, path).is_some_and(|p| p.is_empty() && p.section.is_some())
+            && crate::cmd::has_next_para(s, story, path);
+        if sectioned {
+            s.doc.remove_section_break(path.last());
+        }
+        if crate::cmd::remove_empty_para(s, story, path)? || crate::cmd::join_next_para(s, story, path)? {
+            return Ok(());
+        }
+    }
+    let para = s.doc.para_mut(story, path)?;
+    if del.is_some() && !accept {
+        para.mark.del = None;
+    } else {
+        para.mark.ins = None;
+        para.mark.del = None;
+    }
+    para.touch();
+    Ok(())
+}
+
+/// `review.accept` / `review.reject`. With `pos` (and `side`, the clicked letter is `after` it by
+/// default or `before` it): the whole suggestion there, an error when there is none. With
+/// `group`: the whole suggestion at the caret or holding the selection, else as without it.
+/// Without either: the change at the selection, as before.
+pub(super) fn resolve_then(s: &mut Session, v: &Value, accept: bool) -> CmdResult {
+    let clicked = match v.get("pos") {
+        Some(x) => {
+            let pos = crate::cmd::parse_pos(x).ok_or_else(|| CmdError::Params("`pos`: a position".into()))?;
+            let before = match p::str(v, "side") {
+                None | Some("after") => false,
+                Some("before") => true,
+                Some(_) => return Err(CmdError::Params("`side`: \"before\" or \"after\"".into())),
+            };
+            Some((pos, before))
+        }
+        None => None,
+    };
+    if clicked.is_none() && p::bool(v, "group") != Some(true) {
+        return super::changes::resolve_sel_then(s, v, accept);
+    }
+    let found = match clicked {
+        Some((pos, before)) => {
+            let list = suggestions(s, pos.story);
+            let i = at(&list, &pos, before).ok_or_else(|| CmdError::Params("no suggestion at `pos`".into()))?;
+            list.into_iter().nth(i)
+        }
+        None => {
+            let (a, b) = s.sel.ordered();
+            let list = suggestions(s, a.story);
+            let i = if a == b { at(&list, &a, true).or_else(|| at(&list, &a, false)) } else { at(&list, &a, false) };
+            // A selection counts only when it lies inside the suggestion.
+            i.filter(|&i| a == b || (list[i].start <= a && b <= list[i].end)).and_then(|i| list.into_iter().nth(i))
+        }
+    };
+    let Some(g) = found else { return super::changes::resolve_sel_then(s, v, accept) };
+    resolve(s, &g, accept)?;
+    s.sel = Selection::caret(g.start.clone());
+    s.clamp_selection();
+    if p::bool(v, "next") == Some(true) { select_next(s) } else { sel_result(s) }
+}
+
+/// After a suggestion is settled: select the next change from the caret, a whole suggestion
+/// when the next change is (part of) one.
+fn select_next(s: &mut Session) -> CmdResult {
+    let caret = s.sel.ordered().0;
+    super::changes::select_next_unresolved(s)?;
+    let picked = s.sel.ordered().0;
+    let list = suggestions(s, caret.story);
+    let wrapped = picked < caret;
+    let g = list
+        .iter()
+        .find(|g| g.start >= caret && (wrapped || g.start <= picked))
+        .or_else(|| list.iter().find(|g| g.start <= picked && picked <= g.end));
+    if let Some(g) = g {
+        s.sel = Selection { anchor: g.start.clone(), focus: g.end.clone() };
+    }
+    sel_result(s)
+}
+
+/// `review.trackedSuggestions`: the body's suggestions, one row each.
+pub(super) fn list_suggestions(s: &mut Session, _: &Value) -> CmdResult {
+    Ok(Value::Array(
+        suggestions(s, StoryRef::Body)
+            .iter()
+            .map(|g| {
+                json!({
+                    "kind": g.kind(), "start": pos_json(&g.start), "end": pos_json(&g.end),
+                    "author": g.author, "date": g.date, "old": g.old, "new": g.new,
+                })
+            })
+            .collect(),
+    ))
+}

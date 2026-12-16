@@ -12,17 +12,23 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 mod changes;
 mod comments;
 mod proofing;
+mod suggestions;
 
 pub use changes::{
     DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions, has_format_changes, move_changes, tracking_json,
 };
-use changes::{list_changes, nav_change, resolve_all_then, resolve_sel_then, tracking_options};
+use changes::{list_changes, nav_change, resolve_all_then, tracking_options};
+pub use suggestions::{Piece, Suggestion, suggestions as suggestion_groups};
+use suggestions::{list_suggestions, resolve_then};
 use comments::{
     comment_at_caret, comments_change, delete_comment, edit_comment, list_comments, nav_comment, new_comment, reply, validate_comment_id,
 };
 pub use comments::{comment_list, comment_range_at_caret};
 pub(crate) use comments::{ClipComments, Dropped, comments_with_text, drop_emptied_comments, keep_cut_comments, restore_clip_comments, take_clip_comments};
 use proofing::{all_issues, issue_at, next_issue, suggestions, thesaurus, word_count};
+
+/// What `review.accept` / `review.reject` take.
+const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (the whole suggestion at the caret)}"#;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -55,10 +61,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"stopTracking"?: bool (also turn Track Changes off)}"#),
         CommandSpec::new("review.rejectAll", "Reject All Changes", "Review › Changes", |s, v| resolve_all_then(s, v, false))
             .params(r#"{"stopTracking"?: bool (also turn Track Changes off)}"#),
-        CommandSpec::new("review.accept", "Accept", "Review › Changes", |s, v| resolve_sel_then(s, v, true))
-            .params(r#"{"next"?: bool (then select the next change)}"#),
-        CommandSpec::new("review.reject", "Reject", "Review › Changes", |s, v| resolve_sel_then(s, v, false))
-            .params(r#"{"next"?: bool (then select the next change)}"#),
+        CommandSpec::new("review.accept", "Accept", "Review › Changes", |s, v| resolve_then(s, v, true)).params(RESOLVE_PARAMS),
+        CommandSpec::new("review.reject", "Reject", "Review › Changes", |s, v| resolve_then(s, v, false)).params(RESOLVE_PARAMS),
+        CommandSpec::new("review.trackedSuggestions", "Suggestions", "Review › Changes", list_suggestions).pure(),
         CommandSpec::new("review.nextChange", "Next Change", "Review › Changes", |s, _| nav_change(s, 1)).pure(),
         CommandSpec::new("review.previousChange", "Previous Change", "Review › Changes", |s, _| nav_change(s, -1)).pure(),
         CommandSpec::new("review.markup", "Display for Review", "Review › Tracking", |s, v| {
@@ -156,3 +161,5 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod suggestions_tests;
