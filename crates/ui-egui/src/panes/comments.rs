@@ -175,6 +175,12 @@ pub(crate) fn take_comment_focus_frame(app: &mut WordApp) -> bool {
 /// A comment's text, editable in place (the Comments pane and the balloons). Every edit is
 /// written to the document as it is typed (so a save, an autosave or closing the page never
 /// misses it), and the edits of one sitting in the field are one `review.editComment` undo step.
+/// Gives a card's text box the accessible name `label` (its hint text is not a name), so it can be
+/// found and announced (StarDocs card 359).
+fn name_field(ui: &Ui, field: &egui::Response, label: &str) {
+    ui.ctx().accesskit_node_builder(field.id, |n| n.set_label(label));
+}
+
 /// Escape puts back the text the field had when the sitting began.
 pub(crate) fn comment_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Option<egui::FontId>, focus: bool) {
     let Some(part) = app.session.doc.comments.get(&id).map(|c| c.part) else { return };
@@ -198,6 +204,7 @@ pub(crate) fn comment_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Opti
         edit = edit.frame(egui::Frame::NONE.inner_margin(ui.spacing().button_padding));
     }
     let r = capped_field(ui, field.with("scroll"), font.as_ref(), edit);
+    name_field(ui, &r, &tl!("Add a comment"));
     let wanted = drafts(app).focus.is_some_and(|(f, _)| f == id);
     if wanted && r.has_focus() {
         drafts(app).focus = None;
@@ -325,6 +332,7 @@ fn reply_field(app: &mut WordApp, ui: &mut Ui, id: u32, font: Option<egui::FontI
         edit = edit.margin(egui::vec2(10.0, 9.0));
     }
     let r = capped_field(ui, field.with("scroll"), font.as_ref(), edit);
+    name_field(ui, &r, &tl!("Reply"));
     if focus {
         r.request_focus();
     }
