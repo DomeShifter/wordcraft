@@ -317,6 +317,10 @@ pub(crate) fn reply_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Option
 fn reply_field(app: &mut WordApp, ui: &mut Ui, id: u32, font: Option<egui::FontId>, focus: bool, post_on_blur: bool) -> bool {
     let mut text = drafts(app).replies.get(&id).cloned().unwrap_or_default();
     let editable = crate::widgets::enabled(app, "review.reply");
+    // Someone who can't reply (a viewer, the public page) gets no reply box at all, not a dead one.
+    if !editable {
+        return false;
+    }
     let field = field_id(app, ui, "comment_reply", id);
     let mut edit = egui::TextEdit::multiline(&mut text)
         .id(field)
