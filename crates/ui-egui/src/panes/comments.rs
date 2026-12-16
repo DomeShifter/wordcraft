@@ -204,7 +204,10 @@ pub(crate) fn comment_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Opti
         edit = edit.frame(egui::Frame::NONE.inner_margin(ui.spacing().button_padding));
     }
     let r = capped_field(ui, field.with("scroll"), font.as_ref(), edit);
-    name_field(ui, &r, &tl!("Add a comment"));
+    // Only a box someone can type in is named for typing; a read-only comment is just its text.
+    if editable {
+        name_field(ui, &r, &tl!("Add a comment"));
+    }
     let wanted = drafts(app).focus.is_some_and(|(f, _)| f == id);
     if wanted && r.has_focus() {
         drafts(app).focus = None;
