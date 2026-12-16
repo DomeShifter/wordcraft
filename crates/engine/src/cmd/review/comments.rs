@@ -313,7 +313,8 @@ pub(crate) fn drop_emptied_comments(s: &mut Session, had_text: &BTreeSet<u32>, a
     for id in &ids {
         if let Some(c) = s.doc.comments.get(id) {
             let text = s.doc.parts.get(&c.part).map(|p| p.blocks.clone()).unwrap_or_default();
-            s.dropped_comments.push(Dropped { id: *id, comment: c.clone(), text, anchored: gone.contains(id) });
+            let plain = s.doc.plain_text(StoryRef::Part(c.part));
+            s.dropped_comments.push(Dropped { id: *id, comment: c.clone(), text, anchored: gone.contains(id), plain });
         }
     }
     // Marks before the caret in its paragraph go, and move it.
@@ -340,6 +341,8 @@ pub(crate) struct Dropped {
     pub text: wordcraft_doc::Blocks,
     /// It had marks in the text (a reply has none).
     pub anchored: bool,
+    /// Its text as plain text, to tell it from a comment of the same author and second.
+    pub plain: String,
 }
 
 /// What the last Cut took out: the document it was cut from, the clipboard copy it goes with
@@ -405,6 +408,22 @@ pub(crate) fn keep_cut_comments(s: &mut Session) -> Result<(), CmdError> {
     Ok(())
 }
 
+/// Takes every comment mark out of `frag`: a Paste that carries no comments pastes text only.
+pub(crate) fn strip_comment_marks(frag: &mut wordcraft_doc::edit::Fragment) {
+    for b in &mut frag.blocks {
+        crate::cmd::paste::each_para(b, 0, &mut |p| {
+            let at: Vec<usize> = p
+                .objects_with_offsets()
+                .filter(|(_, o)| matches!(o, InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }))
+                .map(|(off, _)| off)
+                .collect();
+            for off in at.into_iter().rev() {
+                let _ = p.delete(off, off + wordcraft_doc::para::OBJ.len_utf8());
+            }
+        });
+    }
+}
+
 /// Gives the marks of `frag` their new ids.
 fn renumber_marks(frag: &mut wordcraft_doc::edit::Fragment, map: &BTreeMap<u32, u32>) {
     for b in &mut frag.blocks {
@@ -426,9 +445,13 @@ fn renumber_marks(frag: &mut wordcraft_doc::edit::Fragment, map: &BTreeMap<u32, 
 /// them back). They go once: a second Paste of the same cut carries none. The marks in `frag`
 /// are renumbered to the ids the comments will have.
 pub(crate) fn take_clip_comments(s: &mut Session, frag: &mut wordcraft_doc::edit::Fragment) -> Vec<(u32, Dropped)> {
-    let Some(c) = s.clip_comments.take() else { return Vec::new() };
-    let back = c.items.iter().any(|d| s.doc.comments.values().any(|x| x.author == d.comment.author && x.date == d.comment.date && x.date_utc == d.comment.date_utc));
+    let Some(c) = s.clip_comments.take() else {
+        strip_comment_marks(frag);
+        return Vec::new();
+    };
+    let back = c.items.iter().any(|d| s.doc.comments.values().any(|x| x.author == d.comment.author && x.date == d.comment.date && x.date_utc == d.comment.date_utc && s.doc.plain_text(StoryRef::Part(x.part)) == d.plain));
     if c.document_id != s.document_id() || c.fragment != *frag || back {
+        strip_comment_marks(frag);
         return Vec::new();
     }
     let mut used: BTreeSet<u32> = s.doc.comments.keys().copied().collect();
