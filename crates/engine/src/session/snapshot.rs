@@ -77,6 +77,9 @@ impl Session {
             user_dict_path: _,
             dirty,
             clipboard: _,
+            // Shared with the clipboard (a Paste checks the document id it was cut from).
+            clip_comments: _,
+            dropped_comments: _,
             // Like the clipboard: what the next paste can make a move of.
             pending_move: _,
             clipboard_text: _,

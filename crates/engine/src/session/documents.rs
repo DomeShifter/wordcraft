@@ -242,6 +242,9 @@ impl Session {
             // Shared by every open document.
             user_dict_path: _,
             clipboard: _,
+            // Shared with the clipboard (a Paste checks the document id it was cut from).
+            clip_comments: _,
+            dropped_comments: _,
             clipboard_text: _,
             clipboard_html: _,
             clipboard_rtf: _,
