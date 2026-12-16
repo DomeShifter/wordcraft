@@ -134,12 +134,15 @@ pub(crate) fn card(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
                     let _ = commit_comment(app, id);
                     ui.data_mut(|d| d.remove::<bool>(new_key));
                     ui.memory_mut(|m| m.surrender_focus(field));
+                    // As in Google Docs: the keyboard goes back to the page (StarDocs card 359).
+                    app.canvas.want_focus = true;
                 }
                 if pill(ui, &look.buttons, tl!("Cancel"), false).clicked() {
                     drafts(app).edits.remove(&id);
                     drafts(app).live = None;
                     ui.data_mut(|d| d.remove::<bool>(new_key));
                     let _ = app.run("review.deleteComment", json!({"id": id}));
+                    app.canvas.want_focus = true;
                 }
             });
             return;
@@ -161,6 +164,7 @@ pub(crate) fn card(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
             button_row(ui, |ui| {
                 if pill(ui, &look.buttons, tl!("Reply"), true).clicked() {
                     let _ = commit_reply(app, id);
+                    app.canvas.want_focus = true;
                 }
                 if pill(ui, &look.buttons, tl!("Cancel"), false).clicked() {
                     drafts(app).replies.remove(&id);
@@ -208,6 +212,7 @@ pub(crate) fn header(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, c: &Va
                 }
                 if ui.button(tl!("Delete")).clicked() {
                     let _ = app.run("review.deleteComment", json!({"id": id}));
+                    app.canvas.want_focus = true;
                 }
             });
             if !resolved && round_icon(ui, "check", tl!("Resolve"), ICON, look.buttons.fill, hover).clicked() {
