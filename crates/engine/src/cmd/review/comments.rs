@@ -449,7 +449,9 @@ pub(crate) fn take_clip_comments(s: &mut Session, frag: &mut wordcraft_doc::edit
         strip_comment_marks(frag);
         return Vec::new();
     };
-    let back = c.items.iter().any(|d| s.doc.comments.values().any(|x| x.author == d.comment.author && x.date == d.comment.date && x.date_utc == d.comment.date_utc && s.doc.plain_text(StoryRef::Part(x.part)) == d.plain));
+    // Back = that very comment is in the document again (an Undo of the cut): same id and the same record,
+    // its text part included. A different comment that only looks alike (same author, minute and words) is not.
+    let back = c.items.iter().any(|d| s.doc.comments.get(&d.id).is_some_and(|x| *x == d.comment && s.doc.plain_text(StoryRef::Part(x.part)) == d.plain));
     if c.document_id != s.document_id() || c.fragment != *frag || back {
         strip_comment_marks(frag);
         return Vec::new();
