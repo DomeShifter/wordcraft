@@ -74,8 +74,10 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
             let a = mk(from);
             let b = if is_mark { after_mark.clone() } else { mk(to) };
             if ins.is_none() && del.is_none() {
-                // A comment anchor inside a suggestion doesn't end it; other text does.
-                let anchor = !is_mark && matches!(para.object_at(from), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }));
+                // A comment anchor inside a suggestion doesn't end it; other text does. Anchors
+                // share a run with the plain text beside them, so every character must be one.
+                let is_anchor = |k: usize| matches!(para.object_at(k), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }));
+                let anchor = !is_mark && para.text.get(from..to).is_some_and(|t| t.char_indices().all(|(i, _)| is_anchor(from + i)));
                 open = if anchor && open.as_ref() == Some(&a) { Some(b) } else { None };
                 continue;
             }

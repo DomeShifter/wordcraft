@@ -385,3 +385,30 @@ fn docx_replace_one_click_and_export_unchanged() {
     let xml = document_xml(&wordcraft_docx::write(&s.doc).unwrap());
     assert!(!xml.contains("<w:del ") && !xml.contains("<w:ins "), "{xml}");
 }
+
+/// Reviewer #1133: comment anchors share a run with the unchanged text beside them; that text
+/// still splits two additions by one person.
+#[test]
+fn comment_on_unchanged_text_between_two_adds_keeps_two_suggestions() {
+    let mut s = tracked("abc", "Ana");
+    s.run("review.trackChanges", &json!({"value": false})).unwrap();
+    s.run("select.all", &json!({})).unwrap();
+    s.run("review.newComment", &json!({"text": "note"})).unwrap();
+    s.run("review.trackChanges", &json!({"value": true})).unwrap();
+    s.run("caret.docStart", &json!({})).unwrap();
+    s.run("text.insert", &json!({"text": "foo"})).unwrap();
+    s.run("caret.docEnd", &json!({})).unwrap();
+    s.run("text.insert", &json!({"text": "bar"})).unwrap();
+    assert_eq!(rows(&mut s), vec![row("Ana", "insert", "", "foo"), row("Ana", "insert", "", "bar")]);
+    // Accepting one leaves the other pending.
+    click(&mut s, "review.accept", (0, 0), "after").unwrap();
+    assert_eq!(rows(&mut s), vec![row("Ana", "insert", "", "bar")]);
+    assert_eq!(s.doc.comments.len(), 1, "the comment stays");
+
+    // Positive control: a comment anchor inside one addition doesn't split it.
+    let mut s = tracked("", "Ana");
+    s.run("text.insert", &json!({"text": "foo bar"})).unwrap();
+    sel(&mut s, (0, 2), (0, 5));
+    s.run("review.newComment", &json!({"text": "note"})).unwrap();
+    assert_eq!(rows(&mut s), vec![row("Ana", "insert", "", "foo bar")]);
+}
