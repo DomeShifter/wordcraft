@@ -304,4 +304,33 @@ fn a_visible_child_left_open_ends_with_its_hidden_parent() {
         .expect("after1 is pasted");
     let at = p.text.find("after1").unwrap();
     assert_ne!(p.props_of_char(at).bold, Some(true), "the bold child ended with its hidden parent");
+    // A hidden block ends the shown paragraph it starts in, with what is open in it.
+    let s = check("<p><b>keep1<div hidden>gone1</div>after2", &["gone1"], &["keep1", "after2"]);
+    let p = s
+        .doc
+        .body
+        .iter()
+        .find_map(|b| if let Block::Para(p) = &**b { p.text.contains("after2").then_some(p) } else { None })
+        .expect("after2 is pasted");
+    assert!(!p.text.contains("keep1"), "the hidden div ended the paragraph: {}", p.text);
+    let at = p.text.find("after2").unwrap();
+    assert_ne!(p.props_of_char(at).bold, Some(true), "the bold ended with the paragraph");
+}
+
+#[test]
+fn hidden_empty_elements_headings_ruby_and_option_groups_end_where_html_ends_them() {
+    check("<p>keep1<img hidden alt=\"gone1\">keep2<br hidden>keep3</p>", &["gone1"], &["keep1", "keep2", "keep3"]);
+    check("<h1 hidden>gone2<h2>keep4</h2>", &["gone2"], &["keep4"]);
+    check("<p>keep5<ruby style=\"display:none\">gone3<rt>gone4</rt></ruby>keep6</p>", &["gone3", "gone4"], &["keep5", "keep6"]);
+    check(
+        "<select><optgroup hidden><option>gone5<optgroup><option>keep7</select><p>after1",
+        &["gone5"],
+        &["keep7", "after1"],
+    );
+    check("<select><option hidden>gone6<option>keep8</select><p>after2", &["gone6"], &["keep8", "after2"]);
+    // A section start ends a hidden row even with no row after it.
+    check("<table><tr hidden><td>gone7<tbody><td>keep9</table><p>after3", &["gone7"], &["keep9", "after3"]);
+    // `</tr>` ends the hidden cell left open in it; `</th>` ends a hidden `td` too.
+    check("<table><tr><td>keep10<td hidden>gone8</tr>keep11</table>", &["gone8"], &["keep10", "keep11"]);
+    check("<table><tr><td>keep12<td hidden>gone9</th>keep13</tr></table>", &["gone9"], &["keep12", "keep13"]);
 }
