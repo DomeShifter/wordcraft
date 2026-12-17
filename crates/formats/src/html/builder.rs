@@ -173,6 +173,9 @@ struct Hid {
     /// Hidden by `visibility:hidden` only: a child may say `visibility:visible`. `display:none`
     /// and the `hidden` attribute hide everything in the element.
     text_only: bool,
+    /// Inside it, a child the page hides whole (`display:none`): its name and how many of that
+    /// name are open. Nothing in that child comes back, whatever it says about visibility.
+    sub: Option<(String, usize)>,
 }
 
 /// A hidden element, while one of its children that says `visibility:visible` is read.
@@ -616,7 +619,13 @@ impl<'r> Builder<'r> {
     /// while the hidden one is open ends it; and a child of a `visibility:hidden` element that
     /// says `visibility:visible` is read as normal.
     pub(super) fn skip_tag(&mut self, name: &str, attrs: &[(String, String)], self_close: bool) -> bool {
-        let Some(h) = self.hidden.as_ref() else { return false };
+        let Some(h) = self.hidden.as_mut() else { return false };
+        if let Some((n, d)) = h.sub.as_mut() {
+            if name == n.as_str() && !self_close && !is_void(name) {
+                *d += 1;
+            }
+            return true;
+        }
         let (hname, text_only) = (h.name.clone(), h.text_only);
         let implied = implied_end(&hname);
         if let Some((starts, _, _)) = implied
@@ -632,7 +641,14 @@ impl<'r> Builder<'r> {
             && !matches!(name, "script" | "style" | "noscript" | "template" | "textarea" | "math" | "ruby" | "title" | "meta" | "link" | "base" | "head" | "body" | "html")
         {
             let css = self.css_of(name, attrs);
-            if says_visible(&css) && !hide_of(name, attrs, &css).0 {
+            let (hides, child_text_only) = hide_of(name, attrs, &css);
+            if hides && !child_text_only {
+                if let Some(h) = self.hidden.as_mut() {
+                    h.sub = Some((name.to_string(), 1));
+                }
+                return true;
+            }
+            if says_visible(&css) && !hides {
                 if let Some(hid) = self.hidden.take() {
                     self.suspended.push(Susp { hid, child: name.to_string(), cdepth: 0, pdepth: 0 });
                 }
@@ -661,6 +677,15 @@ impl<'r> Builder<'r> {
     /// parent's), to be read as normal.
     pub(super) fn skip_end(&mut self, name: &str) -> bool {
         let Some(h) = self.hidden.as_mut() else { return true };
+        if let Some((n, d)) = h.sub.as_mut() {
+            if name == n.as_str() {
+                *d -= 1;
+                if *d == 0 {
+                    h.sub = None;
+                }
+            }
+            return false;
+        }
         if let Some((_, ends, nests)) = implied_end(&h.name) {
             if h.inner > 0 {
                 if nests.contains(&name) {
@@ -1278,7 +1303,7 @@ impl<'r> Builder<'r> {
         let (hides, text_only) = hide_of(name, attrs, &css);
         if hides {
             if !is_void(name) {
-                self.hidden = Some(Hid { name: name.to_string(), depth: 1, inner: 0, text_only });
+                self.hidden = Some(Hid { name: name.to_string(), depth: 1, inner: 0, text_only, sub: None });
             }
             return;
         }
