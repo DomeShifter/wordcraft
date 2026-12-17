@@ -89,6 +89,58 @@ fn display_none_is_not_overridden_by_a_child() {
 }
 
 #[test]
+fn an_unclosed_display_none_child_of_a_hidden_parent_does_not_swallow_the_rest() {
+    // A paragraph whose end tag is left out ends at the next paragraph, and at its parent's end.
+    check(
+        "<div style=\"visibility:hidden\"><p style=\"display:none\">gone1<p>gone2</div><p>Rest1",
+        &["gone1", "gone2"],
+        &["Rest1"],
+    );
+    check("<div style=\"visibility:hidden\"><p style=\"display:none\">gone3</div><p>Rest2", &["gone3"], &["Rest2"]);
+    // A span never closed ends with its parent.
+    check("<div style=\"visibility:hidden\"><span style=\"display:none\">gone4</div><p>Rest3", &["gone4"], &["Rest3"]);
+    check("<div style=\"visibility:hidden\"><div><span hidden>gone5</div>gone6</div><p>Rest4", &["gone5", "gone6"], &["Rest4"]);
+    // An item whose end tag is left out ends at the next item and at its list's end.
+    check(
+        "<ul style=\"visibility:hidden\"><li style=\"display:none\">gone7<li>gone8</ul><p>Rest5",
+        &["gone7", "gone8"],
+        &["Rest5"],
+    );
+    check("<ul style=\"visibility:hidden\"><li hidden>gone9</ul><p>Rest6", &["gone9"], &["Rest6"]);
+    // A closed child inside still works, same-name nesting too.
+    check(
+        "<div style=\"visibility:hidden\"><div style=\"display:none\">gone10<div>gone11</div>gone12</div>gone13</div>Rest7",
+        &["gone10", "gone11", "gone12", "gone13"],
+        &["Rest7"],
+    );
+    // A list inside the hidden item belongs to it.
+    check(
+        "<ul style=\"visibility:hidden\"><li style=\"display:none\">gone14<ul><li>gone15</ul>gone16<li>gone17</ul><p>Rest8",
+        &["gone14", "gone15", "gone16", "gone17"],
+        &["Rest8"],
+    );
+}
+
+#[test]
+fn a_visible_cell_in_a_hidden_table_keeps_its_text_only() {
+    // Known gap, pinned: a hidden table's rows and cells are not rebuilt around a visible part, so
+    // the text of a visible cell comes in as plain text and the hidden cells stay out.
+    let s = check(
+        "<table style=\"visibility:hidden\"><tr><td>gone1<td style=\"visibility:visible\">shown1</table>keep1",
+        &["gone1"],
+        &["shown1", "keep1"],
+    );
+    assert!(tables(&s).is_empty(), "no table is built from a hidden one");
+}
+
+#[test]
+fn an_end_tag_of_the_other_cell_kind_ends_a_hidden_cell_as_it_ends_a_visible_one() {
+    // The page reader closes a cell with `</td>` or `</th>` alike; the hidden cell does the same.
+    check("<table><tr><td>keep1<td hidden>gone1</th><td>keep2</table>after1", &["gone1"], &["keep1", "keep2", "after1"]);
+    check("<table><tr><th>keep3<th hidden>gone2</td><th>keep4</table>after2", &["gone2"], &["keep3", "keep4", "after2"]);
+}
+
+#[test]
 fn an_unclosed_hidden_cell_ends_at_the_next_cell_row_or_table() {
     let s = check(
         "<table><tr><td>keep1<td style=\"display:none\">gone1<td>keep2<tr><td>keep3<td hidden>gone2</table><p>after1",
