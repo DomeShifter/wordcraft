@@ -275,6 +275,9 @@ pub struct CanvasState {
     /// The suggestion rows the host Comments pane drew last frame (StarDocs card 360 S3): for the
     /// control channel and tests.
     pub pane_suggestion_rows: Vec<PaneSuggestionRow>,
+    /// Where the pane's Accept all and Reject all buttons were drawn last frame (card 360 S4), or
+    /// `None` when they are not shown: for the control channel and tests.
+    pub pane_settle_all: Option<(egui::Rect, egui::Rect)>,
     /// A paste event arrived since the last Mod+V release (see `keys::canvas_events`).
     pub(crate) pasted: bool,
     /// A V (or Paste key) press reached the canvas since its last release. egui-winit keeps Mod+V
@@ -498,6 +501,7 @@ impl Default for CanvasState {
             suggestion: None,
             pane_card_rects: Vec::new(),
             pane_suggestion_rows: Vec::new(),
+            pane_settle_all: None,
             table_tool: None,
             table_stroke: None,
             table_resize: None,

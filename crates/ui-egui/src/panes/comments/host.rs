@@ -51,8 +51,31 @@ pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool 
     // The suggestions, one per group (StarDocs card 360 S3), listed after the threads.
     let suggestions = wordcraft_engine::cmd::review::suggestion_groups(&app.session, wordcraft_doc::StoryRef::Body);
     app.canvas.pane_suggestion_rows.clear();
+    app.canvas.pane_settle_all = None;
     if !list.iter().any(is_root) && suggestions.is_empty() {
         return false;
+    }
+    // Accept all / Reject all (card 360 S4): the same commands as Tools > Review, for someone who may
+    // settle suggestions, and only while there are some. Each is one Undo step.
+    if !suggestions.is_empty() && crate::canvas::suggestion_card::may_settle(app) {
+        let mut chosen = None;
+        let spots = ui
+            .horizontal(|ui| {
+                let accept = crate::host_look::pill(ui, &look.buttons, &tl!("Accept all"), false);
+                let reject = crate::host_look::pill(ui, &look.buttons, &tl!("Reject all"), false);
+                if accept.clicked() {
+                    chosen = Some("review.acceptAll");
+                } else if reject.clicked() {
+                    chosen = Some("review.rejectAll");
+                }
+                (accept.rect, reject.rect)
+            })
+            .inner;
+        app.canvas.pane_settle_all = Some(spots);
+        if let Some(cmd) = chosen {
+            let _ = app.run(cmd, json!({}));
+            return true;
+        }
     }
     // Show all / only open / only resolved threads (kept per document while it is open).
     let filter_key = egui::Id::unique(("host_comment_filter", app.session.document_id()));
