@@ -91,7 +91,8 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     // Expanded always shows the cards: `geometry` reserves their column beside every page (the
     // window scrolls sideways when it is too narrow), so there is no "no room" case to fall back
     // from (card 282: Expanded showed icons only whenever the page sat near the window's edge).
-    let wide = !icons_only;
+    // (No column is reserved when only a suggestion's card is open: it goes beside the page as room allows.)
+    let wide = !icons_only && super::geometry::host_margin(app).is_some();
     let mut clicked: Option<usize> = None;
     if wide {
         let mut heights: HashMap<u32, f32> = ui.data(|d| d.get_temp(heights_key(app))).unwrap_or_default();
@@ -200,8 +201,14 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
             ui.ctx().request_repaint();
         }
         if let (Some(t), Some(g)) = (threads.iter().find(|t| t.id == CARD_ID), &suggestion) {
-            let (w, at) = place(t, None);
-            suggestion_card::draw(app, ui, &look, &margin, g, at, w, FIRST_HEIGHT);
+            // Beside the page when the window has the room, else over the page under the line.
+            let w = margin.card_width.min(view.width() - 16.0);
+            let beside = rects.get(t.page).map(|pr| pr.max.x + margin.gap).filter(|x| x + w <= view.max.x - 8.0);
+            let at = beside.map_or_else(|| place(t, None).1, |x| pos2(x, t.top));
+            let key = egui::Id::unique(("suggestion_card_height", app.session.document_id()));
+            let last = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(FIRST_HEIGHT);
+            let r = suggestion_card::draw(app, ui, &look, &margin, g, at, w, last);
+            ui.data_mut(|d| d.insert_temp(key, r.height()));
         } else if let Some(t) = active.and_then(|a| threads.iter().find(|t| t.id == a)) {
             let (w, at) = place(t, icon_of(app, t.id));
             let mut heights = HashMap::new();

@@ -9,7 +9,9 @@ use super::{
 /// comment's replies under it. Clicking a balloon selects it, like Word: its text becomes editable
 /// in place, with Reply, Resolve and Delete (the same commands as the Comments pane).
 pub(super) fn balloons(app: &mut WordApp, ui: &mut Ui, painter: &egui::Painter, rects: &[Rect], layout: &DocLayout, scale: f32, view: Rect) {
-    if super::geometry::host_margin(app).is_some() {
+    // A suggestion's card (StarDocs card 360) opens beside the page even when the document has no
+    // comments, so no column is reserved for it.
+    if super::geometry::host_margin(app).is_some() || (app.canvas.suggestion.is_some() && super::geometry::host_margin_look(app).is_some()) {
         return super::host_cards::host_cards(app, ui, rects, layout, scale, view);
     }
     app.canvas.balloon_rects.clear();
