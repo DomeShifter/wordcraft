@@ -155,8 +155,48 @@ pub(super) struct Builder<'r> {
     /// What is left of [`MAX_CSS_WORK`].
     css_work: usize,
     /// Inside an element the page hides (`display:none`, `visibility:hidden`, the `hidden`
-    /// attribute): its tag name and how many of that name are open. Nothing in it is read.
-    hidden: Option<(String, usize)>,
+    /// attribute): nothing in it is read ([`Hid`]).
+    hidden: Option<Hid>,
+    /// `visibility:hidden` elements a child turned visible again: the child is read as normal,
+    /// and the hiding comes back when it ends ([`Susp`]).
+    suspended: Vec<Susp>,
+}
+
+/// An element the page hides.
+struct Hid {
+    /// Its tag name.
+    name: String,
+    /// How many of that name are open (not used for an element with an implied end).
+    depth: usize,
+    /// How many containers of its kind opened inside it (a list in a hidden `li`).
+    inner: usize,
+    /// Hidden by `visibility:hidden` only: a child may say `visibility:visible`. `display:none`
+    /// and the `hidden` attribute hide everything in the element.
+    text_only: bool,
+}
+
+/// A hidden element, while one of its children that says `visibility:visible` is read.
+struct Susp {
+    hid: Hid,
+    /// The visible child's tag name and how many of that name are open in it.
+    child: String,
+    cdepth: usize,
+    /// How many elements of the hidden one's name opened inside the child.
+    pdepth: usize,
+}
+
+/// HTML's implied end of an element whose end tag is left out: the start tags that end it, the
+/// end tags of its parents that end it, and the elements inside it that hold another one of its
+/// kind (a list inside a list item) so those do not.
+fn implied_end(name: &str) -> Option<(&'static [&'static str], &'static [&'static str], &'static [&'static str])> {
+    Some(match name {
+        "td" | "th" => (&["td", "th", "tr", "tbody", "thead", "tfoot"], &["tr", "tbody", "thead", "tfoot", "table"], &["table"]),
+        "tr" => (&["tr", "tbody", "thead", "tfoot"], &["tbody", "thead", "tfoot", "table"], &["table"]),
+        "li" => (&["li"], &["ul", "ol", "menu"], &["ul", "ol", "menu"]),
+        "dt" | "dd" => (&["dt", "dd"], &["dl"], &["dl"]),
+        "option" => (&["option", "optgroup"], &["optgroup", "select", "datalist"], &[]),
+        _ => return None,
+    })
 }
 
 fn is_void(n: &str) -> bool {
@@ -539,12 +579,13 @@ fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
-/// Whether the page hides this element: its CSS (`css`, in cascade order) says `display:none` or
-/// `visibility:hidden`, or it has the `hidden` attribute. The page's own head, body and style
-/// elements are never hidden. StarDocs card 366: hidden text is not part of what was copied.
-fn hides(name: &str, attrs: &[(String, String)], css: &str) -> bool {
+/// Whether the page hides this element, and whether only its own text (`visibility:hidden`,
+/// which a child can turn back on) rather than all of it (`display:none` or the `hidden`
+/// attribute, which a child cannot). The page's own head, body and style elements are never
+/// hidden. StarDocs card 366: hidden text is not part of what was copied.
+fn hide_of(name: &str, attrs: &[(String, String)], css: &str) -> (bool, bool) {
     if matches!(name, "html" | "head" | "body" | "title" | "meta" | "link" | "style" | "script" | "base") {
-        return false;
+        return (false, false);
     }
     let (mut display, mut visibility) = ("", "");
     for (k, v) in decls(css) {
@@ -554,7 +595,14 @@ fn hides(name: &str, attrs: &[(String, String)], css: &str) -> bool {
             _ => {}
         }
     }
-    attr(attrs, "hidden").is_some() || display.eq_ignore_ascii_case("none") || visibility.eq_ignore_ascii_case("hidden")
+    let all = attr(attrs, "hidden").is_some() || display.eq_ignore_ascii_case("none");
+    let text_only = !all && visibility.eq_ignore_ascii_case("hidden");
+    (all || text_only, text_only)
+}
+
+/// Whether the element's own CSS says `visibility:visible` (its last word on it).
+fn says_visible(css: &str) -> bool {
+    decls(css).filter(|(k, _)| k == "visibility").last().is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("visible"))
 }
 
 impl<'r> Builder<'r> {
@@ -564,27 +612,110 @@ impl<'r> Builder<'r> {
     }
 
     /// A start tag inside a hidden element. `false` when it is not part of it: a `p` cannot hold
-    /// a `p`, so one that starts while a hidden `p` is open (its end tag left out) ends it.
-    pub(super) fn skip_tag(&mut self, name: &str, self_close: bool) -> bool {
-        let Some((open, depth)) = self.hidden.as_mut() else { return false };
-        if name == open && name == "p" && *depth == 1 {
+    /// a `p`, an `li` an `li`, a cell a cell or row (their end tags left out) so one that starts
+    /// while the hidden one is open ends it; and a child of a `visibility:hidden` element that
+    /// says `visibility:visible` is read as normal.
+    pub(super) fn skip_tag(&mut self, name: &str, attrs: &[(String, String)], self_close: bool) -> bool {
+        let Some(h) = self.hidden.as_ref() else { return false };
+        let (hname, text_only) = (h.name.clone(), h.text_only);
+        let implied = implied_end(&hname);
+        if let Some((starts, _, _)) = implied
+            && h.inner == 0
+            && starts.contains(&name)
+        {
             self.hidden = None;
             return false;
         }
-        if name == open && !self_close && !is_void(name) {
-            *depth += 1;
+        if text_only
+            && !self_close
+            && !is_void(name)
+            && !matches!(name, "script" | "style" | "noscript" | "template" | "textarea" | "math" | "ruby" | "title" | "meta" | "link" | "base" | "head" | "body" | "html")
+        {
+            let css = self.css_of(name, attrs);
+            if says_visible(&css) && !hide_of(name, attrs, &css).0 {
+                if let Some(hid) = self.hidden.take() {
+                    self.suspended.push(Susp { hid, child: name.to_string(), cdepth: 0, pdepth: 0 });
+                }
+                return false;
+            }
+        }
+        let Some(h) = self.hidden.as_mut() else { return true };
+        if let Some((_, _, nests)) = implied {
+            if nests.contains(&name) && !self_close {
+                h.inner += 1;
+            }
+            return true;
+        }
+        if name == h.name && name == "p" && h.depth == 1 {
+            self.hidden = None;
+            return false;
+        }
+        if name == h.name && !self_close && !is_void(name) {
+            h.depth += 1;
         }
         true
     }
 
-    /// An end tag inside a hidden element: the element is over when its own end tag comes.
-    pub(super) fn skip_end(&mut self, name: &str) {
-        if let Some((open, depth)) = self.hidden.as_mut()
-            && name == open
-        {
-            *depth -= 1;
-            if *depth == 0 {
+    /// An end tag inside a hidden element: the element is over when its own end tag comes, or
+    /// the end tag of a parent that ends it. `true` when the end tag is also the page's own (a
+    /// parent's), to be read as normal.
+    pub(super) fn skip_end(&mut self, name: &str) -> bool {
+        let Some(h) = self.hidden.as_mut() else { return true };
+        if let Some((_, ends, nests)) = implied_end(&h.name) {
+            if h.inner > 0 {
+                if nests.contains(&name) {
+                    h.inner -= 1;
+                }
+                return false;
+            }
+            if name == h.name || matches!((h.name.as_str(), name), ("td", "th") | ("th", "td")) {
                 self.hidden = None;
+                return false;
+            }
+            if ends.contains(&name) {
+                self.hidden = None;
+                return true;
+            }
+            return false;
+        }
+        if name == h.name {
+            h.depth -= 1;
+            if h.depth == 0 {
+                self.hidden = None;
+            }
+        }
+        false
+    }
+
+    /// A start tag read as normal while a hidden element's visible child is open.
+    fn region_start(&mut self, name: &str, self_close: bool) {
+        let Some(s) = self.suspended.last_mut() else { return };
+        if self_close || is_void(name) {
+            return;
+        }
+        if name == s.child {
+            s.cdepth += 1;
+        } else if name == s.hid.name {
+            s.pdepth += 1;
+        }
+    }
+
+    /// An end tag read as normal: the visible child is over (the hiding comes back), or the
+    /// hidden parent is (nothing is hidden any more).
+    pub(super) fn region_end(&mut self, name: &str) {
+        let Some(s) = self.suspended.last_mut() else { return };
+        if name == s.child {
+            s.cdepth = s.cdepth.saturating_sub(1);
+            if s.cdepth == 0
+                && let Some(s) = self.suspended.pop()
+            {
+                self.hidden = Some(s.hid);
+            }
+        } else if name == s.hid.name {
+            if s.pdepth > 0 {
+                s.pdepth -= 1;
+            } else {
+                self.suspended.pop();
             }
         }
     }
@@ -630,6 +761,7 @@ impl<'r> Builder<'r> {
             page,
             css_work: MAX_CSS_WORK,
             hidden: None,
+            suspended: Vec::new(),
         }
     }
 
@@ -1143,12 +1275,14 @@ impl<'r> Builder<'r> {
             return;
         }
         let css = self.css_of(name, attrs);
-        if hides(name, attrs, &css) {
+        let (hides, text_only) = hide_of(name, attrs, &css);
+        if hides {
             if !is_void(name) {
-                self.hidden = Some((name.to_string(), 1));
+                self.hidden = Some(Hid { name: name.to_string(), depth: 1, inner: 0, text_only });
             }
             return;
         }
+        self.region_start(name, self_close);
         if matches!(name, "col" | "colgroup") {
             self.table_col(name, attrs);
             if name == "col" {

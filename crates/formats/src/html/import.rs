@@ -46,7 +46,7 @@ pub(super) fn parse_in(s: &str, images: ImageLoader, page: bool) -> Flow {
             Tok::Start { name, attrs, self_close } => {
                 // Inside a hidden element nothing is read, but a script's or style's text is still
                 // cut out whole (it is not markup).
-                if b.skipping() && b.skip_tag(&name, self_close) {
+                if b.skipping() && b.skip_tag(&name, &attrs, self_close) {
                     if matches!(name.as_str(), "script" | "style" | "noscript" | "template" | "textarea") && !self_close {
                         lx.skip_past_end_tag(&name);
                     }
@@ -79,8 +79,12 @@ pub(super) fn parse_in(s: &str, images: ImageLoader, page: bool) -> Flow {
                 }
                 b.start(&name, &attrs, self_close);
             }
-            Tok::End(name) if b.skipping() => b.skip_end(&name),
-            Tok::End(name) => b.end(&name),
+            Tok::End(name) => {
+                if !b.skipping() || b.skip_end(&name) {
+                    b.end(&name);
+                    b.region_end(&name);
+                }
+            }
         }
     }
     b.finish()

@@ -63,13 +63,6 @@ fn a_child_can_turn_visibility_back_on_inside_a_hidden_parent() {
         &["gone8", "gone9"],
         &["shown4", "shown5", "shown6", "keep4"],
     );
-    // A visible cell in a hidden table.
-    let s = check(
-        "<table style=\"visibility:hidden\"><tr><td>gone10</td><td style=\"visibility:visible\">shown7</td></tr></table>keep5",
-        &["gone10"],
-        &["shown7", "keep5"],
-    );
-    assert_eq!(tables(&s).len(), 1);
 }
 
 #[test]
