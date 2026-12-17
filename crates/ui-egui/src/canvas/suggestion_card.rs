@@ -41,6 +41,10 @@ pub struct SuggestionCard {
     pub reject_rect: Rect,
 }
 
+fn rgb(r: u8, g: u8, b: u8) -> egui::Color32 {
+    egui::Color32::from_rgb(r, g, b)
+}
+
 /// The card's one line of text, as shown (and as its accessible label).
 pub fn card_line(g: &Suggestion) -> String {
     match g.kind() {
@@ -53,7 +57,7 @@ pub fn card_line(g: &Suggestion) -> String {
 /// A real primary click on the page: opens the card when it landed on a suggestion's removed or
 /// added text, else closes any open one. Called after the click has moved the caret.
 pub(super) fn on_click(app: &mut WordApp, resp: &egui::Response, rects: &[Rect], layout: &DocLayout, scale: f32) {
-    if !resp.clicked() {
+    if !resp.clicked_by(egui::PointerButton::Primary) {
         return;
     }
     app.canvas.suggestion = None;
@@ -122,41 +126,44 @@ pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: 
             }
         }));
         ui.add_space(4.0);
-        // The removed text struck out on red, the added text on green; the words between plain.
-        let font = look.text_font.clone();
-        let part = |text: &str, color: egui::Color32, chip: Option<egui::Color32>, strike: bool| {
-            let mut f = egui::TextFormat::simple(font.clone(), color);
-            if let Some(c) = chip {
-                f.background = c;
-            }
-            if strike {
-                f.strikethrough = egui::Stroke::new(1.0, color);
-            }
-            (text.to_string(), f)
-        };
+        // As the approved mockup draws it: a bold label, the removed text struck out on a rounded red
+        // chip, the added text on a rounded green chip, the words between plain.
         let (label, with) = match g.kind() {
             "replace" => (tl!("Replace"), true),
             "insert" => (tl!("Add"), false),
             _ => (tl!("Delete"), false),
         };
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = ui.available_width();
-        let mut parts = vec![part(&format!("{label}: "), look.meta_color, None, false)];
-        if !g.old.is_empty() {
-            parts.push(part(&g.old, t.red, Some(t.red.gamma_multiply(0.18)), true));
-        }
-        if with {
-            parts.push(part(&format!(" {} ", tl!("with")), look.meta_color, None, false));
-        }
-        if !g.new.is_empty() {
-            parts.push(part(&g.new, t.green, Some(t.green.gamma_multiply(0.18)), false));
-        }
-        for (text, format) in parts {
-            job.append(&text, 0.0, format);
-        }
-        let r = ui.add(egui::Label::new(job).selectable(false));
-        // The line as one label: what the card says, for a screen reader and for tests.
+        let (dim, red, red_bg, green, green_bg) = if t.dark {
+            (rgb(0x9A, 0xA0, 0xA6), rgb(0xF2, 0xB8, 0xB5), rgb(0x5C, 0x2B, 0x29), rgb(0x81, 0xC9, 0x95), rgb(0x1E, 0x46, 0x20))
+        } else {
+            (rgb(0x5F, 0x63, 0x68), rgb(0xB3, 0x26, 0x1E), rgb(0xFA, 0xD2, 0xCF), rgb(0x13, 0x73, 0x33), rgb(0xCE, 0xEA, 0xD6))
+        };
+        let size = look.text_font.size;
+        let chip = |ui: &mut Ui, text: &str, color: egui::Color32, bg: egui::Color32, strike: bool| {
+            egui::Frame::new().fill(bg).corner_radius(3).inner_margin(egui::Margin::symmetric(2, 1)).show(ui, |ui| {
+                let mut rt = egui::RichText::new(text).font(look.text_font.clone()).color(color);
+                if strike {
+                    rt = rt.strikethrough();
+                }
+                ui.add(egui::Label::new(rt).selectable(false));
+            });
+        };
         let line = card_line(g);
+        let row = ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add(egui::Label::new(egui::RichText::new(format!("{label}:")).font(crate::theme::semibold(size)).color(dim)).selectable(false));
+            if !g.old.is_empty() {
+                chip(ui, &g.old, red, red_bg, true);
+            }
+            if with {
+                ui.add(egui::Label::new(egui::RichText::new(tl!("with")).font(look.text_font.clone()).color(dim)).selectable(false));
+            }
+            if !g.new.is_empty() {
+                chip(ui, &g.new, green, green_bg, false);
+            }
+        });
+        // The line as one label: what the card says, for a screen reader and for tests.
+        let r = ui.interact(row.response.rect, ui.scope_id().with("suggestion_line"), Sense::hover());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &line));
     });
     let rect = child.min_rect();

@@ -60,8 +60,11 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     }
     let list: Vec<Value> = app.session.run("review.comments", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let is_root = |c: &Value| c.get("parent").is_none_or(Value::is_null);
+    // Comments the host hides (Comments pane open or set to Hidden, markup comments off, inline balloons) get no
+    // card or icon, even while a suggestion's card is open.
+    let show_comments = super::geometry::host_margin(app).is_some();
     let mut threads = Vec::new();
-    for (id, pos) in wordcraft_engine::cmd::review::comment_list(&app.session) {
+    for (id, pos) in wordcraft_engine::cmd::review::comment_list(&app.session).into_iter().filter(|_| show_comments) {
         let Some(pos) = pos else { continue };
         if !list.iter().any(|c| is_root(c) && c.get("id").and_then(Value::as_u64) == Some(u64::from(id))) {
             continue;
@@ -77,7 +80,8 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
     if let Some(g) = &suggestion
         && let Some((page, top, bottom)) = suggestion_card::top_left(g, layout, rects, scale, app.session.page_hint)
     {
-        threads.push(Thread { id: CARD_ID, page, top, bottom, pos: g.start.clone() });
+        // The mockup puts the card's header level with the suggestion's line, so the card starts above it.
+        threads.push(Thread { id: CARD_ID, page, top: top - 25.0, bottom, pos: g.start.clone() });
     }
     threads.sort_by(|a, b| a.top.total_cmp(&b.top));
     let active = if suggestion.is_some() && threads.iter().any(|t| t.id == CARD_ID) {
