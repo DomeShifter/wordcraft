@@ -63,6 +63,12 @@ fn a_child_can_turn_visibility_back_on_inside_a_hidden_parent() {
         &["gone8", "gone9"],
         &["shown4", "shown5", "shown6", "keep4"],
     );
+    // A hidden parent's own name inside the visible child belongs to the child.
+    check(
+        "<div style=\"visibility:hidden\"><span style=\"visibility:visible\">shown7<div>shown8</div>shown9</span>gone10</div>keep5",
+        &["gone10"],
+        &["shown7", "shown8", "shown9", "keep5"],
+    );
 }
 
 #[test]
