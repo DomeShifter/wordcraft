@@ -229,3 +229,79 @@ fn one_undo_after_a_cut_table_paste_gives_the_exact_document_back() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(s.doc, before);
 }
+
+#[test]
+fn tags_opened_inside_a_display_none_child_do_not_end_its_parent() {
+    // The inner `</div>` ends the inner div, not the hidden parent.
+    check(
+        "<div style=\"visibility:hidden\"><section style=\"display:none\"><div>s1</div>s2</section>s3</div><p>keep1",
+        &["s1", "s2", "s3"],
+        &["keep1"],
+    );
+    // A hidden item holding a display:none div that holds a list: the list's items and end are
+    // the inner list's, not the hidden item's.
+    check(
+        "<ul style=\"visibility:hidden\"><li>gone1<div style=\"display:none\"><ul><li>gone2<li>gone3</ul>gone4</div>gone5\
+         <li>gone6</ul><p>keep2",
+        &["gone1", "gone2", "gone3", "gone4", "gone5", "gone6"],
+        &["keep2"],
+    );
+    check(
+        "<ul><li hidden>gone7<div style=\"display:none\"><ul><li>gone8</ul>gone9</div>gone10<li>keep3</ul><p>keep4",
+        &["gone7", "gone8", "gone9", "gone10"],
+        &["keep3", "keep4"],
+    );
+}
+
+#[test]
+fn hiding_three_levels_deep_follows_each_level() {
+    // Visible inside hidden inside visible inside hidden, with same-name tags at every level.
+    check(
+        "<div style=\"visibility:hidden\">g1<div style=\"visibility:visible\">v1<div style=\"visibility:hidden\">g2\
+         <div style=\"visibility:visible\">v2<div>v3</div>v4</div>g3<div>g4</div>g5</div>v5<div>v6</div>v7</div>g6</div><p>keep1",
+        &["g1", "g2", "g3", "g4", "g5", "g6"],
+        &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "keep1"],
+    );
+    // The same with display:none at the deepest hidden level: nothing under it comes back.
+    check(
+        "<div style=\"visibility:hidden\">g1<span style=\"visibility:visible\">v1<span style=\"display:none\">g2\
+         <span style=\"visibility:visible\">g3</span>g4</span>v2</span>g5</div><p>keep2",
+        &["g1", "g2", "g3", "g4", "g5"],
+        &["v1", "v2", "keep2"],
+    );
+}
+
+#[test]
+fn unclosed_tags_inside_every_kind_of_hidden_end_with_it() {
+    for hide in ["style=\"display:none\"", "style=\"visibility:hidden\"", "hidden"] {
+        check(&format!("<div {hide}><p>gone1<span>gone2</div><p>keep1"), &["gone1", "gone2"], &["keep1"]);
+        check(&format!("<div {hide}><ul><li>gone3<li>gone4</div><p>keep2"), &["gone3", "gone4"], &["keep2"]);
+        check(&format!("<section {hide}><div><p>gone5<span>gone6</section><p>keep3"), &["gone5", "gone6"], &["keep3"]);
+        // Inside a display:none child of a visibility:hidden parent.
+        check(
+            &format!("<div style=\"visibility:hidden\"><section {hide}><p>gone7<span>gone8<li>gone9</section>gone10</div><p>keep4"),
+            &["gone7", "gone8", "gone9", "gone10"],
+            &["keep4"],
+        );
+        // An unclosed hidden span, p or item inside a shown list or paragraph ends with it.
+        check(&format!("<ul><li>keep5<span {hide}>gone11</ul><p>keep6"), &["gone11"], &["keep5", "keep6"]);
+        check(&format!("<ul><li {hide}><p>gone12<span>gone13</ul><p>keep7"), &["gone12", "gone13"], &["keep7"]);
+    }
+}
+
+#[test]
+fn a_visible_child_left_open_ends_with_its_hidden_parent() {
+    let s = check(
+        "<div style=\"visibility:hidden\">gone1<b style=\"visibility:visible\">shown1</div><p>after1</p>",
+        &["gone1"],
+        &["shown1", "after1"],
+    );
+    let p = s
+        .doc
+        .body
+        .iter()
+        .find_map(|b| if let Block::Para(p) = &**b { p.text.contains("after1").then_some(p) } else { None })
+        .expect("after1 is pasted");
+    let at = p.text.find("after1").unwrap();
+    assert_ne!(p.props_of_char(at).bold, Some(true), "the bold child ended with its hidden parent");
+}
