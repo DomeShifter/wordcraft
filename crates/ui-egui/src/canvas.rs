@@ -30,7 +30,7 @@ mod pages;
 mod reading;
 mod rulers;
 mod story;
-mod suggestion_card;
+pub(crate) mod suggestion_card;
 
 /// What the cached match marks were worked out from: revision, layout, count, first and last match.
 type FindMarksKey = (u64, usize, usize, Option<(Pos, Pos)>, Option<(Pos, Pos)>);
@@ -84,7 +84,7 @@ use reading::{
 use rulers::rulers;
 #[cfg(test)]
 use rulers::{RULER_LABEL_PX, RULER_MAX_MARKS, RULER_SPARSEST, RulerMark, UNIT_TICK, ruler_d, ruler_density, ruler_marks, ruler_x};
-pub use suggestion_card::SuggestionCard;
+pub use suggestion_card::{PaneSuggestionRow, SuggestionCard};
 pub use story::{EquationFrame, editing_header_footer, in_text_box};
 use story::{dims_body, equation_frame};
 pub(crate) use story::{part_kind, text_box_host};
@@ -272,6 +272,9 @@ pub struct CanvasState {
     pub suggestion: Option<SuggestionCard>,
     /// Screen rects of the host Comments pane's cards last frame (for the control channel and tests).
     pub pane_card_rects: Vec<(u32, Rect)>,
+    /// The suggestion rows the host Comments pane drew last frame (StarDocs card 360 S3): for the
+    /// control channel and tests.
+    pub pane_suggestion_rows: Vec<PaneSuggestionRow>,
     /// A paste event arrived since the last Mod+V release (see `keys::canvas_events`).
     pub(crate) pasted: bool,
     /// A V (or Paste key) press reached the canvas since its last release. egui-winit keeps Mod+V
@@ -494,6 +497,7 @@ impl Default for CanvasState {
             balloon_rects: Vec::new(),
             suggestion: None,
             pane_card_rects: Vec::new(),
+            pane_suggestion_rows: Vec::new(),
             table_tool: None,
             table_stroke: None,
             table_resize: None,

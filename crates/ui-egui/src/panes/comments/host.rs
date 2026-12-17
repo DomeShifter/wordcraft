@@ -48,7 +48,10 @@ fn empty_hint(ui: &mut Ui, look: &CommentsLook) {
 pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool {
     let list: Vec<Value> = app.session.run("review.comments", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let is_root = |c: &Value| c.get("parent").is_none_or(Value::is_null);
-    if !list.iter().any(is_root) {
+    // The suggestions, one per group (StarDocs card 360 S3), listed after the threads.
+    let suggestions = wordcraft_engine::cmd::review::suggestion_groups(&app.session, StoryRef::Body);
+    app.canvas.pane_suggestion_rows.clear();
+    if !list.iter().any(is_root) && suggestions.is_empty() {
         return false;
     }
     // Show all / only open / only resolved threads (kept per document while it is open).
@@ -101,9 +104,55 @@ pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool 
                 }
                 ui.add_space(look.card_gap);
             }
+            // Suggestions are pending changes: under All and Open, never under Resolved.
+            if filter != 2 {
+                for g in &suggestions {
+                    suggestion_row(app, ui, look, g);
+                    ui.add_space(look.card_gap);
+                }
+            }
         });
     });
     true
+}
+
+/// One suggestion as a row of the pane: the card the margin shows (who, when, the one line, tick
+/// and cross for someone who may settle it). The tick and the cross settle the whole suggestion;
+/// a click anywhere else on the row moves the caret to its text.
+fn suggestion_row(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, g: &wordcraft_engine::cmd::review::Suggestion) {
+    use crate::canvas::suggestion_card;
+    let key = egui::Id::unique(("host_pane_suggestion_h", app.session.document_id(), g.start.path.clone(), g.start.off));
+    let last: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(60.0);
+    let area = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), last));
+    let hit = ui.interact(area, key.with("click"), egui::Sense::click());
+    let buttons = suggestion_card::may_settle(app);
+    let top = ui.cursor().min.y;
+    let (settle, (accept, reject)) = suggestion_card::contents(app, ui, look, look.card, g, buttons);
+    let height = (ui.cursor().min.y - top).max(20.0);
+    ui.data_mut(|d| d.insert_temp(key, height));
+    let drawn = egui::Rect::from_min_size(area.min, vec2(area.width(), height));
+    app.canvas.pane_suggestion_rows.push(crate::canvas::PaneSuggestionRow {
+        rect: drawn,
+        author: g.author.clone(),
+        line: suggestion_card::card_line(g),
+        buttons,
+        accept,
+        reject,
+    });
+    // The tick and the cross settle the whole suggestion; the engine refuses when it has gone.
+    if let Some(accept) = settle
+        && buttons
+    {
+        let params = json!({ "pos": wordcraft_engine::cmd::pos_json(&g.start), "side": "after" });
+        let _ = app.run(if accept { "review.accept" } else { "review.reject" }, params);
+        return;
+    }
+    // Anywhere else on the row (the buttons keep their own click): the caret goes to its text.
+    if hit.clicked() || (ui.rect_contains_pointer(drawn) && ui.input(|i| i.pointer.primary_clicked()) && settle.is_none()) {
+        crate::canvas::deselect_balloon(app);
+        let _ = app.run("caret.set", json!({"pos": wordcraft_engine::cmd::pos_json(&g.start)}));
+        app.canvas.scroll_to_caret = true;
+    }
 }
 
 /// One thread: the comment, its replies, and the reply box (or Comment / Cancel on a new one),

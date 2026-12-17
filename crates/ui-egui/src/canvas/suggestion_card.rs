@@ -41,6 +41,17 @@ pub struct SuggestionCard {
     pub reject_rect: Rect,
 }
 
+/// One suggestion row of the Comments pane as last drawn (tests, control channel).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneSuggestionRow {
+    pub rect: Rect,
+    pub author: String,
+    pub line: String,
+    pub buttons: bool,
+    pub accept: Rect,
+    pub reject: Rect,
+}
+
 fn rgb(r: u8, g: u8, b: u8) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
@@ -93,7 +104,7 @@ pub(super) fn open(app: &mut WordApp) -> Option<Suggestion> {
 
 /// Whether this person may accept or reject: not while viewing or only commenting (also a public
 /// link), not in a protected document (the engine refuses there too).
-fn may_settle(app: &WordApp) -> bool {
+pub(crate) fn may_settle(app: &WordApp) -> bool {
     !app.session.view.viewing && !app.session.view.commenting && app.session.doc.settings.protection.is_none()
 }
 
@@ -102,14 +113,39 @@ fn may_settle(app: &WordApp) -> bool {
 pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: &MarginLook, g: &Suggestion, at: egui::Pos2, width: f32, last: f32) -> Rect {
     let _ = ui.interact(Rect::from_min_size(at, vec2(width, last)), ui.scope_id().with("suggestion_card"), Sense::click());
     let buttons = may_settle(app);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    let (settle, spots) = contents(app, &mut child, look, margin.active_card, g, buttons);
+    let rect = child.min_rect();
+    if let Some(card) = app.canvas.suggestion.as_mut() {
+        card.rect = rect;
+        card.buttons = buttons;
+        (card.accept_rect, card.reject_rect) = spots;
+        card.author.clone_from(&g.author);
+        card.line = card_line(g);
+    }
+    app.canvas.balloon_rects.push((CARD_ID, rect));
+    // The tick and the cross settle the whole suggestion where it was clicked, whichever part.
+    if let Some(accept) = settle
+        && buttons
+        && let Some(card) = app.canvas.suggestion.take()
+    {
+        let params = json!({ "pos": pos_json(&card.pos), "side": if card.before { "before" } else { "after" } });
+        let _ = app.run(if accept { "review.accept" } else { "review.reject" }, params);
+    }
+    rect
+}
+
+/// The card's content in `frame`, as the margin card and a Comments panel row both draw it: who,
+/// when, the tick and cross (only when `buttons`) and the one line. Returns which button was
+/// clicked (true = Accept) and where the tick and the cross were drawn.
+pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: egui::Frame, g: &Suggestion, buttons: bool) -> (Option<bool>, (Rect, Rect)) {
     let t = crate::theme::Tokens::get(ui.ctx());
     let colour = app.author_avatar_colour(&g.author, look.buttons.fill);
     let meta = crate::local_time::revision_time(&g.date);
     let hover = look.icon_color.gamma_multiply(0.1);
     let mut settle: Option<bool> = None;
     let mut spots = (Rect::NOTHING, Rect::NOTHING);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
-    margin.active_card.show(&mut child, |ui| {
+    frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let who = if g.author.is_empty() { tl!("Author").to_string() } else { g.author.clone() };
         crate::panes::host_person_header(ui, look, &who, colour, &meta, buttons.then_some(|ui: &mut Ui| {
@@ -166,24 +202,7 @@ pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: 
         let r = ui.interact(row.response.rect, ui.scope_id().with("suggestion_line"), Sense::hover());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &line));
     });
-    let rect = child.min_rect();
-    if let Some(card) = app.canvas.suggestion.as_mut() {
-        card.rect = rect;
-        card.buttons = buttons;
-        (card.accept_rect, card.reject_rect) = spots;
-        card.author.clone_from(&g.author);
-        card.line = card_line(g);
-    }
-    app.canvas.balloon_rects.push((CARD_ID, rect));
-    // The tick and the cross settle the whole suggestion where it was clicked, whichever part.
-    if let Some(accept) = settle
-        && buttons
-        && let Some(card) = app.canvas.suggestion.take()
-    {
-        let params = json!({ "pos": pos_json(&card.pos), "side": if card.before { "before" } else { "after" } });
-        let _ = app.run(if accept { "review.accept" } else { "review.reject" }, params);
-    }
-    rect
+    (settle, spots)
 }
 
 /// Where the card goes: level with the suggestion's first line.
