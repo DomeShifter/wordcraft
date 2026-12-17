@@ -7,6 +7,10 @@
 
 /// WordCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
+/// StarDocs card 366: the status line a paste gets when it cut a table to the editor's 63 columns
+/// (`edit.paste` gives `cutCols`). A host that hides the status bar reads it from [`WordApp::status_msg`].
+pub const CUT_COLUMNS_NOTE: &str = "Only the first 63 columns were pasted";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.wordcraft.png")),

@@ -41,6 +41,20 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+/// The paste command a window's paste event runs (the shell reads the clipboard for the keys), by the
+/// modifiers held and whether the V key was pressed with it. Mod+Alt+V is Paste Special and
+/// Mod+Alt+Shift+V Keep Text Only. StarDocs card 366: Mod+Shift+V is "paste as plain text" in
+/// browsers, which may still hand the page the formatted copy, so it is Keep Text Only too. Shift
+/// alone is not enough: Shift+Insert is a paste with Shift held, and stays an ordinary paste.
+pub fn event_command(alt: bool, shift: bool, command: bool, v_pressed: bool) -> &'static str {
+    match (alt, shift) {
+        (true, true) => "edit.pasteText",
+        (true, false) => "edit.pasteSpecial",
+        (false, true) if command && v_pressed => "edit.pasteText",
+        _ => "edit.paste",
+    }
+}
+
 /// Clipboard text from the params (system clipboard), else WordCraft's own copy.
 fn clip_text(s: &Session, v: &Value) -> Option<String> {
     match p::str(v, "text") {
@@ -274,7 +288,10 @@ pub fn paste_content(s: &mut Session, v: &Value) -> Result<Pasted, CmdError> {
     {
         return Ok(Pasted::Fragment(f.clone()));
     }
-    if let Some(f) = rich_fragment(s, v) {
+    // A document limited to its styles takes the text of another program's copy, never its formatting.
+    if !super::protect::formatting_limited(&s.doc)
+        && let Some(f) = rich_fragment(s, v)
+    {
         return Ok(Pasted::Fragment(f));
     }
     match text {

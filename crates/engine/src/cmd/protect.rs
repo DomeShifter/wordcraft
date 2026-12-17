@@ -48,6 +48,12 @@ pub fn enforced(doc: &Document) -> bool {
     doc.settings.protection.is_some()
 }
 
+/// Is the document limited to its styles (no direct formatting)? StarDocs card 366: a paste from
+/// another program's formatted copy then brings only its text, as in Word.
+pub(crate) fn formatting_limited(doc: &Document) -> bool {
+    enforced(doc) && doc.settings.protect_formatting
+}
+
 /// Is the document's editing restricted? The formatting-only protection stores the mode "none"
 /// (`w:documentProtection w:edit="none"` with `w:formatting="1"`), so it doesn't count here: it
 /// limits the styles, not the editing.

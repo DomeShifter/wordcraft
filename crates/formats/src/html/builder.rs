@@ -50,6 +50,12 @@ struct TableB {
     row: Option<Vec<Cell>>,
     /// The table or one of its cells asks for borders.
     bordered: bool,
+    /// Column widths from `col` and `colgroup` (points, `None` where one gives none), in order:
+    /// Excel, Google Sheets and LibreOffice give their widths there, not on the cells.
+    cols: Vec<Option<f32>>,
+    /// Where the columns a `colgroup`'s own `width` stood for start in `cols`, until a `col` of
+    /// its own replaces them.
+    group_from: Option<usize>,
 }
 
 struct ElementStyle {
@@ -148,6 +154,9 @@ pub(super) struct Builder<'r> {
     page: bool,
     /// What is left of [`MAX_CSS_WORK`].
     css_work: usize,
+    /// Inside an element the page hides (`display:none`, `visibility:hidden`, the `hidden`
+    /// attribute): its tag name and how many of that name are open. Nothing in it is read.
+    hidden: Option<(String, usize)>,
 }
 
 fn is_void(n: &str) -> bool {
@@ -530,7 +539,79 @@ fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
+/// Whether the page hides this element: its CSS (`css`, in cascade order) says `display:none` or
+/// `visibility:hidden`, or it has the `hidden` attribute. The page's own head, body and style
+/// elements are never hidden. StarDocs card 366: hidden text is not part of what was copied.
+fn hides(name: &str, attrs: &[(String, String)], css: &str) -> bool {
+    if matches!(name, "html" | "head" | "body" | "title" | "meta" | "link" | "style" | "script" | "base") {
+        return false;
+    }
+    let (mut display, mut visibility) = ("", "");
+    for (k, v) in decls(css) {
+        match k.as_str() {
+            "display" => display = v.trim(),
+            "visibility" => visibility = v.trim(),
+            _ => {}
+        }
+    }
+    attr(attrs, "hidden").is_some() || display.eq_ignore_ascii_case("none") || visibility.eq_ignore_ascii_case("hidden")
+}
+
 impl<'r> Builder<'r> {
+    /// Inside an element the page hides: its tags and text are not read ([`Self::skip_tag`]).
+    pub(super) fn skipping(&self) -> bool {
+        self.hidden.is_some()
+    }
+
+    /// A start tag inside a hidden element. `false` when it is not part of it: a `p` cannot hold
+    /// a `p`, so one that starts while a hidden `p` is open (its end tag left out) ends it.
+    pub(super) fn skip_tag(&mut self, name: &str, self_close: bool) -> bool {
+        let Some((open, depth)) = self.hidden.as_mut() else { return false };
+        if name == open && name == "p" && *depth == 1 {
+            self.hidden = None;
+            return false;
+        }
+        if name == open && !self_close && !is_void(name) {
+            *depth += 1;
+        }
+        true
+    }
+
+    /// An end tag inside a hidden element: the element is over when its own end tag comes.
+    pub(super) fn skip_end(&mut self, name: &str) {
+        if let Some((open, depth)) = self.hidden.as_mut()
+            && name == open
+        {
+            *depth -= 1;
+            if *depth == 0 {
+                self.hidden = None;
+            }
+        }
+    }
+
+    /// `col` and `colgroup`: the widths they give the table's columns (`span` columns each).
+    fn table_col(&mut self, name: &str, attrs: &[(String, String)]) {
+        let in_group = self.stack.iter().any(|e| e.name == "colgroup");
+        let Some(t) = self.tables.last_mut() else { return };
+        let span = attr(attrs, "span").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, MAX_TABLE_COLS + 1);
+        let width = cell_width(attr(attrs, "style").unwrap_or(""), attrs);
+        if name == "col" {
+            // A `col` of its own replaces what its group's `width` stood for.
+            if let (true, Some(from)) = (in_group, t.group_from.take()) {
+                t.cols.truncate(from);
+            }
+        } else {
+            // A group with no `width` gives none: its own `col`s (if any) come next.
+            t.group_from = width.map(|_| t.cols.len());
+            if width.is_none() {
+                return;
+            }
+        }
+        if t.cols.len() <= MAX_TABLE_COLS {
+            t.cols.extend(std::iter::repeat_n(width, span.min(MAX_TABLE_COLS + 1 - t.cols.len())));
+        }
+    }
+
     pub(super) fn new(images: ImageLoader<'r>, page: bool) -> Builder<'r> {
         Builder {
             images,
@@ -548,6 +629,7 @@ impl<'r> Builder<'r> {
             sheet: Sheet::default(),
             page,
             css_work: MAX_CSS_WORK,
+            hidden: None,
         }
     }
 
@@ -856,7 +938,7 @@ impl<'r> Builder<'r> {
                         ft.insert_covered();
                         // Columns keep the widths their cells give when every column has one.
                         if ft.cols() <= MAX_TABLE_COLS {
-                            ft.widths_from_cells();
+                            ft.widths_from_cells(&t.cols);
                         }
                         self.container().push(FBlock::Table(ft));
                     }
@@ -1060,6 +1142,19 @@ impl<'r> Builder<'r> {
         if self.start_head_metadata(name, attrs) {
             return;
         }
+        let css = self.css_of(name, attrs);
+        if hides(name, attrs, &css) {
+            if !is_void(name) {
+                self.hidden = Some((name.to_string(), 1));
+            }
+            return;
+        }
+        if matches!(name, "col" | "colgroup") {
+            self.table_col(name, attrs);
+            if name == "col" {
+                return;
+            }
+        }
         let is_table_part = matches!(name, "tr" | "td" | "th");
         let in_table = self.tables.len() < model::MAX_DEPTH;
         self.close_implicitly(name, is_table_part);
@@ -1088,10 +1183,11 @@ impl<'r> Builder<'r> {
         if kind != ElKind::Inline {
             self.flush();
         }
-        let css = self.css_of(name, attrs);
         let ElementStyle { mut fmt, align, preserve, page_break, page_break_after } = self.element_style(name, attrs, kind, &css);
         match kind {
-            ElKind::Table => self.tables.push(TableB { rows: Vec::new(), row: None, bordered: declares_border(attrs, &css, true) }),
+            ElKind::Table => {
+                self.tables.push(TableB { rows: Vec::new(), row: None, bordered: declares_border(attrs, &css, true), cols: Vec::new(), group_from: None })
+            }
             ElKind::Tr => {
                 if let Some(t) = self.tables.last_mut()
                     && let Some(r) = t.row.take()

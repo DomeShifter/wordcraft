@@ -826,6 +826,9 @@ impl<'a> Builder<'a> {
             return None;
         }
         let cols = t.cols().clamp(1, wordcraft_doc::table::MAX_COLS);
+        if t.cols() > cols {
+            crate::model::note_cut_cols(cols, t.cols());
+        }
         let width = self.doc.last_section.text_width().max(72.0);
         // One template row for the grid widths and props; the real rows are built below. Sizing it
         // to `rows.len()` would allocate a full rows × cols cell grid only to clear it, which a

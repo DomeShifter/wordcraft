@@ -295,7 +295,11 @@ fn insert_spike(s: &mut Session, _: &Value) -> CmdResult {
 /// else another program's HTML or RTF (#687). The system clipboard's text has none, so it pastes
 /// as Keep Text Only does.
 fn paste(s: &mut Session, v: &Value) -> CmdResult {
-    match super::paste::paste_content(s, v)? {
+    // StarDocs card 366: what the last HTML paste cut is read once, below; clear an older answer.
+    let _ = wordcraft_formats::html::take_cut_cols();
+    let pasted = super::paste::paste_content(s, v)?;
+    let cut = wordcraft_formats::html::take_cut_cols();
+    match pasted {
         super::paste::Pasted::Fragment(mut frag) => {
             // StarDocs card 359: our own cut, pasted in the document it came from, brings its comments.
             let carried = super::review::take_clip_comments(s, &mut frag);
@@ -304,7 +308,12 @@ fn paste(s: &mut Session, v: &Value) -> CmdResult {
         }
         super::paste::Pasted::Text(text) => super::paste::insert_text(s, &text)?,
     }
-    sel_result(s)
+    let mut r = sel_result(s)?;
+    // A table wider than the editor's limit lost its last columns: (kept, had), for the host to say.
+    if let (Some((kept, had)), Some(o)) = (cut, r.as_object_mut()) {
+        o.insert("cutCols".into(), json!([kept, had]));
+    }
+    Ok(r)
 }
 
 /// Merge Formatting: the pasted text takes the destination's formatting, keeping its emphasis.

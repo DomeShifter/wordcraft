@@ -1459,6 +1459,13 @@ impl Document {
             Some(Block::Para(p)) => {
                 let r = self.para_mut(pos.story, &right)?;
                 let tail = std::mem::replace(r, p.clone());
+                // StarDocs card 366: a table pasted alone ends with the empty paragraph a document
+                // must have after a table. That paragraph carries no formatting of its own, so the
+                // text after the caret keeps its own (a heading stays a heading); at the end of a
+                // line there is no such text, and the empty paragraph stays plain.
+                if p.is_empty() && p.props.is_empty() && !tail.is_empty() {
+                    r.props = tail.props.clone();
+                }
                 let off = r.len();
                 let sect = tail.section.clone();
                 r.append(tail);

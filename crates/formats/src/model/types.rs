@@ -103,6 +103,7 @@ pub(crate) fn dropped(kind: Dropped) {
 /// Start a new document's reports: each importer's entry point calls this first.
 pub(crate) fn begin_import() {
     REPORTED.with(|r| r.set(0));
+    super::CUT_COLS.with(|c| c.set(None));
 }
 
 /// Character formatting the text formats can express.
@@ -961,8 +962,9 @@ impl FTable {
         self.rows.iter().map(|r| r.iter().map(|c| c.colspan.clamp(1, 63) as usize).sum::<usize>()).max().unwrap_or(0)
     }
     /// Grid column widths from the cells that give one (after [`Self::insert_covered`], so a
-    /// cell's column counts those spanned from rows above), when every column has one.
-    pub fn widths_from_cells(&mut self) {
+    /// cell's column counts those spanned from rows above), else from `cols` (the table's `col`
+    /// elements, by column), when every column has one.
+    pub fn widths_from_cells(&mut self, cols: &[Option<f32>]) {
         let mut widths = vec![None; self.cols()];
         for row in &self.rows {
             let mut g = 0;
@@ -971,6 +973,11 @@ impl FTable {
                     slot.get_or_insert(w);
                 }
                 g += c.colspan.clamp(1, 63) as usize;
+            }
+        }
+        for (slot, w) in widths.iter_mut().zip(cols) {
+            if slot.is_none() {
+                *slot = *w;
             }
         }
         self.widths = widths.into_iter().collect::<Option<Vec<f32>>>().unwrap_or_default();

@@ -87,6 +87,14 @@ impl WordApp {
         if let (Some(e), true) = (refused, r.is_ok()) {
             self.status(e);
         }
+        // StarDocs card 366: a pasted table wider than the editor's limit was cut; say so (a host
+        // that hides this line, as StarDocs does, reads it from `status_msg`: see `CUT_COLUMNS_NOTE`).
+        if id == "edit.paste"
+            && let Ok(v) = &r
+            && v.get("cutCols").is_some()
+        {
+            self.status(crate::CUT_COLUMNS_NOTE);
+        }
         if let (Ok(_), Some(name)) = (&r, applied) {
             push_recent_font(&mut self.ui.recent_fonts, &name);
         }

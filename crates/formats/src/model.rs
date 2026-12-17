@@ -40,6 +40,24 @@ thread_local! {
     /// Per thread because a document is parsed and built on one, and the parsers drop things
     /// from places that have no log of their own to hand.
     static REPORTED: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// StarDocs card 366: the widest table of the HTML being imported on this thread that was cut to
+    /// the document's column limit, as (columns kept, columns it had). Read once by [`take_cut_cols`].
+    static CUT_COLS: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Note that a table of `had` columns was cut to `kept` (the widest one is remembered).
+pub(crate) fn note_cut_cols(kept: usize, had: usize) {
+    CUT_COLS.with(|c| {
+        if c.get().is_none_or(|(_, h)| had > h) {
+            c.set(Some((kept, had)));
+        }
+    });
+}
+
+/// The columns the last HTML import on this thread cut, once: (kept, had); `None` when it cut
+/// none, or the answer was already taken. Each import starts clean ([`begin_import`]).
+pub fn take_cut_cols() -> Option<(usize, usize)> {
+    CUT_COLS.with(|c| c.take())
 }
 
 #[cfg(test)]

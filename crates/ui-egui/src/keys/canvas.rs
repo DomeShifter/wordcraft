@@ -535,12 +535,11 @@ fn handle_event(app: &mut WordApp, ctx: &egui::Context, e: egui::Event) {
         egui::Event::Paste(t) => {
             // Mod+Alt+V arrives as a paste too (the shell reads the clipboard): Paste Special.
             let m = ctx.input(|i| i.modifiers);
-            let id = match (m.alt, m.shift) {
-                (true, true) => "edit.pasteText",
-                (true, false) => "edit.pasteSpecial",
-                _ => "edit.paste",
-            };
-            let _ = app.run(id, json!({"text": t}));
+            let id = wordcraft_engine::cmd::paste::event_command(m.alt, m.shift, m.command, app.canvas.v_pressed);
+            // A paste that cut columns says so on the status line (see `WordApp::run`): paint it now.
+            if app.run(id, json!({"text": t})).is_ok_and(|r| r.get("cutCols").is_some()) {
+                ctx.request_repaint();
+            }
         }
         egui::Event::Copy | egui::Event::Cut => {
             let id = if matches!(e, egui::Event::Cut) { "edit.cut" } else { "edit.copy" };
