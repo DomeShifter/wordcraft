@@ -73,7 +73,9 @@ fn commenting_allows_comments_and_nothing_else() {
     run(&mut s, "select.all", json!({}));
     run(&mut s, "review.newComment", json!({"text": "Looks good"}));
     assert_eq!(s.doc.comments.len(), 1);
-    assert_eq!(body_text(&s), ["Hello world"], "the text is untouched");
+    // The comment's two marks (U+FFFC) are objects in the paragraph's raw text, not typed text.
+    let plain: Vec<String> = body_text(&s).iter().map(|t| t.replace('\u{FFFC}', "")).collect();
+    assert_eq!(plain, ["Hello world"], "the text is untouched");
     assert!(s.why_disabled("file.save").is_none());
     assert!(s.doc.settings.protection.is_none(), "nothing written into the document");
     let back: crate::ViewState = serde_json::from_value(run(&mut s, "view.state", json!({}))).unwrap();

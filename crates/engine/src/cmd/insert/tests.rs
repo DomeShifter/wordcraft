@@ -15,15 +15,18 @@ fn a_huge_picture_width_keeps_the_size_finite() {
     assert!(crate::io::open_bytes("a.json", &saved).is_ok());
 }
 
-/// A 4 × 4 RGB TIFF that says its strips are JPEG (they aren't): its header still reads.
+/// A TIFF whose first IFD says its strips are JPEG (compression 7), built by hand: StarDocs
+/// builds `image` without its `tiff` feature, so no encoder or decoder exists to make or read one.
+/// The refusal looks at the header only, which is all this file has.
 fn jpeg_strip_tiff() -> Vec<u8> {
-    let mut t = Vec::new();
-    image::RgbImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut t), image::ImageFormat::Tiff).unwrap();
-    assert_eq!(&t[..4], b"II*\0");
-    let ifd = u32::from_le_bytes(t[4..8].try_into().unwrap()) as usize;
-    let n = usize::from(u16::from_le_bytes([t[ifd], t[ifd + 1]]));
-    let e = (0..n).map(|i| ifd + 2 + 12 * i).find(|&e| t[e..e + 2] == 259u16.to_le_bytes()).unwrap();
-    t[e + 8..e + 10].copy_from_slice(&7u16.to_le_bytes());
+    let mut t = b"II*\0".to_vec();
+    t.extend(8u32.to_le_bytes());
+    t.extend(1u16.to_le_bytes());
+    t.extend(259u16.to_le_bytes());
+    t.extend(3u16.to_le_bytes());
+    t.extend(1u32.to_le_bytes());
+    t.extend(7u32.to_le_bytes());
+    t.extend(0u32.to_le_bytes());
     t
 }
 
@@ -32,16 +35,15 @@ fn jpeg_strip_tiff() -> Vec<u8> {
 #[test]
 fn tiffs_with_jpeg_strips_are_refused() {
     let tiff = jpeg_strip_tiff();
-    assert_eq!(wordcraft_render::image_size(&tiff), Some((4, 4)), "its header reads");
     let mut s = Session::new(wordcraft_doc::Document::new());
     let e = s.run("insert.picture", &json!({"data": base64_encode(&tiff)})).unwrap_err().to_string();
-    assert!(e.contains("TIFF"), "{e}");
+    assert!(e.contains("TIFF pictures with JPEG or an unknown compression"), "{e}");
     assert!(s.doc.media.is_empty());
     let mut plain = Vec::new();
-    image::RgbImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut plain), image::ImageFormat::Tiff).unwrap();
+    image::RgbImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut plain), image::ImageFormat::Png).unwrap();
     s.run("insert.picture", &json!({"data": base64_encode(&plain)})).unwrap();
     let e = s.run("picture.change", &json!({"data": base64_encode(&tiff)})).unwrap_err().to_string();
-    assert!(e.contains("TIFF"), "{e}");
+    assert!(e.contains("TIFF pictures with JPEG or an unknown compression"), "{e}");
     assert_eq!(s.doc.media.len(), 1);
 }
 
