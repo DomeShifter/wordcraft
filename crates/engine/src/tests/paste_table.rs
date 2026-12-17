@@ -348,3 +348,24 @@ fn a_story_is_still_the_body() {
     paste(&mut s, &grid_table(1, 1));
     assert_eq!(s.sel.focus.story, StoryRef::Body);
 }
+
+/// A paste into a content control that is locked against editing is refused, and the document is
+/// as it was (card 366: `prepare_edit` is the check `insert` makes first).
+#[test]
+fn pasting_into_a_locked_control_leaves_it_unchanged() {
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "abcd"}));
+    run(&mut s, "select.all", json!({}));
+    run(&mut s, "developer.richText", json!({"tag": "locked"}));
+    run(&mut s, "developer.properties", json!({"control": "locked", "lockEdit": true}));
+    // A caret strictly inside the control (at its edge, typing goes beside it instead).
+    let inside = (0..24)
+        .map(|off| Pos::new(StoryRef::Body, wordcraft_doc::Path::top(0), off))
+        .find(|p| s.doc.control_at(p).is_some_and(|r| *p != r.start && *p != r.end && *p != r.content_start()))
+        .expect("a position inside the control");
+    s.sel = crate::Selection::caret(inside);
+    let before = s.doc.clone();
+    let error = s.run("edit.paste", &json!({"html": "<p>XYZ</p>"})).unwrap_err();
+    assert!(error.to_string().contains("can't be edited"), "{error}");
+    assert_eq!(s.doc, before, "the paste changed the locked control");
+}
