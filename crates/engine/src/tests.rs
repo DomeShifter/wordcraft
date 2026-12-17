@@ -18,6 +18,7 @@ mod fonts;
 mod ime_noop;
 mod para_tools;
 mod paste_table;
+mod paste_hidden;
 mod revision_checks;
 mod stardocs;
 mod typing;

@@ -1,0 +1,180 @@
+//! StarDocs card 366 (S1c): the edge cases of hidden text in a paste that the S1b review found.
+//! `visibility` is inherited and a child may turn it back on; `display:none` is not overridable;
+//! a hidden element whose end tag is left out ends where HTML ends it, never at the document's end.
+
+use serde_json::{Value, json};
+use wordcraft_doc::{Block, Table};
+
+use crate::Session;
+
+fn s() -> Session {
+    Session::new(wordcraft_doc::Document::new())
+}
+
+fn run(s: &mut Session, id: &str, v: Value) -> Value {
+    s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"))
+}
+
+fn paste(s: &mut Session, html: &str) -> Value {
+    run(s, "edit.paste", json!({"html": html}))
+}
+
+fn tables(s: &Session) -> Vec<Table> {
+    s.doc.body.iter().filter_map(|b| if let Block::Table(t) = &**b { Some(t.clone()) } else { None }).collect()
+}
+
+fn whole_text(s: &Session) -> String {
+    serde_json::to_string(&s.doc.body).unwrap()
+}
+
+/// Paste `html` into a fresh document and check each word of `gone` is not in it and each of `keep` is.
+fn check(html: &str, gone: &[&str], keep: &[&str]) -> Session {
+    let mut s = s();
+    paste(&mut s, html);
+    let all = whole_text(&s);
+    for g in gone {
+        assert!(!all.contains(g), "{g} is hidden and was pasted: {all}\nfrom {html}");
+    }
+    for k in keep {
+        assert!(all.contains(k), "{k} is visible and was lost: {all}\nfrom {html}");
+    }
+    s
+}
+
+#[test]
+fn a_child_can_turn_visibility_back_on_inside_a_hidden_parent() {
+    check(
+        "<p>keep1</p><div style=\"visibility:hidden\">gone1<span style=\"visibility:visible\">shown1</span>gone2\
+         <p style=\"visibility: visible\">shown2</p>gone3</div><p>keep2</p>",
+        &["gone1", "gone2", "gone3"],
+        &["keep1", "shown1", "shown2", "keep2"],
+    );
+    // The same tag name inside itself: the inner div's end does not end the hidden one.
+    check(
+        "<div style=\"visibility:hidden\">gone4<div style=\"visibility:visible\">shown3</div>gone5\
+         <div>gone6</div>gone7</div>keep3",
+        &["gone4", "gone5", "gone6", "gone7"],
+        &["shown3", "keep3"],
+    );
+    // What a visible child holds is visible, and a hidden one inside it is hidden again.
+    check(
+        "<div style=\"visibility:hidden\"><div style=\"visibility:visible\">shown4<b>shown5</b>\
+         <i style=\"visibility:hidden\">gone8</i>shown6</div>gone9</div>keep4",
+        &["gone8", "gone9"],
+        &["shown4", "shown5", "shown6", "keep4"],
+    );
+    // A visible cell in a hidden table.
+    let s = check(
+        "<table style=\"visibility:hidden\"><tr><td>gone10</td><td style=\"visibility:visible\">shown7</td></tr></table>keep5",
+        &["gone10"],
+        &["shown7", "keep5"],
+    );
+    assert_eq!(tables(&s).len(), 1);
+}
+
+#[test]
+fn display_none_is_not_overridden_by_a_child() {
+    check(
+        "<div style=\"display:none\">gone1<span style=\"visibility:visible\">gone2</span>\
+         <p style=\"display:block\">gone3</p>gone4</div>keep1",
+        &["gone1", "gone2", "gone3", "gone4"],
+        &["keep1"],
+    );
+    check("<p hidden>gone5<b style=\"visibility:visible\">gone6</b></p><p>keep2", &["gone5", "gone6"], &["keep2"]);
+    // A visible child of a display:none child of a visibility:hidden parent: the display:none wins.
+    check(
+        "<div style=\"visibility:hidden\"><div style=\"display:none\"><span style=\"visibility:visible\">gone7</span></div></div>keep3",
+        &["gone7"],
+        &["keep3"],
+    );
+}
+
+#[test]
+fn an_unclosed_hidden_cell_ends_at_the_next_cell_row_or_table() {
+    let s = check(
+        "<table><tr><td>keep1<td style=\"display:none\">gone1<td>keep2<tr><td>keep3<td hidden>gone2</table><p>after1",
+        &["gone1", "gone2"],
+        &["keep1", "keep2", "keep3", "after1"],
+    );
+    let t = &tables(&s)[0];
+    assert_eq!(t.rows.len(), 2);
+    assert_eq!(t.rows[0].cells.len(), 2, "the hidden cell is not a cell");
+    // Ends at the row's end tag, and at the table's.
+    check("<table><tr><td>keep1<td hidden>gone1</tr><tr><td>keep2</tr></table>after2", &["gone1"], &["keep1", "keep2", "after2"]);
+    check("<table><tr><td>keep1<td hidden>gone1</table>after3", &["gone1"], &["keep1", "after3"]);
+    // A table inside the hidden cell is part of it.
+    check(
+        "<table><tr><td hidden>gone1<table><tr><td>gone2<td>gone3</table>gone4<td>keep1</table>after4",
+        &["gone1", "gone2", "gone3", "gone4"],
+        &["keep1", "after4"],
+    );
+}
+
+#[test]
+fn an_unclosed_hidden_row_ends_at_the_next_row_or_section() {
+    check(
+        "<table><tr style=\"display:none\"><td>gone1<tr><td>keep1<tr hidden><td>gone2<tbody><tr><td>keep2</table><p>after1",
+        &["gone1", "gone2"],
+        &["keep1", "keep2", "after1"],
+    );
+    check("<table><tr hidden><td>gone3</table><p>after2", &["gone3"], &["after2"]);
+}
+
+#[test]
+fn an_unclosed_hidden_list_item_ends_at_the_next_item_or_list() {
+    check("<ul><li>keep1<li hidden>gone1<li>keep2</ul><p>after1", &["gone1"], &["keep1", "keep2", "after1"]);
+    check("<ul><li hidden>gone2</ul><p>after2", &["gone2"], &["after2"]);
+    check("<ol><li>keep3<li style=\"display:none\">gone3</ol>after3", &["gone3"], &["keep3", "after3"]);
+    // A list inside the hidden item is part of it.
+    check(
+        "<ul><li hidden>gone4<ul><li>gone5<li>gone6</ul>gone7<li>keep4</ul><p>after4",
+        &["gone4", "gone5", "gone6", "gone7"],
+        &["keep4", "after4"],
+    );
+}
+
+#[test]
+fn an_unclosed_hidden_definition_ends_at_the_next_term_or_list() {
+    check("<dl><dt>keep1<dd hidden>gone1<dt>keep2<dd>keep3</dl><p>after1", &["gone1"], &["keep1", "keep2", "keep3", "after1"]);
+    check("<dl><dt hidden>gone2<dd>keep4</dl>after2", &["gone2"], &["keep4", "after2"]);
+    check("<dl><dd hidden>gone3</dl>after3", &["gone3"], &["after3"]);
+}
+
+#[test]
+fn an_unclosed_hidden_option_ends_at_the_next_option_or_the_select() {
+    // What a pasted select shows is the page's choice; what must hold is that nothing after the
+    // hidden option is swallowed.
+    check("<select><option hidden>gone1<option>x</select><p>after1", &["gone1"], &["after1"]);
+    check("<select><option>x<option style=\"display:none\">gone2</select><p>after2", &["gone2"], &["after2"]);
+}
+
+#[test]
+fn a_hidden_paragraph_still_ends_at_the_next_paragraph() {
+    check("<p hidden>gone1<p>keep1<p hidden>gone2<p>keep2", &["gone1", "gone2"], &["keep1", "keep2"]);
+}
+
+#[test]
+fn one_undo_after_a_cut_table_paste_gives_the_exact_document_back() {
+    let mut s = s();
+    run(&mut s, "text.insert", json!({"text": "before"}));
+    let before = s.doc.clone();
+    let mut h = String::from("<table>");
+    for r in 0..3 {
+        h.push_str("<tr>");
+        for c in 0..65 {
+            h.push_str(&format!("<td>r{r}c{c}</td>"));
+        }
+        h.push_str("</tr>");
+    }
+    h.push_str("</table>");
+    let r = paste(&mut s, &h);
+    assert_eq!(r["cutCols"], json!([63, 65]), "{r}");
+    assert_eq!(tables(&s)[0].grid.len(), 63);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc, before, "one Undo returns the document to what it was");
+    // And redo then undo again does the same.
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(tables(&s).len(), 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc, before);
+}
