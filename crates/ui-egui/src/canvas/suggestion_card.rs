@@ -36,6 +36,9 @@ pub struct SuggestionCard {
     /// Who made it and the one line it shows, as last drawn.
     pub author: String,
     pub line: String,
+    /// Where the tick and the cross were drawn (screen), for the test hook.
+    pub accept_rect: Rect,
+    pub reject_rect: Rect,
 }
 
 /// The card's one line of text, as shown (and as its accessible label).
@@ -64,7 +67,7 @@ pub(super) fn on_click(app: &mut WordApp, resp: &egui::Response, rects: &[Rect],
     // The letter clicked is the one on the side of the boundary the pointer is on.
     let before = layout.caret_on(&pos, app.session.page_hint).is_some_and(|c| c.page == page && x < c.x);
     if suggestion_at(&suggestion_groups(&app.session, story), &pos, before).is_some() {
-        app.canvas.suggestion = Some(SuggestionCard { pos, before, caret: app.session.sel.clone(), rect: Rect::NOTHING, buttons: false, author: String::new(), line: String::new() });
+        app.canvas.suggestion = Some(SuggestionCard { pos, before, caret: app.session.sel.clone(), rect: Rect::NOTHING, buttons: false, author: String::new(), line: String::new(), accept_rect: Rect::NOTHING, reject_rect: Rect::NOTHING });
     }
 }
 
@@ -100,16 +103,21 @@ pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: 
     let meta = crate::local_time::revision_time(&g.date);
     let hover = look.icon_color.gamma_multiply(0.1);
     let mut settle: Option<bool> = None;
+    let mut spots = (Rect::NOTHING, Rect::NOTHING);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     margin.active_card.show(&mut child, |ui| {
         ui.set_width(ui.available_width());
         let who = if g.author.is_empty() { tl!("Author").to_string() } else { g.author.clone() };
         crate::panes::host_person_header(ui, look, &who, colour, &meta, buttons.then_some(|ui: &mut Ui| {
             // Far side first: the cross at the end, the tick before it.
-            if crate::host_look::round_icon(ui, "close", tl!("Reject"), crate::panes::HOST_ICON, look.icon_color, hover).clicked() {
+            let no = crate::host_look::round_icon(ui, "close", tl!("Reject"), crate::panes::HOST_ICON, look.icon_color, hover);
+            spots.1 = no.rect;
+            if no.clicked() {
                 settle = Some(false);
             }
-            if crate::host_look::round_icon(ui, "check", tl!("Accept"), crate::panes::HOST_ICON, look.buttons.fill, hover).clicked() {
+            let yes = crate::host_look::round_icon(ui, "check", tl!("Accept"), crate::panes::HOST_ICON, look.buttons.fill, hover);
+            spots.0 = yes.rect;
+            if yes.clicked() {
                 settle = Some(true);
             }
         }));
@@ -155,6 +163,7 @@ pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: 
     if let Some(card) = app.canvas.suggestion.as_mut() {
         card.rect = rect;
         card.buttons = buttons;
+        (card.accept_rect, card.reject_rect) = spots;
         card.author.clone_from(&g.author);
         card.line = card_line(g);
     }
