@@ -173,9 +173,75 @@ struct Hid {
     /// Hidden by `visibility:hidden` only: a child may say `visibility:visible`. `display:none`
     /// and the `hidden` attribute hide everything in the element.
     text_only: bool,
-    /// Inside it, a child the page hides whole (`display:none`): its name and how many of that
-    /// name are open. Nothing in that child comes back, whatever it says about visibility.
-    sub: Option<(String, usize)>,
+    /// Inside it, a child the page hides whole (`display:none`). Nothing in that child comes
+    /// back, whatever it says about visibility. It ends like any hidden element (its own end tag,
+    /// its implied end) and when this element ends.
+    sub: Option<Box<Hid>>,
+}
+
+impl Hid {
+    fn new(name: &str, text_only: bool) -> Hid {
+        Hid { name: name.to_string(), depth: 1, inner: 0, text_only, sub: None }
+    }
+
+    /// A start tag inside this element, `sub` aside: `false` when it ends the element (the end tag
+    /// of a `p`, `li`, cell or the like was left out), so it is not part of it.
+    fn start(&mut self, name: &str, self_close: bool) -> bool {
+        if self.ends_on(name) {
+            return false;
+        }
+        self.count(name, self_close);
+        true
+    }
+
+    /// Whether this start tag ends the element (its end tag was left out).
+    fn ends_on(&self, name: &str) -> bool {
+        match implied_end(&self.name) {
+            Some((starts, _, _)) => self.inner == 0 && starts.contains(&name),
+            None => self.name == "p" && self.depth == 1 && closes_p(name),
+        }
+    }
+
+    /// A start tag that stays inside the element: containers and same-name elements are counted.
+    fn count(&mut self, name: &str, self_close: bool) {
+        if let Some((_, _, nests)) = implied_end(&self.name) {
+            if nests.contains(&name) && !self_close {
+                self.inner += 1;
+            }
+        } else if name == self.name && !self_close && !is_void(name) {
+            self.depth += 1;
+        }
+    }
+
+    /// An end tag inside this element: 0 it is not the end, 1 the element is over by its own end
+    /// tag (the tag is used up), 2 it is over by the end tag of a parent (not used up), 3 it ends
+    /// something inside the element.
+    fn end(&mut self, name: &str) -> u8 {
+        if let Some((_, ends, nests)) = implied_end(&self.name) {
+            if self.inner > 0 {
+                if nests.contains(&name) {
+                    self.inner -= 1;
+                    return 3;
+                }
+                return 0;
+            }
+            if name == self.name || matches!((self.name.as_str(), name), ("td", "th") | ("th", "td")) {
+                return 1;
+            }
+            return if ends.contains(&name) { 2 } else { 0 };
+        }
+        if name == self.name {
+            self.depth -= 1;
+            return if self.depth == 0 { 1 } else { 3 };
+        }
+        0
+    }
+
+    /// Whether this end tag closes an element that holds a child of this one: this element's
+    /// own end tag, or the end tag of a parent that ends it.
+    fn closes_parent(&self, name: &str) -> bool {
+        name == self.name || implied_end(&self.name).is_some_and(|(_, ends, _)| ends.contains(&name))
+    }
 }
 
 /// A hidden element, while one of its children that says `visibility:visible` is read.
@@ -620,18 +686,15 @@ impl<'r> Builder<'r> {
     /// says `visibility:visible` is read as normal.
     pub(super) fn skip_tag(&mut self, name: &str, attrs: &[(String, String)], self_close: bool) -> bool {
         let Some(h) = self.hidden.as_mut() else { return false };
-        if let Some((n, d)) = h.sub.as_mut() {
-            if name == n.as_str() && !self_close && !is_void(name) {
-                *d += 1;
+        if let Some(sub) = h.sub.as_mut() {
+            if sub.start(name, self_close) {
+                return true;
             }
-            return true;
+            // The child ended here (its end tag was left out): the tag is the parent's to read.
+            h.sub = None;
         }
-        let (hname, text_only) = (h.name.clone(), h.text_only);
-        let implied = implied_end(&hname);
-        if let Some((starts, _, _)) = implied
-            && h.inner == 0
-            && starts.contains(&name)
-        {
+        let text_only = h.text_only;
+        if h.ends_on(name) {
             self.hidden = None;
             return false;
         }
@@ -644,7 +707,7 @@ impl<'r> Builder<'r> {
             let (hides, child_text_only) = hide_of(name, attrs, &css);
             if hides && !child_text_only {
                 if let Some(h) = self.hidden.as_mut() {
-                    h.sub = Some((name.to_string(), 1));
+                    h.sub = Some(Box::new(Hid::new(name, false)));
                 }
                 return true;
             }
@@ -655,19 +718,8 @@ impl<'r> Builder<'r> {
                 return false;
             }
         }
-        let Some(h) = self.hidden.as_mut() else { return true };
-        if let Some((_, _, nests)) = implied {
-            if nests.contains(&name) && !self_close {
-                h.inner += 1;
-            }
-            return true;
-        }
-        if name == h.name && name == "p" && h.depth == 1 {
-            self.hidden = None;
-            return false;
-        }
-        if name == h.name && !self_close && !is_void(name) {
-            h.depth += 1;
+        if let Some(h) = self.hidden.as_mut() {
+            h.count(name, self_close);
         }
         true
     }
@@ -677,39 +729,38 @@ impl<'r> Builder<'r> {
     /// parent's), to be read as normal.
     pub(super) fn skip_end(&mut self, name: &str) -> bool {
         let Some(h) = self.hidden.as_mut() else { return true };
-        if let Some((n, d)) = h.sub.as_mut() {
-            if name == n.as_str() {
-                *d -= 1;
-                if *d == 0 {
+        if let Some(sub) = h.sub.as_mut() {
+            match sub.end(name) {
+                1 => {
                     h.sub = None;
+                    return false;
+                }
+                3 => return false,
+                r => {
+                    // The child is over when the end tag of the element that holds it comes (its
+                    // own end tag was left out); that tag is the parent's to read.
+                    if h.closes_parent(name) {
+                        h.sub = None;
+                    } else {
+                        if r == 2 {
+                            h.sub = None;
+                        }
+                        return false;
+                    }
                 }
             }
-            return false;
         }
-        if let Some((_, ends, nests)) = implied_end(&h.name) {
-            if h.inner > 0 {
-                if nests.contains(&name) {
-                    h.inner -= 1;
-                }
-                return false;
-            }
-            if name == h.name || matches!((h.name.as_str(), name), ("td", "th") | ("th", "td")) {
+        match h.end(name) {
+            1 => {
                 self.hidden = None;
-                return false;
+                false
             }
-            if ends.contains(&name) {
+            2 => {
                 self.hidden = None;
-                return true;
+                true
             }
-            return false;
+            _ => false,
         }
-        if name == h.name {
-            h.depth -= 1;
-            if h.depth == 0 {
-                self.hidden = None;
-            }
-        }
-        false
     }
 
     /// A start tag read as normal while a hidden element's visible child is open.
@@ -1303,7 +1354,7 @@ impl<'r> Builder<'r> {
         let (hides, text_only) = hide_of(name, attrs, &css);
         if hides {
             if !is_void(name) {
-                self.hidden = Some(Hid { name: name.to_string(), depth: 1, inner: 0, text_only, sub: None });
+                self.hidden = Some(Hid::new(name, text_only));
             }
             return;
         }
