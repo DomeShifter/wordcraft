@@ -49,7 +49,7 @@ pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool 
     let list: Vec<Value> = app.session.run("review.comments", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let is_root = |c: &Value| c.get("parent").is_none_or(Value::is_null);
     // The suggestions, one per group (StarDocs card 360 S3), listed after the threads.
-    let suggestions = wordcraft_engine::cmd::review::suggestion_groups(&app.session, StoryRef::Body);
+    let suggestions = wordcraft_engine::cmd::review::suggestion_groups(&app.session, wordcraft_doc::StoryRef::Body);
     app.canvas.pane_suggestion_rows.clear();
     if !list.iter().any(is_root) && suggestions.is_empty() {
         return false;
