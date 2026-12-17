@@ -187,40 +187,50 @@ pub(crate) fn header(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, c: &Va
     let author = c.get("author").and_then(Value::as_str).unwrap_or("").to_string();
     let when = u32::try_from(id).ok().and_then(|i| app.session.doc.comments.get(&i)).map(crate::local_time::comment_time).unwrap_or_default();
     let hover = look.icon_color.gamma_multiply(0.1);
+    let meta = if resolved { format!("{when} · {}", tl!("Resolved")) } else { when };
+    let colour = app.author_avatar_colour(&author, look.buttons.fill);
+    person_header(ui, look, &author, colour, &meta, root.then_some(|ui: &mut Ui| {
+        let more = round_icon(ui, "more", tl!("More options"), ICON, look.icon_color, hover);
+        egui::Popup::menu(&more).show(|ui| {
+            if ui.button(tl!("Go to")).clicked()
+                && let Some(a) = c.get("anchor").filter(|a| !a.is_null())
+            {
+                let _ = app.run("caret.set", json!({"pos": a}));
+            }
+            if resolved && ui.button(tl!("Reopen")).clicked() {
+                let _ = app.run("review.resolveComment", json!({"id": id}));
+            }
+            if ui.button(tl!("Delete")).clicked() {
+                let _ = app.run("review.deleteComment", json!({"id": id}));
+                app.canvas.want_focus = true;
+            }
+        });
+        if !resolved && round_icon(ui, "check", tl!("Resolve"), ICON, look.buttons.fill, hover).clicked() {
+            let _ = app.run("review.resolveComment", json!({"id": id}));
+        }
+    }));
+}
+
+/// A card's top row: the person's round initial, their name over `meta` (the time), and `buttons`
+/// at the far side, all on one vertical centre. The comment cards and the suggestion card
+/// (StarDocs card 360) share it.
+pub(crate) fn person_header(ui: &mut Ui, look: &CommentsLook, author: &str, colour: Color32, meta: &str, buttons: Option<impl FnOnce(&mut Ui)>) {
     ui.horizontal(|ui| {
-        avatar(ui, &author, app.author_avatar_colour(&author, look.buttons.fill));
+        avatar(ui, author, colour);
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new(&author).font(look.author_font.clone()).color(look.author_color));
-            let meta = if resolved { format!("{when} · {}", tl!("Resolved")) } else { when };
+            ui.label(RichText::new(author).font(look.author_font.clone()).color(look.author_color));
             ui.label(RichText::new(meta).font(look.meta_font.clone()).color(look.meta_color));
         });
-        if !root {
-            return;
+        if let Some(buttons) = buttons {
+            ui.with_layout(crate::rtl::far_side(ui, Align::Center), buttons);
         }
-        ui.with_layout(crate::rtl::far_side(ui, Align::Center), |ui| {
-            let more = round_icon(ui, "more", tl!("More options"), ICON, look.icon_color, hover);
-            egui::Popup::menu(&more).show(|ui| {
-                if ui.button(tl!("Go to")).clicked()
-                    && let Some(a) = c.get("anchor").filter(|a| !a.is_null())
-                {
-                    let _ = app.run("caret.set", json!({"pos": a}));
-                }
-                if resolved && ui.button(tl!("Reopen")).clicked() {
-                    let _ = app.run("review.resolveComment", json!({"id": id}));
-                }
-                if ui.button(tl!("Delete")).clicked() {
-                    let _ = app.run("review.deleteComment", json!({"id": id}));
-                    app.canvas.want_focus = true;
-                }
-            });
-            if !resolved && round_icon(ui, "check", tl!("Resolve"), ICON, look.buttons.fill, hover).clicked() {
-                let _ = app.run("review.resolveComment", json!({"id": id}));
-            }
-        });
     });
 }
+
+/// The look's round icon button size, for cards that add their own buttons.
+pub(crate) const ICON_SIZE: f32 = ICON;
 
 /// The author's first letter, white on a filled circle.
 fn avatar(ui: &mut Ui, author: &str, fill: Color32) {

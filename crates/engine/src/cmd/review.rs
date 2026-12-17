@@ -18,7 +18,7 @@ pub use changes::{
     DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions, has_format_changes, move_changes, tracking_json,
 };
 use changes::{list_changes, nav_change, resolve_all_then, tracking_options};
-pub use suggestions::{Piece, Suggestion, suggestions as suggestion_groups};
+pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestion_groups};
 use suggestions::{list_suggestions, resolve_then};
 use comments::{
     comment_at_caret, comments_change, delete_comment, edit_comment, list_comments, nav_comment, new_comment, reply, validate_comment_id,

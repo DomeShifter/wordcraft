@@ -30,6 +30,7 @@ mod pages;
 mod reading;
 mod rulers;
 mod story;
+mod suggestion_card;
 
 /// What the cached match marks were worked out from: revision, layout, count, first and last match.
 type FindMarksKey = (u64, usize, usize, Option<(Pos, Pos)>, Option<(Pos, Pos)>);
@@ -83,6 +84,7 @@ use reading::{
 use rulers::rulers;
 #[cfg(test)]
 use rulers::{RULER_LABEL_PX, RULER_MAX_MARKS, RULER_SPARSEST, RulerMark, UNIT_TICK, ruler_d, ruler_density, ruler_marks, ruler_x};
+pub use suggestion_card::SuggestionCard;
 pub use story::{EquationFrame, editing_header_footer, in_text_box};
 use story::{dims_body, equation_frame};
 pub(crate) use story::{part_kind, text_box_host};
@@ -265,6 +267,9 @@ pub struct CanvasState {
     balloon_h: f32,
     /// Screen rects of the comment balloons last frame (for the control channel and tests).
     pub balloon_rects: Vec<(u32, Rect)>,
+    /// The suggestion card open beside the page (StarDocs card 360): set by a real click on a
+    /// suggestion's removed or added text, closed when the caret moves or another click lands.
+    pub suggestion: Option<SuggestionCard>,
     /// Screen rects of the host Comments pane's cards last frame (for the control channel and tests).
     pub pane_card_rects: Vec<(u32, Rect)>,
     /// A paste event arrived since the last Mod+V release (see `keys::canvas_events`).
@@ -487,6 +492,7 @@ impl Default for CanvasState {
             balloon_reply: false,
             balloon_h: 0.0,
             balloon_rects: Vec::new(),
+            suggestion: None,
             pane_card_rects: Vec::new(),
             table_tool: None,
             table_stroke: None,
@@ -1295,6 +1301,7 @@ fn handle_primary_pointer(
     // Draw Table / Eraser own the mouse while on (no caret moves); else the usual editing.
     if !middle_gesture && !crate::table_pen::pointer(app, ui, resp, rects, layout, geo.scale) {
         mouse(app, ui, resp, rects, layout, geo.scale);
+        suggestion_card::on_click(app, resp, rects, layout, geo.scale);
     }
 }
 

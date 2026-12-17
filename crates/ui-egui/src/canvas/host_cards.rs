@@ -17,6 +17,7 @@ use wordcraft_layout::DocLayout;
 
 use super::balloons::{deselect_balloon, select_balloon};
 use super::geometry::shown_comment;
+use super::suggestion_card::{self, CARD_ID};
 use super::pages::page_screen_scale;
 use crate::WordApp;
 use crate::host_look::{CommentsLook, MarginLook};
@@ -71,8 +72,19 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
         let top = pr.min.y + caret.top * s;
         threads.push(Thread { id, page: caret.page, top, bottom: top + caret.height * s, pos });
     }
+    // An open suggestion card (StarDocs card 360) joins the cards, level with its first line.
+    let suggestion = suggestion_card::open(app);
+    if let Some(g) = &suggestion
+        && let Some((page, top, bottom)) = suggestion_card::top_left(g, layout, rects, scale, app.session.page_hint)
+    {
+        threads.push(Thread { id: CARD_ID, page, top, bottom, pos: g.start.clone() });
+    }
     threads.sort_by(|a, b| a.top.total_cmp(&b.top));
-    let active = shown_comment(app).filter(|id| threads.iter().any(|t| t.id == *id));
+    let active = if suggestion.is_some() && threads.iter().any(|t| t.id == CARD_ID) {
+        Some(CARD_ID)
+    } else {
+        shown_comment(app).filter(|id| threads.iter().any(|t| t.id == *id))
+    };
     // Only the pages that have a thread count: with pages side by side the last page may be off
     // to the right, and then the cards beside the first are still the right thing (StarDocs 0017).
     let icons_only = app.comments_beside == crate::CommentsBeside::Icons;
@@ -101,6 +113,12 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
                 continue;
             }
             let selected = active == Some(t.id);
+            if let (CARD_ID, Some(g)) = (t.id, &suggestion) {
+                let last = heights.get(&t.id).copied().unwrap_or(FIRST_HEIGHT);
+                let r = suggestion_card::draw(app, ui, &look, &margin, g, at, margin.card_width, last);
+                heights.insert(t.id, r.height());
+                continue;
+            }
             if card(app, ui, &look, &margin, &list, t.id, at, selected, &mut heights) {
                 clicked = Some(i);
             }
@@ -119,6 +137,9 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
         for (i, t) in threads.iter().enumerate() {
             let Some(pr) = rects.get(t.page) else { continue };
             let x = if view.max.x - pr.max.x >= ICON + 8.0 { pr.max.x + 4.0 } else { pr.max.x - ICON - 4.0 };
+            if t.id == CARD_ID {
+                continue;
+            }
             // Threads on one line get one icon (the first), as Docs shows a count there.
             if last.is_some_and(|(p, y)| p == t.page && (y - t.top).abs() < 2.0) {
                 continue;
@@ -178,7 +199,10 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
         if icons_only && pointer.is_some() && open.map(|o| o.0) != was.map(|w| w.0) {
             ui.ctx().request_repaint();
         }
-        if let Some(t) = active.and_then(|a| threads.iter().find(|t| t.id == a)) {
+        if let (Some(t), Some(g)) = (threads.iter().find(|t| t.id == CARD_ID), &suggestion) {
+            let (w, at) = place(t, None);
+            suggestion_card::draw(app, ui, &look, &margin, g, at, w, FIRST_HEIGHT);
+        } else if let Some(t) = active.and_then(|a| threads.iter().find(|t| t.id == a)) {
             let (w, at) = place(t, icon_of(app, t.id));
             let mut heights = HashMap::new();
             let m = MarginLook { card_width: w, ..margin.clone() };

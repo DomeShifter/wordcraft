@@ -137,7 +137,7 @@ fn push_text(out: &mut String, text: &str) {
 
 /// The suggestion whose own piece holds the letter at `pos`: the one after it, or with `before`
 /// the one before it. At a border between two suggestions the clicked letter decides.
-fn at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usize> {
+pub fn suggestion_at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usize> {
     let hit = |pc: &Piece| {
         if pc.path != pos.path {
             return false;
@@ -236,13 +236,13 @@ pub(super) fn resolve_then(s: &mut Session, v: &Value, accept: bool) -> CmdResul
     let found = match clicked {
         Some((pos, before)) => {
             let list = suggestions(s, pos.story);
-            let i = at(&list, &pos, before).ok_or_else(|| CmdError::Params("no suggestion at `pos`".into()))?;
+            let i = suggestion_at(&list, &pos, before).ok_or_else(|| CmdError::Params("no suggestion at `pos`".into()))?;
             list.into_iter().nth(i)
         }
         None => {
             let (a, b) = s.sel.ordered();
             let list = suggestions(s, a.story);
-            let i = if a == b { at(&list, &a, true).or_else(|| at(&list, &a, false)) } else { at(&list, &a, false) };
+            let i = if a == b { suggestion_at(&list, &a, true).or_else(|| suggestion_at(&list, &a, false)) } else { suggestion_at(&list, &a, false) };
             // A selection counts only when it lies inside the suggestion.
             i.filter(|&i| a == b || (list[i].start <= a && b <= list[i].end)).and_then(|i| list.into_iter().nth(i))
         }
