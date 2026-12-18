@@ -43,6 +43,29 @@ struct El {
     page_break_after: bool,
     /// Li: a paragraph of this item was already emitted.
     used: bool,
+    /// Word's `mso-list:l0 level2 lfo1`: the paragraph is a list item at this 1-based level.
+    mso_level: Option<u8>,
+    /// Word's `mso-list:Ignore`: the span holds the item's printed bullet or number, not text.
+    mso_ignore: bool,
+}
+
+/// What Word's `mso-list` says of an element: (list item level 1..=9, marker span).
+fn mso_list(css: &str) -> (Option<u8>, bool) {
+    let Some((_, v)) = decls(css).filter(|(k, _)| k == "mso-list").last() else { return (None, false) };
+    let v = v.trim().to_ascii_lowercase();
+    if v == "ignore" {
+        return (None, true);
+    }
+    let level = v.split_whitespace().find_map(|t| t.strip_prefix("level")).and_then(|n| n.parse::<u8>().ok());
+    (level.map(|l| l.clamp(1, 9)), false)
+}
+
+/// Whether the text Word printed for a list item is a number ("1.", "a)", "iv.") rather than a
+/// bullet ("·", "o", "§"): letters or digits closed by a dot or a bracket.
+fn mso_marker_is_number(marker: &str) -> bool {
+    let m = marker.trim_matches(|c: char| c.is_whitespace() || c == '\u{a0}');
+    let body = m.strip_suffix(['.', ')']).map(|b| b.trim_start_matches('('));
+    body.is_some_and(|b| !b.is_empty() && b.chars().count() <= 8 && b.chars().all(char::is_alphanumeric))
 }
 
 struct TableB {
@@ -159,6 +182,8 @@ pub(super) struct Builder<'r> {
     open: Vec<Open>,
     /// The CSS [`Self::open_tag`] read for the start tag [`Self::start`] reads next.
     next_css: String,
+    /// The bullet or number Word printed for the list item being read (`mso-list:Ignore`).
+    mso_marker: String,
 }
 
 /// An element open in the page, shown or hidden. StarDocs card 366: hidden text is not part of
@@ -750,6 +775,7 @@ impl<'r> Builder<'r> {
             css_work: MAX_CSS_WORK,
             open: Vec::new(),
             next_css: String::new(),
+            mso_marker: String::new(),
         }
     }
 
@@ -777,6 +803,7 @@ impl<'r> Builder<'r> {
             let mut list_level: Option<(bool, usize)> = None;
             let mut li_at: Option<usize> = None;
             let mut lists = 0usize;
+            let mut mso: Option<u8> = None;
             let mut spaced = false;
             // A page's first span stating margins (see below).
             let span = self
@@ -787,6 +814,9 @@ impl<'r> Builder<'r> {
                 .find(|e| e.spacing.before.is_some() || e.spacing.after.is_some())
                 .map(|e| (e.spacing.before, e.spacing.after));
             for (i, e) in self.stack.iter().enumerate().rev() {
+                if mso.is_none() && !matches!(e.kind, ElKind::Table | ElKind::Cell) {
+                    mso = e.mso_level;
+                }
                 match e.kind {
                     ElKind::Cell => {
                         // CSS inherits `text-align` from the cell, its row, row group and table
@@ -847,9 +877,15 @@ impl<'r> Builder<'r> {
                 if let Some(e) = self.stack.get_mut(li) {
                     e.used = true;
                 }
+            } else if let Some(level) = mso {
+                // A Word list paragraph: one list item at the level Word gives.
+                let ordered = mso_marker_is_number(&self.mso_marker);
+                p.list = Some(ListInfo { ordered, level: level - 1, start: 1, ..Default::default() });
+                self.para_cont = false;
             } else {
                 self.para_cont = false;
             }
+            self.mso_marker.clear();
             let pb_before = self.stack.iter_mut().rev().take_while(|e| e.kind != ElKind::Cell).any(|e| std::mem::take(&mut e.page_break));
             p.page_break = pb_before || std::mem::take(&mut self.pending_page_break);
             self.para = Some(p);
@@ -918,6 +954,13 @@ impl<'r> Builder<'r> {
             return;
         }
         if t.is_empty() {
+            return;
+        }
+        if self.stack.iter().any(|e| e.mso_ignore) {
+            // Word's printed bullet or number: it becomes the list's own, not text.
+            if self.mso_marker.len() < 64 {
+                self.mso_marker.push_str(t);
+            }
             return;
         }
         let inside_table_only = matches!(
@@ -1370,7 +1413,21 @@ impl<'r> Builder<'r> {
         {
             o.shown_at = Some(self.stack.len());
         }
-        self.stack.push(El { name: name.to_string(), kind, fmt, spacing, auto_margins, align, preserve, page_break, page_break_after, used: false });
+        let (mso_level, mso_ignore) = mso_list(&css);
+        self.stack.push(El {
+            name: name.to_string(),
+            kind,
+            fmt,
+            spacing,
+            auto_margins,
+            align,
+            preserve,
+            page_break,
+            page_break_after,
+            used: false,
+            mso_level: mso_level.filter(|_| kind != ElKind::Inline),
+            mso_ignore,
+        });
     }
 
     pub(super) fn end(&mut self, name: &str) {
