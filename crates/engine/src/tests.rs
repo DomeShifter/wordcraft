@@ -19,6 +19,7 @@ mod ime_noop;
 mod para_tools;
 mod paste_table;
 mod paste_hidden;
+mod paste_mso_list;
 mod revision_checks;
 mod stardocs;
 mod typing;
