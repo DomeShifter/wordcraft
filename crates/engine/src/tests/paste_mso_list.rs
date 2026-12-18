@@ -4,7 +4,8 @@
 //! level Word gives, bulleted or numbered by the marker, and the marker is not part of the text.
 
 use serde_json::{Value, json};
-use wordcraft_doc::{Block, NumFormat};
+use wordcraft_doc::Block;
+use wordcraft_doc::section::NumFormat;
 
 use crate::Session;
 
