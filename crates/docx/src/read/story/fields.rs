@@ -1,4 +1,4 @@
-use super::{CharProps, FieldState, InlineObject, Item, MAX_FIELD_DEPTH, PB, Phase, Reader, StoryCtx};
+use super::{CharProps, FieldState, InlineObject, Item, MAX_FIELD_DEPTH, PB, Phase, Reader, StoryCtx, is_mark, is_start_mark};
 use wordcraft_doc::link::hyperlink_target;
 
 /// Enclosed characters (`eq \o\ac(○,字)`), with their style from the code's font sizes: Word
@@ -23,6 +23,32 @@ fn enclosure(f: &FieldState) -> Option<wordcraft_doc::eq::Enclosure> {
 /// several paragraphs (TOCs and citation managers' `ADDIN` fields).
 fn is_range_instr(instr: &str) -> bool {
     crate::read::is_toc(instr) || instr.trim_start().get(..5).is_some_and(|k| k.eq_ignore_ascii_case("ADDIN"))
+}
+
+type Items = Vec<(Item, CharProps)>;
+
+/// What a piece of a field's result shows as text.
+fn text_of(it: &Item) -> &str {
+    match it {
+        Item::Text(t) => t,
+        Item::Obj(o) => o.plain_text(),
+    }
+}
+
+/// The marks in the result of a field that becomes one object, as those to put before it and
+/// those to put after it, each in file order. A mark at an edge of the result stays on its side;
+/// one amid the result makes its range take in the whole field. White space at an edge doesn't
+/// count: Word starts a citation's result with the space before it, and a comment that ends after
+/// that space is on the words before the field.
+fn marks_around(buf: Items) -> (Items, Items) {
+    let has_words = buf.iter().any(|(it, _)| !text_of(it).trim().is_empty());
+    let shows = |it: &Item| !(if has_words { text_of(it).trim() } else { text_of(it) }).is_empty();
+    let first = buf.iter().position(|(it, _)| shows(it)).unwrap_or(buf.len());
+    let last = buf.iter().rposition(|(it, _)| shows(it)).unwrap_or(buf.len());
+    let marks = buf.into_iter().enumerate().filter(|(_, (it, _))| matches!(it, Item::Obj(o) if is_mark(o)));
+    let (before, after): (Vec<_>, Vec<_>) =
+        marks.partition(|(i, (it, _))| *i < first || (*i < last && matches!(it, Item::Obj(o) if is_start_mark(o))));
+    (before.into_iter().map(|(_, m)| m).collect(), after.into_iter().map(|(_, m)| m).collect())
 }
 
 impl Reader<'_> {
@@ -52,7 +78,7 @@ impl Reader<'_> {
     /// in another's code contributes text to that code, never content).
     fn parent_in_instr(sc: &StoryCtx) -> bool {
         let n = sc.fields.len();
-        n >= 2 && sc.fields.get(n - 2).is_some_and(|p| !p.spilled && !p.range && p.phase == Phase::Instr)
+        n >= 2 && sc.fields.get(n - 2).is_some_and(FieldState::in_code)
     }
 
     /// `separate`: the code is complete; a range field starts its result here.
@@ -97,13 +123,11 @@ impl Reader<'_> {
         // carrying the link, so a tab in it reaches its tab stop and the `PAGEREF` in a table of
         // contents entry (Word for the web writes them this way) stays a field of its own (#2174).
         if !nested_in_instr && let Some(target) = hyperlink_target(&f.instr) {
-            for (it, mut p) in f.buf {
+            let mut buf = f.buf;
+            for (_, p) in &mut buf {
                 p.link.get_or_insert_with(|| target.clone());
-                match it {
-                    Item::Text(t) => self.emit_text(sc, pb, &t, &p),
-                    Item::Obj(o) => self.emit_obj(sc, pb, *o, &p),
-                }
             }
+            self.replay(sc, pb, buf);
             return;
         }
         // A cached result holding a picture, chart or shape (`INCLUDEPICTURE`'s embedded
@@ -111,16 +135,13 @@ impl Reader<'_> {
         // stays in the document and is saved again. The linked source is never read.
         // A tracked insertion or deletion inside the result (one the field itself isn't wrapped
         // in) keeps the field a range too: a cached text result has one revision at most, so
-        // each piece stays an ordinary run with its own `w:ins` / `w:del` (#1037).
-        let tracked_inside = f.buf.iter().any(|(_, p)| (p.ins, p.del) != (f.props.ins, f.props.del));
+        // each piece stays an ordinary run with its own `w:ins` / `w:del` (#1037). A comment or
+        // bookmark mark is no part of the result: Word writes it bare, outside the `w:ins`.
+        let is_content = |it: &Item| !matches!(it, Item::Obj(o) if is_mark(o));
+        let tracked_inside = f.buf.iter().any(|(it, p)| is_content(it) && (p.ins, p.del) != (f.props.ins, f.props.del));
         if !nested_in_instr && (tracked_inside || f.buf.iter().any(|(it, _)| matches!(it, Item::Obj(o) if o.frame().is_some()))) {
             self.emit_obj(sc, pb, InlineObject::FieldStart { instr: f.instr.trim().to_string(), locked: f.locked, dirty: f.dirty }, &f.props);
-            for (it, p) in f.buf {
-                match it {
-                    Item::Text(t) => self.emit_text(sc, pb, &t, &p),
-                    Item::Obj(o) => self.emit_obj(sc, pb, *o, &p),
-                }
-            }
+            self.replay(sc, pb, f.buf);
             self.emit_obj(sc, pb, InlineObject::FieldEnd, &f.props);
             return;
         }
@@ -137,16 +158,7 @@ impl Reader<'_> {
             None => (f.instr.trim().to_string(), result),
         };
         // The visible result owns the field's formatting; empty results keep the begin's.
-        let props = f
-            .buf
-            .iter()
-            .find_map(|(it, p)| match it {
-                Item::Text(t) if !t.is_empty() => Some(p),
-                Item::Obj(o) if !o.plain_text().is_empty() => Some(p),
-                _ => None,
-            })
-            .unwrap_or(&f.props)
-            .clone();
+        let props = f.buf.iter().find_map(|(it, p)| (!text_of(it).is_empty()).then_some(p)).unwrap_or(&f.props).clone();
         let obj = InlineObject::Field { instr, result, locked: f.locked, dirty: f.dirty, code: false, form: f.form };
         if let Some(parent) = sc.fields.last_mut()
             && !parent.spilled
@@ -155,7 +167,21 @@ impl Reader<'_> {
             parent.instr.push_str(obj.plain_text());
             return;
         }
+        let (before, after) = marks_around(f.buf);
+        self.replay(sc, pb, before);
         self.emit_obj(sc, pb, obj, &props);
+        self.replay(sc, pb, after);
+    }
+
+    /// Content a field had buffered, given to what is around the field.
+    fn replay(&mut self, sc: &mut StoryCtx, pb: &mut PB, items: Items) {
+        for (it, p) in items {
+            match it {
+                Item::Text(t) => self.emit_text(sc, pb, &t, &p),
+                Item::Obj(o) if is_mark(&o) => self.emit_mark(sc, pb, *o, &p),
+                Item::Obj(o) => self.emit_obj(sc, pb, *o, &p),
+            }
+        }
     }
 
     /// At a paragraph end, open fields can't keep buffering: emit them (empty result) and

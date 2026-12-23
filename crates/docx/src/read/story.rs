@@ -83,6 +83,22 @@ struct FieldState {
     form: String,
 }
 
+impl FieldState {
+    /// Still collecting its code: what stands here is no content of the document.
+    fn in_code(&self) -> bool {
+        !self.spilled && !self.range && self.phase == Phase::Instr
+    }
+}
+
+/// A comment, bookmark or permission mark: it has a place in the text but shows nothing.
+fn is_mark(o: &InlineObject) -> bool {
+    matches!(o, InlineObject::BookmarkEnd { .. } | InlineObject::CommentEnd { .. } | InlineObject::PermEnd { .. }) || is_start_mark(o)
+}
+
+fn is_start_mark(o: &InlineObject) -> bool {
+    matches!(o, InlineObject::BookmarkStart { .. } | InlineObject::CommentStart { .. } | InlineObject::PermStart { .. })
+}
+
 /// The last paragraph of a block list: its last block, or inside a final table the last
 /// paragraph of its last cell (nested tables to [`MAX_TABLE_DEPTH`]).
 fn last_para_mut(out: &mut Blocks, depth: usize) -> Option<&mut Paragraph> {
@@ -96,7 +112,11 @@ fn last_para_mut(out: &mut Blocks, depth: usize) -> Option<&mut Paragraph> {
 /// The field that buffers content now: the innermost one that isn't a range field, unless it
 /// has spilled (then content goes straight into the paragraph).
 fn sink(sc: &mut StoryCtx) -> Option<&mut FieldState> {
-    match sc.fields.iter_mut().rev().find(|f| !f.range) {
+    sink_of(&mut sc.fields)
+}
+
+fn sink_of(fields: &mut [FieldState]) -> Option<&mut FieldState> {
+    match fields.iter_mut().rev().find(|f| !f.range) {
         Some(f) if !f.spilled => Some(f),
         _ => None,
     }

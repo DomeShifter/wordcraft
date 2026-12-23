@@ -1,8 +1,8 @@
 use wordcraft_doc::math::MathJc;
 
 use super::{
-    CharProps, El, InlineObject, Item, MAX_FORM, MAX_INSTR, NoteKind, PB, PTabAlign, PTabBase, Phase, Reader, Rels, RevisionKind, RunCtx, StoryCtx,
-    TextColor, children_of_choice, clean_text, int, measure, on_off_attr, placeholder_of, sink,
+    CharProps, El, FieldState, InlineObject, Item, MAX_FORM, MAX_INSTR, NoteKind, PB, PTabAlign, PTabBase, Phase, Reader, Rels, RevisionKind, RunCtx,
+    StoryCtx, TextColor, children_of_choice, clean_text, int, measure, on_off_attr, placeholder_of, sink, sink_of,
 };
 
 impl Reader<'_> {
@@ -53,8 +53,7 @@ impl Reader<'_> {
             "w:bookmarkStart" | "w:bookmarkEnd" | "w:commentRangeStart" | "w:commentRangeEnd" | "w:permStart" | "w:permEnd" => {
                 if let Some(o) = self.marker(k) {
                     let props = self.run_props_none(ctx);
-                    // Markers go straight into the paragraph (never into a field's cached result).
-                    pb.push_obj(o, &props);
+                    self.emit_mark(sc, pb, o, &props);
                 }
             }
             "w:sdt" => {
@@ -303,7 +302,7 @@ impl Reader<'_> {
                     && !self.comments_ended.contains(&cid)
                 {
                     self.comments_ended.insert(cid);
-                    pb.push_obj(InlineObject::CommentEnd { id: cid }, props);
+                    self.emit_mark(sc, pb, InlineObject::CommentEnd { id: cid }, props);
                 }
             }
             "w:pgNum" => self.emit_obj(
@@ -419,6 +418,17 @@ impl Reader<'_> {
                 }
             }
             _ => pb.push_obj(o, props),
+        }
+    }
+
+    /// [`Self::emit_obj`] for a comment, bookmark or permission mark: it waits in order with a
+    /// field's result, so it stays on its words (StarDocs card 524), and is never dropped. A mark
+    /// in a field's code goes before that field.
+    pub(super) fn emit_mark(&mut self, sc: &mut StoryCtx, pb: &mut PB, o: InlineObject, props: &CharProps) {
+        let around = sc.fields.iter().position(FieldState::in_code).unwrap_or(sc.fields.len());
+        match sc.fields.get_mut(..around).and_then(sink_of) {
+            Some(f) => f.buf.push((Item::Obj(Box::new(o)), props.clone())),
+            None => pb.push_obj(o, props),
         }
     }
 }
