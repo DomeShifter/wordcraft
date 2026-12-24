@@ -500,7 +500,7 @@ impl<'a> Shaped<'a> {
     /// The cluster of a check box control's symbol `c`, drawn as a box (`display::check_box_path`).
     /// The box takes the same room ticked or not: only the size of its text counts, not the font
     /// (Word gives the symbol a font of its own, which may be another one once it is ticked). A
-    /// blank glyph stands for the symbol, so a PDF's text still has it.
+    /// blank glyph holds its place, which the display list changes for a box's, unseen.
     fn symbol_box(&mut self, cx: &Cx, rc: &Arc<ResolvedChar>, (start, c): (usize, char), ticked: bool) {
         let shown = wordcraft_doc::symbol_fonts::symbol_char(&rc.font, c).unwrap_or(c);
         let mut plain = (**rc).clone();

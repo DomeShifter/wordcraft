@@ -104,6 +104,12 @@ pub(super) fn lines(input: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
     }
 }
 
+/// Whether cluster `k` is a check box symbol drawn as a box, and then whether it is ticked.
+fn drawn_box(pl: &ParaLayout, k: usize) -> Option<bool> {
+    let i = pl.drawn_boxes.binary_search_by_key(&k, |(k, _)| *k).ok()?;
+    pl.drawn_boxes.get(i).map(|(_, checked)| *checked)
+}
+
 fn collect_glyph_run(
     ctx: &LineContext<'_, '_, '_>,
     start: usize,
@@ -128,7 +134,8 @@ fn collect_glyph_run(
     let symbol_font = wordcraft_doc::symbol_fonts::is_symbol_font(&st.rc.font);
     while k < line.c1 {
         let Some(c) = pl.clusters.get(k) else { break };
-        if c.style != si {
+        // A box the page draws is a run of its own.
+        if c.style != si || (k > start && (drawn_box(pl, k).is_some() || drawn_box(pl, k - 1).is_some())) {
             break;
         }
         let cx = x + line.cl_left(k).unwrap_or(0.0);
@@ -285,6 +292,37 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 g.0 = gid;
             }
         }
+        // A check box symbol: a box in the run's colour, whatever marks the run (StarDocs 0063). An
+        // unseen box of a font we bring goes with it, for a PDF's text: a space would share its
+        // glyph with every other space, which then all read as boxes. A deletion shown as `#` has
+        // its `#` already.
+        if let Some(checked) = drawn_box(pl, run_start).filter(|_| del_mark != Some(DeleteMark::Hash)) {
+            let symbol = if checked { '\u{2611}' } else { '\u{2610}' };
+            if let Some(face) = wordcraft_fonts::FontDb::global().fallback_for(symbol, u32::MAX).map(|f| wordcraft_fonts::FaceRef::of(&f)) {
+                let gid = face.glyph_for(symbol);
+                glyphs.iter_mut().for_each(|g| g.0 = gid);
+                let (link, x_scale) = (rc.link.clone(), rc.scale / 100.0);
+                out.push(Draw::Glyphs {
+                    face,
+                    size: st.size,
+                    glyphs: std::mem::take(&mut glyphs),
+                    color,
+                    alpha: 0.0,
+                    synth_bold: false,
+                    synth_italic: false,
+                    text: text.clone(),
+                    link,
+                    ranges: ranges.clone(),
+                    text_bg,
+                    x_scale,
+                });
+            }
+            glyphs.clear();
+            // A done item's box is as grey as its text.
+            let color = if ctx.ticked && !rc.strike && ins.is_none() && del.is_none() { ticked_ink(color) } else { color };
+            let rect = super::glyphs::symbol_box(x + line.cl_left(run_start).unwrap_or(0.0), base - st.shift, st.size);
+            out.push(Draw::CheckBox { rect, checked, color, alpha, text_bg });
+        }
         let synth_bold = st.synth_bold || ins_mark == Some(InsertMark::Bold) || del_mark == Some(DeleteMark::Bold);
         let synth_italic = st.synth_italic || ins_mark == Some(InsertMark::Italic) || del_mark == Some(DeleteMark::Italic);
         // Text effects draw the letters from their outlines; the glyphs stay, invisible, for
@@ -320,16 +358,6 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 text_bg,
                 x_scale: rc.scale / 100.0,
             });
-        }
-        // Check box symbols: a box in the run's colour, whatever marks the run (StarDocs 0063). A
-        // deletion shown as `#` has its `#` already.
-        if del_mark != Some(DeleteMark::Hash) {
-            // A done item's box is as grey as its text.
-            let color = if ctx.ticked && !rc.strike && ins.is_none() && del.is_none() { ticked_ink(color) } else { color };
-            for &(k, checked) in pl.drawn_boxes.iter().filter(|(k, _)| (run_start..run_end).contains(k)) {
-                let rect = super::glyphs::symbol_box(x + line.cl_left(k).unwrap_or(0.0), base - st.shift, st.size);
-                out.push(Draw::CheckBox { rect, checked, color, alpha, text_bg });
-            }
         }
         // Decorations across the run (underline skips trailing spaces of the line). Right-to-left
         // text inside a run can split it into several visual spans.

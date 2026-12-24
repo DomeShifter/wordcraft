@@ -116,6 +116,28 @@ fn the_document_keeps_words_symbols() {
     assert_eq!(text(&back), "A\u{2610}B");
 }
 
+/// A PDF takes its words from the glyphs. The box's own glyph is not a space's (every space in the
+/// file would then read as a box), is not seen, and stands where the box does among the words.
+#[test]
+fn a_pdf_reads_the_box_once_and_in_its_place() {
+    let mut s = with_box(ControlKind::check_box(), 11.0);
+    run(&mut s, "text.insert", json!({"text": " C D"}));
+    tick(&mut s, true);
+    let (mut all, mut hidden) = (String::new(), Vec::new());
+    for d in draws(&mut s) {
+        let Draw::Glyphs { face, glyphs, text, alpha, .. } = d else { continue };
+        if text == "\u{2612}" {
+            hidden.push(alpha);
+            assert!(glyphs.iter().all(|g| g.0 != 0 && g.0 != face.glyph_for(' ')));
+        } else {
+            assert!(!text.contains('\u{2612}'), "in a run of its own: {text}");
+        }
+        all.push_str(&text);
+    }
+    assert_eq!(all, "A\u{2612}B C D");
+    assert_eq!(hidden, [0.0]);
+}
+
 #[test]
 fn a_box_follows_the_texts_colour() {
     let mut s = with_box(ControlKind::check_box(), 11.0);
