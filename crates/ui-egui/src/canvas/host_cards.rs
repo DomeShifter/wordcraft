@@ -261,7 +261,15 @@ fn card(
         egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(margin.card_width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)),
     );
     if selected {
+        // A click on the card itself, not on a button or a field, leaves the keyboard where it is: whoever is
+        // writing here goes on writing (StarDocs 0062).
+        let on_card = ui.ctx().viewport(|v| v.hits.click.is_some_and(|w| w.id == resp.id));
+        let surrender = ui.memory(|m| m.options.input_options.surrender_focus_on);
+        if on_card {
+            ui.memory_mut(|m| m.options.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never);
+        }
         crate::panes::host_card(app, &mut child, look, margin.active_card, c, &replies);
+        ui.memory_mut(|m| m.options.input_options.surrender_focus_on = surrender);
         // "Show less" under a card whose text would be cut when it is not selected.
         let text = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let job = egui::text::LayoutJob::simple(text, look.text_font.clone(), look.author_color, margin.card_width);

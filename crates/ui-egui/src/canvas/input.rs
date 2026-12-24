@@ -114,6 +114,12 @@ pub(super) fn mouse(app: &mut WordApp, ui: &Ui, resp: &egui::Response, rects: &[
 }
 
 fn route_pointer_targets(app: &mut WordApp, ui: &Ui, resp: &egui::Response, rects: &[Rect], layout: &DocLayout, scale: f32) -> Option<Pos2> {
+    // A press on a card over the page is the card's: no pen, object or table under it takes it (they
+    // ask only whether the canvas is under the pointer). Drags already running go on (StarDocs 0062).
+    let press = ui.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None });
+    if press.is_some_and(|p| over_balloon(app, p)) {
+        return None;
+    }
     // A pen or the eraser (Draw tab) owns the pointer.
     if crate::ink::pointer(app, ui, resp, rects, layout, scale) {
         return None;
