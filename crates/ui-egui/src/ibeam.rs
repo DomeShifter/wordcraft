@@ -163,9 +163,10 @@ mod tests {
         }
     }
 
-    /// #1746 review: off the shown page (the gap between pages, the seam where Hide White Space
-    /// cuts the margins) the I-beam contrasts with the canvas, not the paper. With the dark page
-    /// the two differ: white over the page, black over the light canvas.
+    /// Off the shown page (the gap between pages, the seam where Hide White Space cuts the margins)
+    /// the pointer is the arrow and no I-beam is drawn (StarDocs 0061). A selection dragged out there
+    /// keeps the I-beam, which contrasts with the canvas, not the paper (#1746 review). With the dark
+    /// page the two differ: white over the page, black over the light canvas.
     #[test]
     fn the_drawn_i_beam_takes_the_canvas_colour_off_the_page() {
         let text = vec!["A line of text to fill the pages."; 120].join("\n");
@@ -182,8 +183,18 @@ mod tests {
         let x = rects[0].center().x;
         let gap = egui::pos2(x, (rects[0].max.y + rects[1].min.y) / 2.0);
         assert!(rects[0].max.y < gap.y && gap.y < rects[1].min.y, "a gap between the pages: {rects:?}");
-        assert_eq!(fill(&mut h, egui::pos2(x, rects[0].center().y)), Some(Color32::WHITE), "on the dark page");
-        assert_eq!(fill(&mut h, gap), Some(off), "between the pages");
+        let on_page = egui::pos2(x, rects[0].center().y);
+        assert_eq!(fill(&mut h, on_page), Some(Color32::WHITE), "on the dark page");
+        assert_eq!(fill(&mut h, gap), None, "between the pages");
+        assert_eq!(h.output().platform_output.cursor_icon, CursorIcon::Default, "the arrow between the pages");
+        let press = |h: &mut H, pos: egui::Pos2, pressed: bool| {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            h.run_steps(1);
+        };
+        assert_eq!(fill(&mut h, on_page), Some(Color32::WHITE), "back on the page");
+        press(&mut h, on_page, true);
+        assert_eq!(fill(&mut h, gap), Some(off), "selecting, between the pages");
+        press(&mut h, gap, false);
         // On the seam where Hide White Space cuts page 1's bottom margin and page 2's top.
         assert!(h.state_mut().run("view.hideWhiteSpace", serde_json::json!({"value": true})).is_ok());
         h.run_steps(3);
@@ -191,7 +202,7 @@ mod tests {
         let body_bottom = h.state_mut().session.layout().pages[0].body.bottom();
         let band_end = crate::canvas::page_to_screen(h.state_mut(), 0, 300.0, body_bottom).unwrap().y + crate::canvas::WHITE_SPACE_PAD * scale;
         assert_eq!(fill(&mut h, egui::pos2(x, band_end - 20.0)), Some(Color32::WHITE), "on page 1's text area");
-        assert_eq!(fill(&mut h, egui::pos2(x, band_end + crate::canvas::SEAM / 2.0)), Some(off), "on the seam over the cut margins");
+        assert_eq!(fill(&mut h, egui::pos2(x, band_end + crate::canvas::SEAM / 2.0)), None, "on the seam over the cut margins");
     }
 
     /// Elsewhere the system's own I-beam stays.
