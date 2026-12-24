@@ -121,11 +121,15 @@ fn context(ui: &mut Ui, app: &mut WordApp, form: &mut SpellingForm, spelling: bo
             let marked = egui::TextFormat { underline: Stroke::new(1.0, if spelling { t.red } else { t.blue }), ..format.clone() };
             job.append(form.issue.get("text").and_then(Value::as_str).unwrap_or(""), 0.0, marked);
             job.append(&form.context_after, 0.0, format);
-            let text_width = (ui.available_width() - 36.0).max(20.0);
+            let read_aloud = app.offers_read_aloud;
+            let text_width = (ui.available_width() - if read_aloud { 36.0 } else { 0.0 }).max(20.0);
             ui.allocate_ui_with_layout(vec2(text_width, 30.0), egui::Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(text_width);
                 ui.add(egui::Label::new(job).wrap());
             });
+            if !read_aloud {
+                return;
+            }
             let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Read Aloud")));
             crate::icons::paint(ui.painter(), rect.shrink(4.0), "readAloud", t.icon, t.accent);
