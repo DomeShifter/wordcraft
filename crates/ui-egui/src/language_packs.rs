@@ -354,7 +354,7 @@ pub(crate) fn bar(app: &mut WordApp, ui: &mut Ui) {
                     }
                 }
                 if let Some(e) = error_of(app, &pack.locale) {
-                    ui.add(egui::Label::new(RichText::new(e).color(t.red)).truncate());
+                    ui.add(egui::Label::new(RichText::new(e).color(t.red)).truncate().selectable(true));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::widgets::icon_button(ui, "close", tl!("Not now")).clicked() {
@@ -415,7 +415,7 @@ fn unlisted_bar(app: &mut WordApp, ui: &mut Ui, tag: &str) {
                 // The window's own failure (consent), else the list's when the person asked.
                 let e = app.packs_rt.errors.get("").cloned().or_else(|| if app.packs_rt.asked { error_of(app, "") } else { None });
                 if let Some(e) = e {
-                    ui.add(egui::Label::new(RichText::new(e).color(t.red)).truncate());
+                    ui.add(egui::Label::new(RichText::new(e).color(t.red)).truncate().selectable(true));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::widgets::icon_button(ui, "close", tl!("Not now")).clicked() {
@@ -559,7 +559,7 @@ pub(crate) fn your_languages_section(app: &mut WordApp, ui: &mut Ui) {
     }
     if let Some(source) = packs::index_override() {
         let line = crate::i18n::fmt(tl!("Language packs come from a test source: {source}"), &[("source", &shown(&source, 300))]);
-        ui.add(egui::Label::new(RichText::new(line).small().color(t.orange)).wrap());
+        ui.add(egui::Label::new(RichText::new(line).small().color(t.orange)).wrap().selectable(true));
     }
     let index = packs::available();
     let installed = packs::installed();
@@ -669,11 +669,11 @@ pub(crate) fn your_languages_section(app: &mut WordApp, ui: &mut Ui) {
                         ui.label("");
                         ui.vertical(|ui| {
                             if let Some(e) = error {
-                                ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap());
+                                ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap().selectable(true));
                             }
                             if let Some(reason) = unreadable {
                                 let line = crate::i18n::fmt(tl!("Its dictionary couldn't be read: {reason}"), &[("reason", &shown_error(&reason))]);
-                                ui.add(egui::Label::new(RichText::new(line).small().color(t.red)).wrap());
+                                ui.add(egui::Label::new(RichText::new(line).small().color(t.red)).wrap().selectable(true));
                             }
                         });
                         if !narrow {
@@ -687,7 +687,7 @@ pub(crate) fn your_languages_section(app: &mut WordApp, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     if let Some(e) = error_of(app, "") {
-        ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap());
+        ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap().selectable(true));
     }
     ui.horizontal(|ui| {
         if ui.add_enabled(backend.is_some(), egui::Button::new(tl!("Add a language…"))).clicked() {
@@ -776,7 +776,7 @@ pub(crate) fn add_language_window(app: &mut WordApp, ctx: &egui::Context) {
                     }
                 });
                 if let Some(e) = error_of(app, "") {
-                    ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap());
+                    ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap().selectable(true));
                 }
                 ui.add_space(4.0);
                 let list = picker_packs(&index, &installed, &app.packs_rt.search);
@@ -821,7 +821,7 @@ pub(crate) fn add_language_window(app: &mut WordApp, ctx: &egui::Context) {
                             ui.end_row();
                             if let Some(e) = error_of(app, &pack.locale) {
                                 ui.label("");
-                                ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap());
+                                ui.add(egui::Label::new(RichText::new(e).small().color(t.red)).wrap().selectable(true));
                                 ui.label("");
                                 ui.label("");
                                 ui.end_row();

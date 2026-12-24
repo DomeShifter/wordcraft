@@ -304,7 +304,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                         ui.label(egui::RichText::new(msg).color(t.text_dim));
                     }
                     Err(e) => {
-                        ui.label(egui::RichText::new(e.to_string()).color(t.red));
+                        ui.add(egui::Label::new(egui::RichText::new(e.to_string()).color(t.red)).selectable(true));
                     }
                 }
                 ui.add_space(8.0);
@@ -365,7 +365,7 @@ fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout) {
     let sheets = match wordcraft_engine::print::sheets(&app.ui.print.params(), lay, app.session.current_pages(lay)) {
         Ok(sheets) => sheets,
         Err(error) => {
-            ui.label(error.to_string());
+            ui.add(egui::Label::new(error.to_string()).selectable(true));
             return;
         }
     };
