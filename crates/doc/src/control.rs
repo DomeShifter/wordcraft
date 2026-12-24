@@ -175,7 +175,29 @@ pub enum ControlKind {
 pub const CHECKED: char = '\u{2612}';
 pub const UNCHECKED: char = '\u{2610}';
 
+/// A check box control's ticked symbol that shows a marked box (☑ ☒ 🗵 🗷 🗹 ⮽).
+fn is_marked_box(c: char) -> bool {
+    matches!(c, '\u{2611}' | '\u{2612}' | '\u{1F5F5}' | '\u{1F5F7}' | '\u{1F5F9}' | '\u{2BBD}')
+}
+
+/// A check box control's unticked symbol that shows an empty box (☐ □ ◻ ⬜).
+fn is_empty_box(c: char) -> bool {
+    matches!(c, '\u{2610}' | '\u{25A1}' | '\u{25FB}' | '\u{2B1C}')
+}
+
 impl ControlKind {
+    /// Whether the page draws this check box's symbols itself, as a box and a tick, rather than as
+    /// characters of a font (StarDocs 0066): its two symbols are an empty and a marked box, or
+    /// there is no glyph for one of them (`drawable`, asked for each symbol and its own font,
+    /// empty for the text's). One answer for both states, so a box never changes size when ticked.
+    pub fn draws_own_box(&self, drawable: impl Fn(char, &str) -> bool) -> bool {
+        let ControlKind::CheckBox { checked_char, checked_font, unchecked_char, unchecked_font, .. } = self else { return false };
+        let shown = |c: char, font: &str| crate::symbol_fonts::symbol_char(font, c).unwrap_or(c);
+        (is_marked_box(shown(*checked_char, checked_font)) && is_empty_box(shown(*unchecked_char, unchecked_font)))
+            || !drawable(*checked_char, checked_font)
+            || !drawable(*unchecked_char, unchecked_font)
+    }
+
     pub fn check_box() -> ControlKind {
         ControlKind::CheckBox {
             checked: false,

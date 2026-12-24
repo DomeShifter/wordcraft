@@ -59,6 +59,7 @@ impl LineContext<'_, '_, '_> {
     }
 
     /// A plain run's colour: a ticked checklist item's struck text (not its box) faded grey.
+    /// A box the page draws fades with it, where it is drawn.
     fn run_ink(&self, rc: &wordcraft_doc::resolve::ResolvedChar) -> Rgb {
         let ink = self.ink(&rc.color, rc.shading.or(rc.highlight));
         if self.ticked && rc.strike { ticked_ink(ink) } else { ink }
@@ -103,6 +104,12 @@ pub(super) fn lines(input: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
     }
 }
 
+/// Whether cluster `k` is a check box symbol drawn as a box, and then whether it is ticked.
+fn drawn_box(pl: &ParaLayout, k: usize) -> Option<bool> {
+    let i = pl.drawn_boxes.binary_search_by_key(&k, |(k, _)| *k).ok()?;
+    pl.drawn_boxes.get(i).map(|(_, checked)| *checked)
+}
+
 fn collect_glyph_run(
     ctx: &LineContext<'_, '_, '_>,
     start: usize,
@@ -127,7 +134,8 @@ fn collect_glyph_run(
     let symbol_font = wordcraft_doc::symbol_fonts::is_symbol_font(&st.rc.font);
     while k < line.c1 {
         let Some(c) = pl.clusters.get(k) else { break };
-        if c.style != si {
+        // A box the page draws is a run of its own.
+        if c.style != si || (k > start && (drawn_box(pl, k).is_some() || drawn_box(pl, k - 1).is_some())) {
             break;
         }
         let cx = x + line.cl_left(k).unwrap_or(0.0);
@@ -283,6 +291,37 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
             for g in &mut glyphs {
                 g.0 = gid;
             }
+        }
+        // A check box symbol: a box in the run's colour, whatever marks the run (StarDocs 0066). An
+        // unseen box of a font we bring goes with it, for a PDF's text: a space would share its
+        // glyph with every other space, which then all read as boxes. A deletion shown as `#` has
+        // its `#` already.
+        if let Some(checked) = drawn_box(pl, run_start).filter(|_| del_mark != Some(DeleteMark::Hash)) {
+            let symbol = if checked { '\u{2611}' } else { '\u{2610}' };
+            if let Some(face) = wordcraft_fonts::FontDb::global().fallback_for(symbol, u32::MAX).map(|f| wordcraft_fonts::FaceRef::of(&f)) {
+                let gid = face.glyph_for(symbol);
+                glyphs.iter_mut().for_each(|g| g.0 = gid);
+                let (link, x_scale) = (rc.link.clone(), rc.scale / 100.0);
+                out.push(Draw::Glyphs {
+                    face,
+                    size: st.size,
+                    glyphs: std::mem::take(&mut glyphs),
+                    color,
+                    alpha: 0.0,
+                    synth_bold: false,
+                    synth_italic: false,
+                    text: text.clone(),
+                    link,
+                    ranges: ranges.clone(),
+                    text_bg,
+                    x_scale,
+                });
+            }
+            glyphs.clear();
+            // A done item's box is as grey as its text.
+            let color = if ctx.ticked && !rc.strike && ins.is_none() && del.is_none() { ticked_ink(color) } else { color };
+            let rect = super::glyphs::symbol_box(x + line.cl_left(run_start).unwrap_or(0.0), base - st.shift, st.size);
+            out.push(Draw::CheckBox { rect, checked, color, alpha, text_bg });
         }
         let synth_bold = st.synth_bold || ins_mark == Some(InsertMark::Bold) || del_mark == Some(DeleteMark::Bold);
         let synth_italic = st.synth_italic || ins_mark == Some(InsertMark::Italic) || del_mark == Some(DeleteMark::Italic);

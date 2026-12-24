@@ -11,6 +11,7 @@ use wordcraft_doc::{Pos, StoryRef};
 use crate::{Session, cmd};
 
 mod bidi;
+mod check_boxes;
 mod documents;
 mod find_apostrophes;
 mod font_sizes;
