@@ -333,6 +333,11 @@ fn warped_text(input: WarpedText<'_, '_, '_, '_, '_, '_>, out: &mut Vec<Draw>) {
     for d in &raw {
         match d {
             Draw::Art { path, fx, color, alpha, .. } => arts.push((path.clone(), fx.clone(), *color, *alpha)),
+            Draw::CheckBox { rect, checked, color, alpha, .. } => {
+                let r = kurbo::Rect::new(f64::from(rect.x), f64::from(rect.y), f64::from(rect.right()), f64::from(rect.bottom()));
+                let path = super::check_box_path(r, super::check_box_stroke(r.width()), *checked);
+                arts.push((path, Box::default(), *color, *alpha));
+            }
             Draw::Glyphs { face, size, glyphs, color, alpha, synth_italic, .. } => {
                 if *alpha > 0.0 {
                     arts.push((crate::wordart::glyph_path(face, *size, glyphs, *synth_italic), Box::default(), *color, *alpha));
