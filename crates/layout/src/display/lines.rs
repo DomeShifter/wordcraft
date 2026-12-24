@@ -59,6 +59,7 @@ impl LineContext<'_, '_, '_> {
     }
 
     /// A plain run's colour: a ticked checklist item's struck text (not its box) faded grey.
+    /// A box the page draws fades with it, where it is drawn.
     fn run_ink(&self, rc: &wordcraft_doc::resolve::ResolvedChar) -> Rgb {
         let ink = self.ink(&rc.color, rc.shading.or(rc.highlight));
         if self.ticked && rc.strike { ticked_ink(ink) } else { ink }
@@ -323,6 +324,8 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         // Check box symbols: a box in the run's colour, whatever marks the run (StarDocs 0063). A
         // deletion shown as `#` has its `#` already.
         if del_mark != Some(DeleteMark::Hash) {
+            // A done item's box is as grey as its text.
+            let color = if ctx.ticked && !rc.strike && ins.is_none() && del.is_none() { ticked_ink(color) } else { color };
             for &(k, checked) in pl.drawn_boxes.iter().filter(|(k, _)| (run_start..run_end).contains(k)) {
                 let rect = super::glyphs::symbol_box(x + line.cl_left(k).unwrap_or(0.0), base - st.shift, st.size);
                 out.push(Draw::CheckBox { rect, checked, color, alpha, text_bg });

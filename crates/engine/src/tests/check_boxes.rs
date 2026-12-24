@@ -126,6 +126,19 @@ fn a_box_follows_the_texts_colour() {
     assert_eq!(boxes(&mut s)[0].2, Rgb(0xC0, 0, 0));
 }
 
+#[test]
+fn a_done_items_box_is_as_grey_as_its_text() {
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    run(&mut s, "text.insert", json!({"text": "Milk"}));
+    run(&mut s, "list.checklist", json!({}));
+    assert_eq!(boxes(&mut s)[0].2, Rgb::BLACK);
+    for (value, want) in [(true, Rgb(0x80, 0x80, 0x80)), (false, Rgb::BLACK)] {
+        run(&mut s, "developer.toggleCheckBox", json!({"control": crate::cmd::checklist::TAG, "value": value}));
+        let b = boxes(&mut s);
+        assert_eq!((b.len(), b[0].1, b[0].2), (1, value, want));
+    }
+}
+
 /// Word lets a control have symbols and fonts of its own.
 #[test]
 fn a_controls_own_symbols_show_something_sensible() {
