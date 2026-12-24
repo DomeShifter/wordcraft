@@ -292,8 +292,9 @@ pub(crate) fn person_header(ui: &mut Ui, look: &CommentsLook, author: &str, colo
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new(author).font(look.author_font.clone()).color(look.author_color));
-            ui.label(RichText::new(meta).font(look.meta_font.clone()).color(look.meta_color));
+            // Words, not text to copy: the arrow, and a click goes to the card (StarDocs 0061).
+            ui.add(egui::Label::new(RichText::new(author).font(look.author_font.clone()).color(look.author_color)).selectable(false));
+            ui.add(egui::Label::new(RichText::new(meta).font(look.meta_font.clone()).color(look.meta_color)).selectable(false));
         });
         if let Some(buttons) = buttons {
             ui.with_layout(crate::rtl::far_side(ui, Align::Center), buttons);

@@ -151,7 +151,7 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
             }
             last = Some((t.page, t.top));
             let r = Rect::from_min_size(pos2(x, t.top), vec2(ICON, ICON));
-            let resp = ui.interact(r, ui.scope_id().with(("host_comment_icon", t.id)), Sense::click());
+            let resp = ui.interact(r, ui.scope_id().with(("host_comment_icon", t.id)), Sense::click_and_drag());
             let on = active == Some(t.id);
             if resp.hovered() || on {
                 ui.painter().circle_filled(r.center(), ICON / 2.0, margin.highlight);
@@ -248,11 +248,15 @@ fn card(
 ) -> bool {
     let Some(c) = list.iter().find(|c| c.get("id").and_then(Value::as_u64) == Some(u64::from(id))) else { return false };
     let replies: Vec<&Value> = list.iter().filter(|r| r.get("parent").and_then(Value::as_u64) == Some(u64::from(id))).collect();
-    let last = heights.get(&id).copied().unwrap_or(FIRST_HEIGHT);
+    // Its height when last drawn, kept per card: the card opened over a narrow page has no `heights` from before.
+    let height_key = egui::Id::unique(("host_card_height", app.session.document_id(), id));
+    let last = heights.get(&id).copied().or_else(|| ui.data(|d| d.get_temp(height_key))).unwrap_or(FIRST_HEIGHT);
     let area = Rect::from_min_size(at, vec2(margin.card_width, last));
-    // The card's own click area goes in first, so its buttons and fields (drawn after, on top)
-    // keep their clicks and the rest of the card takes the others.
-    let resp = ui.interact(area, ui.scope_id().with(("host_card", id)), if selected { Sense::hover() } else { Sense::click() });
+    // The card's own area goes in first, so its buttons and fields (drawn after, on top) keep their
+    // clicks and the rest of the card takes the others. It takes drags too: the page behind senses
+    // them, and egui counts what a drag would reach as under the pointer, so over a card that took
+    // clicks only the page's text cursor won (StarDocs 0061).
+    let resp = ui.interact(area, ui.scope_id().with(("host_card", id)), Sense::click_and_drag());
     let mut child = ui.new_child(
         egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(margin.card_width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)),
     );
@@ -262,7 +266,7 @@ fn card(
         let text = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let job = egui::text::LayoutJob::simple(text, look.text_font.clone(), look.author_color, margin.card_width);
         if child.fonts_mut(|f| f.layout_job(job).rows.len()) > CARD_ROWS {
-            let less = child.add(egui::Label::new(egui::RichText::new(tl!("Show less")).font(look.meta_font.clone()).color(look.buttons.fill).underline()).sense(Sense::click()));
+            let less = child.add(egui::Label::new(egui::RichText::new(tl!("Show less")).font(look.meta_font.clone()).color(look.buttons.fill).underline()).selectable(false).sense(Sense::click()));
             if less.clicked() {
                 crate::canvas::deselect_balloon(app);
             }
@@ -292,15 +296,13 @@ fn card(
                 let n = replies.len();
                 let count = n.to_string();
                 let words = if n == 1 { tl!("1 reply").to_string() } else { crate::i18n::fmt(tl!("{n} replies"), &[("n", count.as_str())]) };
-                ui.label(egui::RichText::new(words).font(look.meta_font.clone()).color(look.buttons.fill));
+                ui.add(egui::Label::new(egui::RichText::new(words).font(look.meta_font.clone()).color(look.buttons.fill)).selectable(false));
             }
         });
     }
     let drawn = child.min_rect();
     heights.insert(id, drawn.height());
+    ui.data_mut(|d| d.insert_temp(height_key, drawn.height()));
     app.canvas.balloon_rects.push((id, drawn));
-    if resp.hovered() && !selected {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.clicked()
+    !selected && resp.clicked()
 }

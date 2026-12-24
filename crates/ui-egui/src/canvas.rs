@@ -1463,7 +1463,12 @@ fn finish_canvas_frame(finish: CanvasFinish<'_>, out: egui::scroll_area::ScrollA
                 || latest.and_then(|p| page_at(&rects, layout, geo.scale, p)).is_some_and(|(pg, x, y)| layout.selection_bar_at(pg, x, y).is_some()));
         // An armed Format Painter shows over the text, as Word's brush does; egui has no brush,
         // so the copy pointer stands in (#3453). The selection bar keeps its arrow.
-        let fallback = if in_bar {
+        // The grey around the pages holds no text: the arrow there, but a selection dragged out over
+        // it keeps the text cursor (StarDocs 0061). Web Layout's sheet has no grey around it.
+        let off_page = app.session.view.mode != wordcraft_layout::ViewMode::Web
+            && !resp.dragged()
+            && latest.is_some_and(|p| !on_visible_page(&rects, &geo.bands, p));
+        let fallback = if in_bar || off_page {
             egui::CursorIcon::Default
         } else if app.session.painter.is_some() {
             egui::CursorIcon::Copy

@@ -109,9 +109,10 @@ pub(crate) fn may_settle(app: &WordApp) -> bool {
 }
 
 /// Draws the card at `at`, `width` wide, and returns its rect. The card's own click area goes in
-/// first (at last frame's height), so a click on its padding stays on the card.
+/// first (at last frame's height), so a click on its padding stays on the card. It takes drags too, so
+/// the page behind is not under the pointer there (StarDocs 0061, as `host_cards::card`).
 pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: &MarginLook, g: &Suggestion, at: egui::Pos2, width: f32, last: f32) -> Rect {
-    let _ = ui.interact(Rect::from_min_size(at, vec2(width, last)), ui.scope_id().with("suggestion_card"), Sense::click());
+    let _ = ui.interact(Rect::from_min_size(at, vec2(width, last)), ui.scope_id().with("suggestion_card"), Sense::click_and_drag());
     let buttons = may_settle(app);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     let (settle, spots) = contents(app, &mut child, look, margin.active_card, g, buttons);
