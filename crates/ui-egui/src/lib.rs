@@ -813,6 +813,9 @@ pub struct WordApp {
     print_document: Option<u64>,
     /// Which parts of WordCraft's own window are drawn (see [`HostChrome`]).
     pub(crate) host_chrome: HostChrome,
+    /// Whether Read Aloud is offered: its key, and its places in the proofing pane and Options. Not
+    /// in the browser, where the player has no voice (StarDocs 0064).
+    pub offers_read_aloud: bool,
     /// A host's own items for a selected picture in the page's right-click menu
     /// ([`WordApp::set_picture_menu`], StarDocs 0007).
     pub(crate) host_picture_menu: Option<PictureMenu>,

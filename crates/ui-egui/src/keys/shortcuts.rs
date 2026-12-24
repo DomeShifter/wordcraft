@@ -128,6 +128,9 @@ pub(super) fn dispatch(app: &mut WordApp, key: Key, m: Modifiers) -> bool {
         return true;
     }
     if let Some(spec) = bound {
+        if spec.id == "review.readAloud" && !app.offers_read_aloud {
+            return false;
+        }
         // Option+Shift+- types an em dash on macOS; Word's Alt+Shift+- (Collapse) only works in
         // Outline view, so elsewhere the key stays typing (#1933).
         if m.alt && !crate::widgets::enabled(app, spec.id) {

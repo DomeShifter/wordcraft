@@ -151,6 +151,7 @@ impl WordApp {
             windows: windows::Windows::new(shown_document),
             print_document: None,
             host_chrome: super::HostChrome::default(),
+            offers_read_aloud: !cfg!(target_arch = "wasm32"),
             host_picture_menu: None,
             host_menu_look: None,
             host_look: super::HostLook::default(),
