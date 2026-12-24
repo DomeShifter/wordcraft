@@ -2,7 +2,7 @@ use wordcraft_doc::math::MathJc;
 
 use super::{
     CharProps, El, FieldState, InlineObject, Item, MAX_FORM, MAX_INSTR, NoteKind, PB, PTabAlign, PTabBase, Phase, Reader, Rels, RevisionKind, RunCtx,
-    StoryCtx, TextColor, children_of_choice, clean_text, int, measure, on_off_attr, placeholder_of, sink, sink_of,
+    SYM_EX, StoryCtx, TextColor, children_of_choice, clean_text, int, measure, on_off_attr, placeholder_of, sink, sink_of,
 };
 
 impl Reader<'_> {
@@ -224,23 +224,9 @@ impl Reader<'_> {
             "w:cr" => {}
             "w:noBreakHyphen" => self.emit_text(sc, pb, "\u{2011}", props),
             "w:softHyphen" => self.emit_text(sc, pb, "\u{00AD}", props),
-            "w:sym" => {
-                let h_str = k.attr("w:char").map(|h| {
-                    let s = h.trim();
-                    let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
-                    let s = s.strip_prefix("U+").or_else(|| s.strip_prefix("u+")).unwrap_or(s);
-                    s.strip_prefix("#x").or_else(|| s.strip_prefix("#X")).unwrap_or(s)
-                });
-                let ch = h_str.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32).filter(|c| *c as u32 >= 0x20);
-                if let Some(ch) = ch {
-                    let mut p = props.clone();
-                    // The symbol's own font, kept apart from the run's (ECMA-376 §17.3.3.30).
-                    if let Some(f) = k.attr("w:font").filter(|f| !f.trim().is_empty()) {
-                        p.sym_font = Some(f.to_string());
-                    }
-                    self.emit_text(sc, pb, &ch.to_string(), &p);
-                }
-            }
+            "w:sym" => self.read_sym(sc, pb, (k.attr("w:char"), k.attr("w:font")), props),
+            // The same with a longer code ([MS-DOCX] 2.7.1.1): an emoji without a plain-text fallback.
+            SYM_EX => self.read_sym(sc, pb, (k.attr("?:char"), k.attr("?:font")), props),
             "w:fldChar" => match k.attr("w:fldCharType") {
                 Some("begin") => {
                     let form = k.child("w:ffData").map(|f| f.to_xml()).filter(|x| x.len() <= MAX_FORM).unwrap_or_default();
@@ -322,6 +308,25 @@ impl Reader<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A character given by its hexadecimal code, and the font it is drawn in.
+    fn read_sym(&mut self, sc: &mut StoryCtx, pb: &mut PB, (code, font): (Option<&str>, Option<&str>), props: &CharProps) {
+        let h_str = code.map(|h| {
+            let s = h.trim();
+            let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+            let s = s.strip_prefix("U+").or_else(|| s.strip_prefix("u+")).unwrap_or(s);
+            s.strip_prefix("#x").or_else(|| s.strip_prefix("#X")).unwrap_or(s)
+        });
+        let ch = h_str.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32).filter(|c| *c as u32 >= 0x20);
+        if let Some(ch) = ch {
+            let mut p = props.clone();
+            // The symbol's own font, kept apart from the run's (ECMA-376 §17.3.3.30).
+            if let Some(f) = font.filter(|f| !f.trim().is_empty()) {
+                p.sym_font = Some(f.to_string());
+            }
+            self.emit_text(sc, pb, &ch.to_string(), &p);
         }
     }
 
