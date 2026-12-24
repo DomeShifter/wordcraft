@@ -21,8 +21,8 @@ mod options;
 mod page;
 mod paint;
 
-pub(crate) use glyphs::author_order;
 pub(crate) use glyphs::SYMBOL_BOX_ADVANCE;
+pub(crate) use glyphs::author_order;
 pub use glyphs::{CHECK_BOX_INSET, check_box, check_box_path, check_box_stroke, text_color, upright_in_vertical};
 #[cfg(test)]
 pub(crate) use lines::{leader_pitch, leader_xs};

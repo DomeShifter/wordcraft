@@ -161,10 +161,7 @@ impl Exporter<'_> {
                 }
                 let r = kurbo::Rect::new(f64::from(rect.x), f64::from(rect.y), f64::from(rect.right()), f64::from(rect.bottom()));
                 let mut pb = PathBuilder::new();
-                append_path(
-                    &mut pb,
-                    &wordcraft_layout::display::check_box_path(r, wordcraft_layout::display::check_box_stroke(r.width()), *checked),
-                );
+                append_path(&mut pb, &wordcraft_layout::display::check_box_path(r, wordcraft_layout::display::check_box_stroke(r.width()), *checked));
                 let Some(p) = pb.finish() else { return };
                 s.set_stroke(None);
                 s.set_fill(Some(fill(*color, *alpha)));
