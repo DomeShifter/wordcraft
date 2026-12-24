@@ -181,9 +181,22 @@ fn clean_text(s: &str) -> String {
 fn children_of_choice(ac: &El) -> Option<&El> {
     // Prefer a Choice whose requirements we understand; else the Fallback; else any Choice.
     // `m`: Office Math (a producer may guard an equation with a picture fallback, #1273).
-    const KNOWN: &[&str] = &["wps", "wpg", "wpc", "wpi", "w14", "w15", "wp14", "a14", "w16se", "w16cid", "w16", "w16cex", "w16sdtdh", "v", "m"];
+    // Not `w16se`: Word keeps an emoji as `w16se:symEx` beside a Fallback with the plain text, and
+    // the plain text is what the document holds and saves (StarDocs 0065).
+    const KNOWN: &[&str] = &["wps", "wpg", "wpc", "wpi", "w14", "w15", "wp14", "a14", "w16cid", "w16", "w16cex", "w16sdtdh", "v", "m"];
     let ok = |c: &El| c.attr("Requires").unwrap_or("").split_whitespace().all(|r| KNOWN.contains(&r));
-    ac.children("mc:Choice").find(|c| ok(c)).or_else(|| ac.child("mc:Fallback")).or_else(|| ac.child("mc:Choice"))
+    let symbol = || ac.children("mc:Choice").find(|c| c.find(SYM_EX).is_some());
+    let fallback = ac.child("mc:Fallback").filter(|f| !is_blank(f) || symbol().is_none());
+    ac.children("mc:Choice").find(|c| ok(c)).or(fallback).or_else(symbol).or_else(|| ac.child("mc:Choice"))
+}
+
+/// Word's extended symbol, `w16se:symEx` ([MS-DOCX] 2.7.1.1), as [`El`] names it: the XML layer
+/// has no prefix for its namespace, so that kept XML never carries one it doesn't declare.
+const SYM_EX: &str = "?:symEx";
+
+/// A branch that holds no text and nothing else to show.
+fn is_blank(branch: &El) -> bool {
+    branch.deep_text().trim().is_empty() && ["w:sym", "w:drawing", "w:pict", "w:object"].iter().all(|n| branch.find(n).is_none())
 }
 
 /// Gather `name` children (rows, cells), looking through content controls, custom XML and the
