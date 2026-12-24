@@ -91,7 +91,7 @@ fn heading(ui: &mut Ui, s: &str) {
 
 fn error(ui: &mut Ui, message: &str) {
     if !message.is_empty() {
-        ui.label(egui::RichText::new(message).small().color(ui.visuals().error_fg_color));
+        ui.add(egui::Label::new(egui::RichText::new(message).small().color(ui.visuals().error_fg_color)).selectable(true));
     }
 }
 

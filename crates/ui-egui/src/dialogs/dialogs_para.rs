@@ -679,7 +679,6 @@ fn preview(ui: &mut Ui, l: &LineForm, fill: Option<Rgb>, target: Target) -> Opti
     let between = target == Target::Paragraph;
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(180.0, 120.0), Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter_at(r);
     p.rect(r, 2.0, t.input, Stroke::new(1.0, t.input_border), egui::StrokeKind::Inside);
     // Two paragraphs of grey lines; the borders go around the first (or its text).

@@ -246,7 +246,7 @@ impl SplitCellsForm {
 /// An alert line under a dialog's fields, in the error colour.
 fn alert(ui: &mut Ui, text: &Option<String>) {
     if let Some(e) = text {
-        ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+        ui.add(egui::Label::new(egui::RichText::new(e.as_str()).color(ui.visuals().error_fg_color)).selectable(true));
     }
 }
 

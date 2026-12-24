@@ -325,7 +325,7 @@ pub fn data_ui(app: &mut WordApp, ui: &mut Ui, f: &mut ChartDataForm) -> bool {
         }
     });
     if !f.message.is_empty() {
-        ui.label(egui::RichText::new(f.message.as_str()).color(Tokens::get(ui.ctx()).red));
+        ui.add(egui::Label::new(egui::RichText::new(f.message.as_str()).color(Tokens::get(ui.ctx()).red)).selectable(true));
     }
     let (ok, cancel) = crate::dialogs::buttons(ui, tl!("OK"));
     if !ok {

@@ -125,7 +125,7 @@ pub(super) fn date_time_ui(app: &mut WordApp, ui: &mut Ui, f: &mut DateTimeForm)
         ui.colored_label(tokens.text_dim, status);
     }
     if let Some(error) = &f.error {
-        ui.colored_label(ui.visuals().error_fg_color, error);
+        ui.add(egui::Label::new(egui::RichText::new(error).color(ui.visuals().error_fg_color)).selectable(true));
     }
     let (ok, cancel) = buttons(ui, "OK", "Cancel", true);
     if ok {

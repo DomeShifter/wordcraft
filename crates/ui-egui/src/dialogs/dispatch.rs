@@ -78,7 +78,7 @@ fn rename_document_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> boo
         *focus = false;
     }
     if !message.is_empty() {
-        ui.colored_label(ui.visuals().error_fg_color, message.as_str());
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).color(ui.visuals().error_fg_color)).selectable(true));
     }
     let (ok, cancel) = buttons(ui, tl!("Rename"));
     if cancel {
@@ -663,7 +663,7 @@ fn page_setup_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
         ui.radio_value(rtl, true, tl!("Right-to-left"));
     });
     if !message.is_empty() {
-        ui.label(egui::RichText::new(message.as_str()).small().color(ui.visuals().error_fg_color));
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).small().color(ui.visuals().error_fg_color)).selectable(true));
     }
     page_valign_combo(ui, valign);
     // Word's Page Setup › Layout: a title page without the page number (#1230).
@@ -1173,7 +1173,7 @@ fn about_dialog(ui: &mut Ui, d: &mut Dialog) -> bool {
         _ => {
             ui.label(egui::RichText::new(tl!("WordCraft")).font(semibold(22.0)));
             let build = option_env!("WORDCRAFT_BUILD_SHA").map(|s| s.get(..8).unwrap_or(s)).unwrap_or(tl!("development build"));
-            ui.label(crate::i18n::fmt(tl!("Version {version} ({build})"), &[("version", env!("CARGO_PKG_VERSION")), ("build", build)]));
+            ui.add(egui::Label::new(crate::i18n::fmt(tl!("Version {version} ({build})"), &[("version", env!("CARGO_PKG_VERSION")), ("build", build)])).selectable(true));
             ui.label(tl!("A free, open-source word processor written from scratch in Rust.\nPart of the Crafting Apps from the ArtCraft team."));
             ui.add_space(6.0);
             ui.hyperlink_to(tl!("getartcraft.com/apps/wordcraft"), "https://getartcraft.com/apps/wordcraft");
@@ -1226,7 +1226,7 @@ fn save_changes_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
     // Why the last Save failed (#1445): the prompt came back so the user can't miss it.
     if !message.is_empty() {
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(message.as_str()).color(ui.visuals().error_fg_color));
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).color(ui.visuals().error_fg_color)).selectable(true));
     }
     ui.add_space(8.0);
     let buttons = ui.horizontal(|ui| {
@@ -1310,7 +1310,7 @@ fn password_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
         }
     });
     if !message.is_empty() {
-        ui.label(egui::RichText::new(message.as_str()).small().color(ui.visuals().error_fg_color));
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).small().color(ui.visuals().error_fg_color)).selectable(true));
     }
     let (ok, cancel) = buttons(ui, tl!("OK"));
     if ok && !password.is_empty() {
@@ -1364,7 +1364,7 @@ fn encrypt_password_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bo
         .weak(),
     );
     if !message.is_empty() {
-        ui.label(egui::RichText::new(message.as_str()).small().color(ui.visuals().error_fg_color));
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).small().color(ui.visuals().error_fg_color)).selectable(true));
     }
     let (ok, cancel) = buttons(ui, tl!("OK"));
     if ok {
@@ -1435,7 +1435,7 @@ fn select_table_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
     });
     ui.checkbox(headers, tl!("First row of data contains column headers"));
     if !message.is_empty() {
-        ui.label(egui::RichText::new(message.as_str()).color(Tokens::get(ui.ctx()).red));
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).color(Tokens::get(ui.ctx()).red)).selectable(true));
     }
     let (ok, cancel) = buttons(ui, tl!("OK"));
     if ok || picked {
@@ -1606,7 +1606,7 @@ fn check_errors_dialog(ui: &mut Ui, d: &mut Dialog) -> bool {
         ui.label(tl!("These merge fields aren't in the recipient list:"));
         egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
             for f in unknown.iter() {
-                ui.label(egui::RichText::new(format!("• {f}")).color(Tokens::get(ui.ctx()).red));
+                ui.add(egui::Label::new(egui::RichText::new(format!("• {f}")).color(Tokens::get(ui.ctx()).red)).selectable(true));
             }
         });
     }

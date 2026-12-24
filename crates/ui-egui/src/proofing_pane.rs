@@ -248,7 +248,7 @@ fn body(app: &mut WordApp, ui: &mut Ui, form: &mut SpellingForm) {
         }
     }
     if !form.message.is_empty() {
-        ui.colored_label(ui.visuals().error_fg_color, &form.message);
+        ui.add(egui::Label::new(egui::RichText::new(&form.message).color(ui.visuals().error_fg_color)).selectable(true));
         if action_link(ui, "Check Again") {
             form.next(app, true);
         }

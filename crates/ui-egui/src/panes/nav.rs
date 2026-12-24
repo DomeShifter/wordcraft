@@ -190,7 +190,6 @@ fn results_list(app: &mut WordApp, ui: &mut Ui) {
             let galley = ui.painter().layout_job(job);
             ui.painter().galley(rect.min + vec2(6.0, 4.0), galley, ui.visuals().text_color());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
-            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             rects.push(("row", [resp.rect.min.x, resp.rect.min.y, resp.rect.width(), resp.rect.height()]));
             if is_current {
                 // A bar at the left edge, as the selected row of a list has.

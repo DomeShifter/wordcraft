@@ -396,7 +396,7 @@ pub(crate) fn recipient_list(
         );
     }
     if !message.is_empty() {
-        ui.label(egui::RichText::new(message.as_str()).color(Tokens::get(ui.ctx()).red));
+        ui.add(egui::Label::new(egui::RichText::new(message.as_str()).color(Tokens::get(ui.ctx()).red)).selectable(true));
     }
     let (ok, cancel) = buttons(ui, tl!("OK"));
     if !ok {
