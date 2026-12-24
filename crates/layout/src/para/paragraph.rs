@@ -1,11 +1,12 @@
 use super::bidi::{Dir, bidi_levels, visual_order};
 use super::builder::{Builder, left_out, overstrike};
-use super::chars::caps_char;
+use super::chars::{caps_char, lookup_family};
 use super::grid::{auto_space, snap_chars};
 use super::justify::hyphenation_points;
 use super::lines::break_lines;
 use super::model::{ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, undrawable_bullet};
 use super::proof::{ProofRun, is_list_item, proof_issues};
+use wordcraft_doc::control::ControlKind;
 use wordcraft_fonts::ShapeContext;
 
 use super::{
@@ -37,6 +38,8 @@ struct Cx<'a> {
     drop_first: Option<char>,
     /// The text on the page, when its letters can join across runs (see [`shown_text`]).
     shown: Option<String>,
+    /// The symbols of check box controls: where each is, and its control.
+    symbols: Vec<(usize, &'a ControlKind)>,
 }
 
 /// Where a cluster for an object or a break goes in the paragraph: its text, style and first glyph.
@@ -76,6 +79,7 @@ struct Shaped<'a> {
     drop_cap_w: f32,
     maths: Vec<(usize, Arc<crate::math::MathLayout>)>,
     check_boxes: Vec<usize>,
+    drawn_boxes: Vec<(usize, bool)>,
     enclosures: Vec<(usize, Enclosed)>,
     rubies: Vec<RubyLayout>,
     displays: Vec<(usize, wordcraft_doc::math::MathJc)>,
@@ -91,6 +95,51 @@ struct Shaped<'a> {
     shown_at: usize,
     /// Where in the shown text a letter's context may begin: past the drop cap, once one is drawn.
     shown_floor: usize,
+}
+
+/// The characters inside a paragraph's check box controls, with their control; empty (at no cost)
+/// for a paragraph without one.
+fn check_box_symbols(p: &Paragraph) -> Vec<(usize, &ControlKind)> {
+    let is_box = |o: &InlineObject| matches!(o, InlineObject::ControlStart { control } if matches!(control.kind, ControlKind::CheckBox { .. }));
+    if !p.objects.iter().any(is_box) {
+        return Vec::new();
+    }
+    let (mut out, mut open, mut objects) = (Vec::new(), Vec::new(), p.objects.iter());
+    for (i, c) in p.text.char_indices() {
+        if c == OBJ {
+            match objects.next() {
+                Some(InlineObject::ControlStart { control }) => open.push(&control.kind),
+                Some(InlineObject::ControlEnd) => {
+                    open.pop();
+                }
+                _ => {}
+            }
+        } else if let Some(kind @ ControlKind::CheckBox { .. }) = open.last() {
+            out.push((i, *kind));
+        }
+    }
+    out
+}
+
+/// Whether the character `c` at `at` is a check box control's symbol that is drawn as a box, and
+/// then whether it is the ticked one.
+fn drawn_box(cx: &Cx, rc: &ResolvedChar, at: usize, c: char) -> Option<bool> {
+    let k = cx.symbols.binary_search_by_key(&at, |(i, _)| *i).ok()?;
+    let (_, kind) = cx.symbols.get(k)?;
+    let ControlKind::CheckBox { checked, checked_char, unchecked_char, .. } = kind else { return None };
+    let ticked = match (c == *checked_char, c == *unchecked_char) {
+        (true, true) => *checked,
+        (true, false) => true,
+        (false, true) => false,
+        (false, false) => return None,
+    };
+    let drawable = |c: char, font: &str| {
+        let font = if font.is_empty() { rc.font.as_str() } else { font };
+        let c = wordcraft_doc::symbol_fonts::symbol_char(font, c).unwrap_or(c);
+        let face = wordcraft_fonts::word::resolve(lookup_family(cx.env.doc, font), false, false).face;
+        c.is_whitespace() || face.covers(c) || wordcraft_fonts::FontDb::global().fallback_for(c, face.id()).is_some()
+    };
+    kind.draws_own_box(drawable).then_some(ticked)
 }
 
 fn is_special(c: char) -> bool {
@@ -186,6 +235,7 @@ impl<'a> Shaped<'a> {
             drop_cap_w: 0.0,
             maths: Vec::new(),
             check_boxes: Vec::new(),
+            drawn_boxes: Vec::new(),
             enclosures: Vec::new(),
             rubies: Vec::new(),
             displays: Vec::new(),
@@ -258,7 +308,8 @@ impl<'a> Shaped<'a> {
         // joins: that letter is drawn apart, and a break is no letter. The same goes for the end.
         let mut before = if seg == 0 { around.before } else { "" };
         for (i, c) in text.char_indices() {
-            if i < seg || !is_special(c) {
+            let ticked = if i < seg { None } else { drawn_box(cx, rc, range.start + i, c) };
+            if i < seg || (ticked.is_none() && !is_special(c)) {
                 continue;
             }
             if let Some(s) = text.get(seg..i) {
@@ -266,6 +317,10 @@ impl<'a> Shaped<'a> {
             }
             before = "";
             seg = i + c.len_utf8();
+            if let Some(ticked) = ticked {
+                self.symbol_box(cx, rc, (range.start + i, c), ticked);
+                continue;
+            }
             let style = self.b.style(rc, None, false);
             let slot = Slot { start: range.start + i, end: range.start + i + c.len_utf8(), style, g: self.b.glyphs.len() as u32 };
             self.special(cx, c, slot, (rc, props));
@@ -440,6 +495,30 @@ impl<'a> Shaped<'a> {
         let (a, d) = (a * scale, d * scale);
         self.b.clusters.push(slot.cluster(ClKind::Object(k), a + d, (a.max(0.01), d)));
         self.check_boxes.push(k);
+    }
+
+    /// The cluster of a check box control's symbol `c`, drawn as a box (`display::check_box_path`).
+    /// The box takes the same room ticked or not: only the size of its text counts, not the font
+    /// (Word gives the symbol a font of its own, which may be another one once it is ticked). A
+    /// blank glyph stands for the symbol, so a PDF's text still has it.
+    fn symbol_box(&mut self, cx: &Cx, rc: &Arc<ResolvedChar>, (start, c): (usize, char), ticked: bool) {
+        let shown = wordcraft_doc::symbol_fonts::symbol_char(&rc.font, c).unwrap_or(c);
+        let mut plain = (**rc).clone();
+        plain.font = cx.res.char(&cx.p.mark).font.clone();
+        let plain = Arc::new(plain);
+        let style = self.b.style(&plain, None, false);
+        let Some((size, blank)) = self.b.styles.get(style as usize).map(|s| (s.size, s.face.glyph_for(' '))) else { return };
+        let g0 = self.b.glyphs.len() as u32;
+        if blank != 0 {
+            self.b.glyphs.push(Glyph { gid: blank, dx: 0.0, dy: 0.0 });
+        }
+        let k = self.b.clusters.len();
+        let slot = Slot { start, end: start + c.len_utf8(), style, g: g0 };
+        let mut cluster = slot.cluster(ClKind::Text, size * crate::display::SYMBOL_BOX_ADVANCE + rc.spacing, (0.0, 0.0));
+        cluster.g1 = self.b.glyphs.len() as u32;
+        self.b.clusters.push(cluster);
+        self.b.shown.push((k, shown.to_string(), vec![0..shown.len_utf8()]));
+        self.drawn_boxes.push((k, ticked));
     }
 
     fn field_result(&mut self, cx: &Cx, (instr, result): (&str, &str), slot: Slot, rc: &Arc<ResolvedChar>) {
@@ -662,7 +741,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         substituted: Vec::new(),
     };
     let mut cx =
-        Cx { p, env, rp: &rp, res, math_props: doc.settings.math.clone().unwrap_or_default(), drop_first: drop_cap_char(p, &rp), shown: None };
+        Cx { p, env, rp: &rp, res, math_props: doc.settings.math.clone().unwrap_or_default(), drop_first: drop_cap_char(p, &rp), shown: None, symbols: check_box_symbols(p) };
     cx.shown = shown_text(&cx);
     let mut sh = Shaped::new(b, env.eq_number);
     let mark_rc = cx.res.char(&p.mark);
@@ -682,7 +761,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     mark_break_opportunities(&mut sh.b.clusters, &bt, &rp);
     let label = list_label(&cx, &mut sh.b, mark_style);
     let joined_cluster_starts = joined_cluster_starts(p, &sh.b.clusters);
-    let Shaped { b, has_page_fields, notes, drop_cap, drop_cap_w, maths, check_boxes, enclosures, rubies, displays, ptabs, left, runs, .. } = sh;
+    let Shaped { b, has_page_fields, notes, drop_cap, drop_cap_w, maths, check_boxes, drawn_boxes, enclosures, rubies, displays, ptabs, left, runs, .. } = sh;
     let mut pl = ParaLayout {
         rp,
         substituted: b.substituted,
@@ -704,6 +783,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         drop_cap_w,
         maths,
         check_boxes,
+        drawn_boxes,
         rubies,
         displays,
         ptabs,

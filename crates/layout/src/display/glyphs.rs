@@ -62,6 +62,61 @@ pub fn check_box(frame: Rect, checked: bool, color: Rgb, alpha: f32, out: &mut V
     }
 }
 
+/// A check box symbol's square, its middle above the baseline, and the room it takes on the line,
+/// as shares of the text size: a little taller than a capital and centred on one.
+const SYMBOL_BOX_SIDE: f32 = 0.82;
+const SYMBOL_BOX_MIDDLE: f32 = 0.355;
+pub(crate) const SYMBOL_BOX_ADVANCE: f32 = 0.94;
+
+/// Where the box of a check box symbol goes: its cluster starts at `x`, on baseline `base`.
+pub(super) fn symbol_box(x: f32, base: f32, size: f32) -> Rect {
+    let side = size * SYMBOL_BOX_SIDE;
+    Rect::new(x + size * (SYMBOL_BOX_ADVANCE - SYMBOL_BOX_SIDE) / 2.0, base - size * SYMBOL_BOX_MIDDLE - side / 2.0, side, side)
+}
+
+/// How thick the outline of an empty [`check_box_path`] with this side is.
+pub fn check_box_stroke(side: f64) -> f64 {
+    side * 1.5 / 16.0
+}
+
+/// The outline to fill (non-zero) for a check box in the square `r`: Starbase's own tick box
+/// (`tick_box` in its design crate: 16 units wide, corners of 3, a 1.5 line, a tick 2 thick),
+/// in one colour. Empty: a rounded square's line, `stroke` thick. Ticked: the same square filled,
+/// with the tick left out of it, so whatever is behind the box shows through the tick.
+pub fn check_box_path(r: kurbo::Rect, stroke: f64, checked: bool) -> kurbo::BezPath {
+    use kurbo::{Point, Shape, Vec2};
+    let side = r.width();
+    let corner = side * 3.0 / 16.0;
+    let mut out = kurbo::RoundedRect::from_rect(r, corner).to_path(0.01);
+    let hole = if checked {
+        let at = |x: f64, y: f64| Point::new(r.x0 + side * x, r.y0 + side * y);
+        let (a, b, c) = (at(0.22, 0.52), at(0.42, 0.72), at(0.78, 0.30));
+        let across = |p: Point, q: Point| {
+            let d = (q - p).normalize();
+            Vec2::new(-d.y, d.x)
+        };
+        let (n, m) = (across(a, b), across(b, c));
+        let half = side / 16.0;
+        // The two strokes meet in a point at the tick's foot.
+        let foot = (n + m) * (half / (1.0 + n.dot(m)));
+        let mut p = kurbo::BezPath::new();
+        p.move_to(a + n * half);
+        p.line_to(b + foot);
+        p.line_to(c + m * half);
+        p.line_to(c - m * half);
+        p.line_to(b - foot);
+        p.line_to(a - n * half);
+        p.close_path();
+        p
+    } else {
+        kurbo::RoundedRect::from_rect(r.inset(-stroke), (corner - stroke).max(0.0)).to_path(0.01)
+    };
+    // A hole runs the other way round from the square it is in.
+    let hole = if (hole.area() > 0.0) == (out.area() > 0.0) { hole.reverse_subpaths() } else { hole };
+    out.extend(hole.elements().iter().copied());
+    out
+}
+
 /// Automatic colour is black, or white on a dark background.
 pub fn text_color(c: &TextColor, background: Option<Rgb>) -> Rgb {
     match c {

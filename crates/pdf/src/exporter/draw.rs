@@ -155,6 +155,22 @@ impl Exporter<'_> {
                 s.set_fill(None);
                 s.set_stroke(None);
             }
+            Draw::CheckBox { rect, checked, color, alpha, .. } => {
+                if ![rect.x, rect.y, rect.w, rect.h].iter().all(|v| ok(*v)) {
+                    return;
+                }
+                let r = kurbo::Rect::new(f64::from(rect.x), f64::from(rect.y), f64::from(rect.right()), f64::from(rect.bottom()));
+                let mut pb = PathBuilder::new();
+                append_path(
+                    &mut pb,
+                    &wordcraft_layout::display::check_box_path(r, wordcraft_layout::display::check_box_stroke(r.width()), *checked),
+                );
+                let Some(p) = pb.finish() else { return };
+                s.set_stroke(None);
+                s.set_fill(Some(fill(*color, *alpha)));
+                s.draw_path(&p);
+                s.set_fill(None);
+            }
             Draw::Mark { .. } | Draw::MarkText { .. } => {}
             Draw::Clip { rect, items } => {
                 let Some(clip) = rect_path(rect) else { return };

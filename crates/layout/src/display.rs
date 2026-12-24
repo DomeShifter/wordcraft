@@ -22,7 +22,8 @@ mod page;
 mod paint;
 
 pub(crate) use glyphs::author_order;
-pub use glyphs::{CHECK_BOX_INSET, check_box, text_color, upright_in_vertical};
+pub(crate) use glyphs::SYMBOL_BOX_ADVANCE;
+pub use glyphs::{CHECK_BOX_INSET, check_box, check_box_path, check_box_stroke, text_color, upright_in_vertical};
 #[cfg(test)]
 pub(crate) use lines::{leader_pitch, leader_xs};
 pub use lines::{mark_text_width, section_break_label};
@@ -77,6 +78,10 @@ pub enum Draw {
         /// [`Draw::Glyphs`]; `None` for every other line.
         text_bg: Option<Rgb>,
     },
+    /// A check box control's symbol, drawn as a box, with a tick when `checked`, in the text's
+    /// colour (StarDocs 0063): [`check_box_path`] filled. The screen puts it on whole pixels.
+    /// `text_bg`: as for [`Draw::Glyphs`].
+    CheckBox { rect: Rect, checked: bool, color: Rgb, alpha: f32, text_bg: Option<Rgb> },
     Image {
         rect: Rect,
         media: String,

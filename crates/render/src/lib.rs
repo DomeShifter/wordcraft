@@ -625,6 +625,7 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
         Draw::Image { .. } => draw_image(ctx, &fr, it),
         Draw::Path { .. } => draw_path(ctx, &fr, it),
         Draw::Art { .. } => draw_art(ctx, &fr, it),
+        Draw::CheckBox { .. } => draw_check_box(ctx, &fr, it),
         Draw::Ink { .. } => draw_ink(ctx, &fr, it),
         Draw::Shape { .. } => draw_shape(ctx, &fr, it),
         Draw::Clip { rect, items } => {
@@ -934,6 +935,33 @@ fn draw_art(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
             }
             None => ctx.fill_path(&l.path),
         }
+    }
+}
+
+/// Below this many pixels a check box is too small to move onto whole pixels.
+const CHECK_BOX_SNAP_FROM: f64 = 6.0;
+
+/// A check box symbol (StarDocs 0063). On an upright page its edges and its line go on whole
+/// pixels, so it is sharp at every zoom; ticked and empty boxes round alike.
+fn draw_check_box(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
+    let Draw::CheckBox { rect, checked, color: c, alpha, text_bg } = it else { return };
+    let r = kurbo_rect(rect);
+    if !r.is_finite() || !r.overlaps(*fr.visible) {
+        return;
+    }
+    ctx.set_paint(color(fr.opts.ink_text(*c, *text_bg), *alpha));
+    let [sx, b, k, sy, ..] = fr.view.as_coeffs();
+    let upright = sx > 0.0 && b.abs() < 1e-9 && k.abs() < 1e-9 && (sx - sy).abs() < 1e-6;
+    let side = (r.width() * sx).round();
+    if upright && side >= CHECK_BOX_SNAP_FROM {
+        let at = fr.view * r.origin();
+        let r = kurbo::Rect::from_origin_size((at.x.round(), at.y.round()), (side, side));
+        let stroke = wordcraft_layout::display::check_box_stroke(side).round().max(1.0);
+        ctx.set_transform(Affine::IDENTITY);
+        ctx.fill_path(&wordcraft_layout::display::check_box_path(r, stroke, *checked));
+    } else {
+        ctx.set_transform(fr.view);
+        ctx.fill_path(&wordcraft_layout::display::check_box_path(r, wordcraft_layout::display::check_box_stroke(r.width()), *checked));
     }
 }
 

@@ -320,6 +320,14 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 x_scale: rc.scale / 100.0,
             });
         }
+        // Check box symbols: a box in the run's colour, whatever marks the run (StarDocs 0063). A
+        // deletion shown as `#` has its `#` already.
+        if del_mark != Some(DeleteMark::Hash) {
+            for &(k, checked) in pl.drawn_boxes.iter().filter(|(k, _)| (run_start..run_end).contains(k)) {
+                let rect = super::glyphs::symbol_box(x + line.cl_left(k).unwrap_or(0.0), base - st.shift, st.size);
+                out.push(Draw::CheckBox { rect, checked, color, alpha, text_bg });
+            }
+        }
         // Decorations across the run (underline skips trailing spaces of the line). Right-to-left
         // text inside a run can split it into several visual spans.
         let mut end_k = run_end;
