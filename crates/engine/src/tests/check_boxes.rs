@@ -17,7 +17,7 @@ fn with_box(kind: ControlKind, size: f32) -> Session {
     run(&mut s, "caret.docEnd", json!({}));
     run(&mut s, "text.insert", json!({"text": "B"}));
     let path = s.doc.para_paths(StoryRef::Body)[0].clone();
-    let Some(p) = s.doc.para_mut(StoryRef::Body, &path) else { panic!("a paragraph") };
+    let p = s.doc.para_mut(StoryRef::Body, &path).unwrap();
     for o in p.objects.iter_mut() {
         if let InlineObject::ControlStart { control } = o {
             control.kind = kind.clone();
