@@ -89,6 +89,15 @@ fn remove(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"locale": locale, "installed": false}))
 }
 
+/// Tests that set the process-wide backend or folder of packs take turns.
+#[cfg(test)]
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -96,9 +105,6 @@ mod tests {
 
     use super::*;
     use crate::packs::{Backend, FixedBackend};
-
-    /// Tests that set the process-wide backend take turns.
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Puts the process back to no backend and no background thread when dropped, even when
     /// the test panicked.

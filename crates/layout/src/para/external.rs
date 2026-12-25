@@ -38,6 +38,8 @@ struct Store {
     pending: Vec<String>,
     /// (flagged text, message) pairs the user chose to ignore this session (right-click > Ignore).
     ignored: HashSet<(String, String)>,
+    /// How many answers have come in.
+    answers: u64,
 }
 
 fn store() -> MutexGuard<'static, Store> {
@@ -92,6 +94,7 @@ pub fn put_external_grammar(text: &str, issues: Vec<ExternalIssue>) {
     }
     let k = key(text);
     s.asked.remove(&k);
+    s.answers = s.answers.wrapping_add(1);
     // An answer without findings (for a text that had none) changes nothing on screen: stamp 0,
     // as for an unknown text, and the generation stays, so nothing is laid out again for it.
     let changes = !issues.is_empty() || s.known.get(&k).is_some_and(|(_, old)| !old.is_empty());
@@ -110,6 +113,7 @@ pub fn ignore_external_grammar(flagged: &str, message: &str) {
     if flagged.is_empty() || !s.ignored.insert((flagged.to_string(), message.to_string())) {
         return;
     }
+    super::ignore_once::ignored_something();
     s.generation = s.generation.wrapping_add(1);
     let g = s.generation;
     for (stamp, issues) in s.known.values_mut() {
@@ -122,6 +126,56 @@ pub fn ignore_external_grammar(flagged: &str, message: &str) {
 /// Whether a grammar finding on `text[start..end]` with `message` was ignored this session.
 fn is_ignored(s: &Store, text: &str, start: usize, end: usize, message: &str) -> bool {
     !s.ignored.is_empty() && text.get(start..end).is_some_and(|f| s.ignored.contains(&(f.to_string(), message.to_string())))
+}
+
+/// Several grammar findings on exactly the same words are one for the reader (StarDocs 0072): the
+/// first stands for them all, and when that one is ignored none of them is left. Findings on more
+/// or fewer words, and spelling, are not touched.
+pub(super) fn settle(text: &str, issues: &mut Vec<wordcraft_proof::Issue>) {
+    let s = store();
+    let mut seen = HashSet::new();
+    issues.retain(|i| {
+        i.kind != wordcraft_proof::IssueKind::Grammar || (seen.insert((i.start, i.end)) && !is_ignored(&s, text, i.start, i.end, &i.message))
+    });
+}
+
+/// What the store knows about a text (StarDocs 0072), by [`external_grammar_key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalAnswer {
+    /// Answered; the number changes when its findings do (0: nothing found).
+    Known(u64),
+    /// Handed to the host, or waiting to be.
+    Asked,
+    /// Never met, or forgotten: looking at the paragraph's issues asks for it.
+    Unknown,
+}
+
+/// The key a proofing text is kept under.
+pub fn external_grammar_key(proof_text: &str) -> u64 {
+    key(proof_text)
+}
+
+/// What is known about the text kept under `key`.
+pub fn external_grammar_answer(key: u64) -> ExternalAnswer {
+    let s = store();
+    match s.known.get(&key) {
+        Some((stamp, _)) => ExternalAnswer::Known(*stamp),
+        None if s.asked.contains(&key) => ExternalAnswer::Asked,
+        None => ExternalAnswer::Unknown,
+    }
+}
+
+/// The host will not answer for `text` (it is no longer in the document). Met again, it is
+/// asked for again.
+pub fn forget_external_grammar_request(text: &str) {
+    let mut s = store();
+    s.asked.remove(&key(text));
+    s.pending.retain(|t| t != text);
+}
+
+/// Rises with every answer, also one without findings (which leaves the generation alone).
+pub fn external_grammar_answers() -> u64 {
+    store().answers
 }
 
 /// Forgets every answer and everything waiting (the checker's rules or dialect changed).
@@ -143,7 +197,7 @@ pub(crate) fn stamp(p: &wordcraft_doc::Paragraph) -> u64 {
     s.known.get(&key(&super::proof_text(p))).map_or(0, |(stamp, _)| *stamp)
 }
 
-/// The findings known for `text`; a text met for the first time is queued for the host.
+/// The findings known for `text`, ignored ones too ([`settle`]); a text met for the first time is queued for the host.
 pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
     let mut s = store();
     if !s.on {
@@ -151,7 +205,7 @@ pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
     }
     let k = key(text);
     if let Some((_, issues)) = s.known.get(&k) {
-        return issues.iter().filter(|i| !is_ignored(&s, text, i.start, i.end, &i.message)).cloned().collect();
+        return issues.clone();
     }
     if s.pending.len() < MAX_PENDING && s.asked.insert(k) {
         s.pending.push(text.to_string());
@@ -160,26 +214,25 @@ pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
 }
 
 /// `own` (the built-in checks' issues, in order) plus the outside findings for `text` that are
-/// valid ranges on character boundaries and overlap none of `own`, in order.
+/// valid ranges on character boundaries and overlap none of `own`, in order. An ignored one of
+/// `own` stands in nobody's way here; [`settle`] then takes those on exactly its words.
 pub(super) fn merge(
     text: &str,
     mut own: Vec<wordcraft_proof::Issue>,
     lang: impl Fn(usize) -> wordcraft_proof::ProofLang,
 ) -> Vec<wordcraft_proof::Issue> {
-    {
-        let s = store();
-        if !s.ignored.is_empty() {
-            own.retain(|i| i.kind != wordcraft_proof::IssueKind::Grammar || !is_ignored(&s, text, i.start, i.end, &i.message));
-        }
-    }
     let found = lookup(text);
     if found.is_empty() {
         return own;
     }
-    let built_in = own.len();
+    let taken: Vec<(usize, usize)> = {
+        let s = store();
+        let ignored = |i: &wordcraft_proof::Issue| i.kind == wordcraft_proof::IssueKind::Grammar && is_ignored(&s, text, i.start, i.end, &i.message);
+        own.iter().filter(|i| !ignored(i)).map(|i| (i.start, i.end)).collect()
+    };
     for f in found {
         let valid = f.start < f.end && f.end <= text.len() && text.is_char_boundary(f.start) && text.is_char_boundary(f.end);
-        if !valid || own.iter().take(built_in).any(|o| o.start < f.end && f.start < o.end) {
+        if !valid || taken.iter().any(|&(a, b)| a < f.end && f.start < b) {
             continue;
         }
         own.push(wordcraft_proof::Issue {
@@ -237,16 +290,45 @@ mod tests {
     }
 
     #[test]
+    fn the_host_can_see_what_is_still_to_be_answered() {
+        let _t = turn();
+        set_external_grammar(true);
+        let text = "He are late.";
+        let k = external_grammar_key(text);
+        assert_eq!(external_grammar_answer(k), ExternalAnswer::Unknown);
+        lookup(text);
+        assert_eq!(external_grammar_answer(k), ExternalAnswer::Asked);
+        take_external_grammar_requests(10);
+        assert_eq!(external_grammar_answer(k), ExternalAnswer::Asked, "handed out is not answered");
+        // Dropped by the host, the text is asked for again when it is met again.
+        forget_external_grammar_request(text);
+        assert_eq!(external_grammar_answer(k), ExternalAnswer::Unknown);
+        lookup(text);
+        assert_eq!(take_external_grammar_requests(10), vec![text.to_string()]);
+        let (answers, generation) = (external_grammar_answers(), external_grammar_generation());
+        put_external_grammar(text, Vec::new());
+        assert_eq!(external_grammar_answer(k), ExternalAnswer::Known(0));
+        assert_eq!(external_grammar_generation(), generation);
+        assert_ne!(external_grammar_answers(), answers, "an answer without findings counts as an answer");
+        set_external_grammar(false);
+    }
+
+    #[test]
     fn an_ignored_finding_is_hidden_for_the_session() {
         let _t = turn();
         set_external_grammar(true);
         let text = "They was late.";
         put_external_grammar(text, vec![issue(5, 8)]);
-        assert_eq!(lookup(text).len(), 1);
+        let left = || {
+            let mut issues = merge(text, Vec::new(), |_| Default::default());
+            settle(text, &mut issues);
+            issues.len()
+        };
+        assert_eq!(left(), 1);
         let before = external_grammar_generation();
-        ignore_external_grammar("was", "m");
+        ignore_external_grammar("was", "Use were");
         assert_ne!(external_grammar_generation(), before, "paragraphs are laid out again");
-        assert!(lookup(text).is_empty());
+        assert_eq!(left(), 0);
         set_external_grammar(false);
     }
 
@@ -255,8 +337,8 @@ mod tests {
         let _t = turn();
         set_external_grammar(true);
         let text = "We was here é.";
-        // 3..6 is fine; 0..2 overlaps a built-in issue; 11..12 is inside "é"; 9..99 is past the end.
-        put_external_grammar(text, vec![issue(3, 6), issue(0, 2), issue(11, 12), issue(9, 99)]);
+        // 3..6 is fine; 0..2 overlaps a built-in issue; 12..13 is inside "é"; 9..99 is past the end.
+        put_external_grammar(text, vec![issue(3, 6), issue(0, 2), issue(12, 13), issue(9, 99)]);
         let own = vec![wordcraft_proof::Issue {
             start: 0,
             end: 2,
