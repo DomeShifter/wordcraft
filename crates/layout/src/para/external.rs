@@ -337,8 +337,8 @@ mod tests {
         let _t = turn();
         set_external_grammar(true);
         let text = "We was here é.";
-        // 3..6 is fine; 0..2 overlaps a built-in issue; 11..12 is inside "é"; 9..99 is past the end.
-        put_external_grammar(text, vec![issue(3, 6), issue(0, 2), issue(11, 12), issue(9, 99)]);
+        // 3..6 is fine; 0..2 overlaps a built-in issue; 12..13 is inside "é"; 9..99 is past the end.
+        put_external_grammar(text, vec![issue(3, 6), issue(0, 2), issue(12, 13), issue(9, 99)]);
         let own = vec![wordcraft_proof::Issue {
             start: 0,
             end: 2,

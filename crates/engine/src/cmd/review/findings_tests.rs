@@ -474,7 +474,7 @@ fn proofing_ignore_leaves_a_finding_on_other_words_and_of_the_other_kind() {
 #[test]
 fn proofing_list_works_in_a_made_up_second_language() {
     let _t = turn();
-    let _g = crate::cmd::packs::tests::lock();
+    let _g = crate::cmd::packs::test_lock();
     let dir = std::env::temp_dir().join(format!("wordcraft-qaa-fixture-{}", std::process::id()));
     let qaa = dir.join("qaa");
     std::fs::create_dir_all(&qaa).unwrap();
