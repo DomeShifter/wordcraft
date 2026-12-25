@@ -201,8 +201,10 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                 // that prints now rather than one more setting in the list below.
                 let ready = !native || app.printing.ready();
                 // Return prints too, as in Word, whose ⌘P opens on Print as the default button.
+                // Its label is centred: a host's round button would cut close to one at the edge.
+                let button = |ui: &mut Ui| ui.add_sized(vec2(320.0, 36.0), crate::widgets::primary_button(ui, tl!("Print")));
                 if hook
-                    && (ui.add_enabled(ready, crate::widgets::primary_button(ui, tl!("Print")).min_size(vec2(320.0, 34.0))).clicked()
+                    && (ui.add_enabled_ui(ready, button).inner.clicked()
                         || (ready && app.dialog.is_none() && !app.file_dialog_open() && return_prints(ui.ctx())))
                 {
                     let params = app.ui.print.params();
