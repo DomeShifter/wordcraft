@@ -187,6 +187,9 @@ impl Findings {
             let key = para::external_grammar_key(&para::proof_text(p));
             (key, para::external_grammar_answer(key))
         });
+        // Ignoring a word that stands alone gives a copied paragraph its own rev, without a change
+        // of the document: kept under the old one it would answer for the paragraph it was copied from.
+        e.rev = p.rev;
         e.seen = Some(Seen {
             spelling: self.clock.spelling,
             ignored: self.clock.ignored,

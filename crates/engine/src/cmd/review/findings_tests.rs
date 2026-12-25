@@ -221,6 +221,32 @@ fn proofing_ignore_in_one_cell_leaves_the_same_word_in_another() {
     assert_eq!(s.sel.focus.path, *b);
 }
 
+/// The same with a list that is kept, as the panel keeps it: ignoring in the copy, then a change
+/// elsewhere, doesn't take the mark from the cell it was copied from.
+#[test]
+fn proofing_ignore_in_a_copied_cell_leaves_the_first_one_counted() {
+    let _t = turn();
+    let mut s = session("");
+    run(&mut s, "insert.table", json!({"rows": 1, "cols": 2}));
+    let cells: Vec<_> = s.doc.para_paths(StoryRef::Body).into_iter().filter(|p| p.0.len() > 1).collect();
+    for path in &cells {
+        s.sel = Selection::caret(Pos { story: StoryRef::Body, path: path.clone(), off: 0 });
+        run(&mut s, "text.insert", json!({"text": "Quobbax"}));
+    }
+    let rev = s.doc.para(StoryRef::Body, &cells[0]).unwrap().rev;
+    s.doc.para_mut(StoryRef::Body, &cells[1]).unwrap().rev = rev;
+    s.relayout();
+    let mut f = Findings::default();
+    assert_eq!(all(&mut f, &s), 2);
+    s.sel = Selection::caret(Pos { story: StoryRef::Body, path: cells[1].clone(), off: 3 });
+    run(&mut s, "review.ignoreOnce", json!({}));
+    assert_eq!(all(&mut f, &s), 1);
+    let last = s.doc.para_paths(StoryRef::Body).into_iter().rfind(|p| p.0.len() == 1).unwrap();
+    s.sel = Selection::caret(Pos { story: StoryRef::Body, path: last, off: 0 });
+    run(&mut s, "text.insert", json!({"text": "Fine."}));
+    assert_eq!(all(&mut f, &s), 1, "the first cell is still marked");
+}
+
 #[test]
 fn proofing_ignore_takes_grammar_with_the_same_words_and_advice() {
     let _t = turn();
