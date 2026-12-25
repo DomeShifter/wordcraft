@@ -22,6 +22,7 @@ mod chars;
 mod external;
 mod grid;
 pub mod host_spell;
+pub mod ignore_once;
 mod justify;
 mod lines;
 mod model;
@@ -39,7 +40,8 @@ pub use chars::{draws_something, east_asian_substitute_face, reported_font_name,
 pub(crate) use chars::{ligature_features, remap_range, thai_run_face};
 pub(crate) use external::stamp as external_stamp;
 pub use external::{
-    ExternalIssue, clear_external_grammar, ignore_external_grammar, external_grammar_enabled, external_grammar_generation, put_external_grammar, set_external_grammar,
+    ExternalAnswer, ExternalIssue, clear_external_grammar, external_grammar_answer, external_grammar_answers, external_grammar_enabled,
+    external_grammar_generation, external_grammar_key, forget_external_grammar_request, ignore_external_grammar, put_external_grammar, set_external_grammar,
     take_external_grammar_requests,
 };
 pub use grid::{Exclusion, Grid, is_east_asian};
@@ -50,7 +52,7 @@ pub use model::{CellText, ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, Lin
 pub use paragraph::layout_para;
 #[cfg(test)]
 pub(crate) use paragraph::word_widths;
-pub use proof::{ProofRun, is_list_item, paragraph_issues, proof_runs, proof_text};
+pub use proof::{MAX_CHECKED, ProofRun, asks_outside, ignore_grammar_at, is_list_item, outside_grammar_checks, paragraph_issues, proof_runs, proof_text};
 
 /// A laid-out paragraph.
 #[derive(Clone, Debug)]

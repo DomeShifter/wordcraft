@@ -70,6 +70,18 @@ pub fn ignore_word(w: &str) {
     wordcraft_proof::ignore_word(w);
 }
 
+/// The language tag of a proofing language (`en-GB`, `pl`, `nl`), for a host to name it by; empty
+/// for text in no language.
+pub fn language_tag(lang: ProofLang) -> String {
+    match lang {
+        ProofLang::En => "en-US".to_string(),
+        ProofLang::EnGb => "en-GB".to_string(),
+        ProofLang::EnAu => "en-AU".to_string(),
+        ProofLang::EnCa => "en-CA".to_string(),
+        other => other.tag().into_owned(),
+    }
+}
+
 /// Spelling suggestions for a word misspelt in `lang`: the host's for an English it checks.
 pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
     match host_english() {
