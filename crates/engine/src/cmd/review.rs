@@ -11,6 +11,7 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 mod changes;
 mod comments;
+mod findings;
 mod proofing;
 mod suggestions;
 
@@ -25,7 +26,11 @@ use comments::{
 };
 pub use comments::{comment_list, comment_range_at_caret};
 pub(crate) use comments::{ClipComments, Dropped, comments_with_text, drop_emptied_comments, keep_cut_comments, restore_clip_comments, take_clip_comments};
-use proofing::{all_issues, issue_at, next_issue, suggestions, thesaurus, word_count};
+pub use findings::{Checked, Finding, Findings, Step, finding_at};
+pub use proofing::ignored_count;
+use proofing::{
+    add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
+};
 
 /// What `review.accept` / `review.reject` take.
 const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (the whole suggestion at the caret)}"#;
@@ -90,28 +95,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .pure(),
         CommandSpec::new("review.issues", "Proofing Issues", "Review › Proofing", all_issues).pure(),
         CommandSpec::new("review.suggestions", "Spelling Suggestions", "Review › Proofing", suggestions).params(r#"{"pos"?: Pos}"#).pure(),
-        CommandSpec::new("review.addToDictionary", "Add to Dictionary", "Review › Proofing", |s, v| {
-            let w = match p::str(v, "word") {
-                Some(w) => w.to_string(),
-                None => issue_at(s, &s.sel.focus.clone())
-                    .map(|(a, b, _)| s.doc.para_at(&a).and_then(|p| p.text.get(a.off..b.off).map(str::to_string)).unwrap_or_default())
-                    .unwrap_or_default(),
-            };
-            if w.is_empty() {
-                return Err(CmdError::Params("no word".into()));
-            }
-            // The same rule as loading the dictionary file, so a word added is never dropped later.
-            if wordcraft_proof::custom_word(&w).is_none() {
-                let max = wordcraft_proof::MAX_CUSTOM_WORD_CHARS;
-                return Err(CmdError::Params(format!("{w:?} isn't a single word of at most {max} characters")));
-            }
-            wordcraft_proof::add_word(w.trim());
-            s.persist_user_dictionary(&[]);
-            s.relayout();
-            Ok(json!({"added": w}))
-        })
-        .params(r#"{"word"?: string}"#)
-        .pure(),
+        CommandSpec::new("review.addToDictionary", "Add to Dictionary", "Review › Proofing", add_to_dictionary)
+            .params(r#"{"word"?: string, "lang"?: string (its language tag; the marked word's by default)}"#)
+            .pure(),
         CommandSpec::new("review.ignoreAll", "Ignore All", "Review › Proofing", |s, v| {
             let w = match p::str(v, "word") {
                 Some(w) => w.to_string(),
@@ -122,33 +108,14 @@ pub fn specs() -> Vec<CommandSpec> {
             // For this session only, as in Word: not added to (or saved with) the dictionary.
             if !w.trim().is_empty() {
                 wordcraft_layout::para::host_spell::ignore_word(w.trim());
+                ignored(s);
             }
-            s.relayout();
             Ok(json!({"ignored": w}))
         })
         .pure(),
-        CommandSpec::new("review.ignoreGrammar", "Ignore", "Review › Proofing", |s, _v| {
-            // The grammar finding under the caret, hidden for this session only (Word's Ignore).
-            let Some((a, b, i)) = issue_at(s, &s.sel.focus.clone()) else { return Ok(Value::Null) };
-            if i.kind != wordcraft_proof::IssueKind::Grammar {
-                return Ok(Value::Null);
-            }
-            let flagged = s.doc.para_at(&a).and_then(|p| p.text.get(a.off..b.off).map(str::to_string)).unwrap_or_default();
-            wordcraft_layout::para::ignore_external_grammar(&flagged, &i.message);
-            s.relayout();
-            Ok(json!({"ignored": flagged, "message": i.message}))
-        })
-        .pure(),
-        CommandSpec::new("review.applySuggestion", "Change", "Review › Proofing", |s, v| {
-            let text = p::req_str(v, "text")?.to_string();
-            let at = s.sel.focus.clone();
-            if let Some((a, b, _)) = issue_at(s, &at) {
-                s.sel = Selection { anchor: a, focus: b };
-            }
-            super::type_text(s, &text)?;
-            sel_result(s)
-        })
-        .params(r#"{"text": string}"#),
+        CommandSpec::new("review.ignoreGrammar", "Ignore", "Review › Proofing", ignore_grammar).pure(),
+        CommandSpec::new("review.ignoreOnce", "Ignore", "Review › Proofing", ignore_once).pure(),
+        CommandSpec::new("review.applySuggestion", "Change", "Review › Proofing", apply_suggestion).params(r#"{"text": string}"#),
         CommandSpec::new("review.proofing", "Check Spelling as You Type", "File › Options › Proofing", |s, v| {
             s.view.proofing = p::bool(v, "value").unwrap_or(!s.view.proofing);
             s.prefs.check_spelling = s.view.proofing;
