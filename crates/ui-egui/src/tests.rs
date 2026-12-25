@@ -4989,6 +4989,30 @@ fn host_saves_go_back_to_the_opened_file() {
     assert!(got.iter().all(|(_, _, len)| *len > 0));
 }
 
+/// A copy (`copy`: Print's "save a copy" buttons) is a download in every format: the page that keeps
+/// the file never gets it, and the document, its name and its unsaved changes stay as they are.
+#[test]
+fn a_copy_beside_a_hosted_document_changes_nothing_about_it() {
+    let (mut a, got) = host_app(false);
+    let copies = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = copies.clone();
+    a.services.download = Some(Box::new(move |name: &str, _: &[u8]| {
+        seen.borrow_mut().push(name.to_string());
+        Ok(())
+    }));
+    host_open(&mut a, "report.docx");
+    let before = (a.session.path.clone(), a.session.rev(), a.session.doc.core.revision);
+    for name in ["report.docx", "report.odt", "report.rtf", "report.pdf"] {
+        a.execute("file.saveAs", json!({"path": name, "copy": true})).unwrap();
+        assert!(a.session.dirty, "{name}");
+        assert_eq!((a.session.path.clone(), a.session.rev(), a.session.doc.core.revision), before, "{name}");
+    }
+    assert!(got.borrow().is_empty());
+    assert_eq!(*copies.borrow(), ["report.docx", "report.odt", "report.rtf", "report.pdf"]);
+    a.execute("file.save", json!({})).unwrap();
+    assert_eq!(got.borrow().iter().map(|(n, s, _)| (n.as_str(), *s)).collect::<Vec<_>>(), [("report.docx", false)]);
+}
+
 /// A Markdown file goes back as Markdown, which doesn't keep everything: the document stays
 /// unsaved, as on the desktop.
 #[test]

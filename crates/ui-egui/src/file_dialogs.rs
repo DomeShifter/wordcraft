@@ -293,7 +293,10 @@ impl WordApp {
             }
             AfterPick::Export { ext } => {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
-                let r = if ext == "png" {
+                let r = if cfg!(feature = "print-page-only") && self.services.download.is_some() {
+                    // Print's "save a copy" buttons, in a host that keeps the open file itself.
+                    self.run("file.saveAs", json!({"path": path, "format": ext, "copy": true}))
+                } else if ext == "png" {
                     self.run("file.exportPng", json!({"path": path}))
                 } else if ext == crate::print_page::EXPORT_WORD_2003 {
                     self.run("file.saveAs", json!({"path": path, "format": ext}))
@@ -303,6 +306,7 @@ impl WordApp {
                 if r.is_ok() {
                     self.status(crate::i18n::fmt(tl!("Exported {path}"), &[("path", &crate::i18n::isolate_path(&path))]));
                 }
+                self.note_copy(&r);
                 r
             }
             AfterPick::PrintPdf { settings } => {
@@ -318,6 +322,7 @@ impl WordApp {
                 if r.is_ok() {
                     self.status(crate::i18n::fmt(tl!("Exported {path}"), &[("path", &crate::i18n::isolate_path(&path))]));
                 }
+                self.note_copy(&r);
                 r
             }
             AfterPick::SaveAs { after, document } => {
@@ -366,6 +371,16 @@ impl WordApp {
                     }
                 }
             }
+        }
+    }
+
+    /// Keeps why a copy failed for a host that hides the status bar ([`WordApp::copy_failed`]).
+    fn note_copy(&mut self, r: &Result<Value, String>) {
+        self.copy_failed = r.as_ref().err().cloned();
+        if self.copy_failed.is_some()
+            && let Some(ctx) = &self.ctx
+        {
+            ctx.request_repaint();
         }
     }
 

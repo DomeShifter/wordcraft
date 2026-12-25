@@ -176,6 +176,9 @@ impl WordApp {
         if self.services.download.is_some() && (print_pdf || matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng")) {
             let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.web_save_name(id));
             let name = if id == "file.exportPdf" && !name.ends_with(".pdf") { format!("{name}.pdf") } else { name };
+            // `copy`: a download beside the document, whatever its format. The document, its name and
+            // its unsaved changes stay as they are, and a host page that keeps the file never gets it.
+            let copy = params.get("copy").and_then(Value::as_bool) == Some(true);
             // A save with a password encrypts this and later saves (`file.save`'s `password`).
             if matches!(id, "file.save" | "file.saveAs")
                 && let Some(pw) = params.get("password").filter(|v| !v.is_null())
@@ -186,7 +189,7 @@ impl WordApp {
                 self.session.run("file.encrypt", &json!({"password": pw})).map_err(|e| e.to_string())?;
             }
             // A save is a save, download or not: advance the revision and modified stamp (#262).
-            if matches!(id, "file.save" | "file.saveAs") {
+            if matches!(id, "file.save" | "file.saveAs") && !copy {
                 self.session.stamp_save();
             }
             // Word documents are encrypted with the document's password, if it has one.
@@ -205,13 +208,13 @@ impl WordApp {
             }
             // An export is a copy, and so is a save in a format that doesn't keep everything (a
             // page image, plain text): the document itself still has unsaved changes.
-            let marked_saved = matches!(id, "file.save" | "file.saveAs") && keeps_everything(&name);
+            let marked_saved = matches!(id, "file.save" | "file.saveAs") && keeps_everything(&name) && !copy;
             // Save As tells the host page the document is now this file, which it only is when the
             // save marks it saved. A Save under a name the page never sent (an untitled document,
             // an imported .doc saved as .docx) is a new file too, never an overwrite.
             let opened_name = self.session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
             let new_file = id == "file.saveAs" || opened_name.as_deref() != Some(name.as_str());
-            let delivered = match (&self.services.host_save, &self.services.download) {
+            let delivered = match (self.services.host_save.as_ref().filter(|_| !copy), &self.services.download) {
                 (Some(host), _) => host(&name, &bytes, marked_saved && new_file),
                 (None, Some(download)) => download(&name, &bytes),
                 (None, None) => Ok(()),
