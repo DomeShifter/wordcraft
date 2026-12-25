@@ -176,8 +176,8 @@ impl Findings {
         found.dedup();
         let runs = para::proof_runs(&s.doc, p, None);
         let mut langs: Vec<ProofLang> = Vec::new();
-        for r in runs.iter().filter(|r| !r.skip && !langs_has(&langs, r.lang)) {
-            if p.text.get(r.range.clone()).is_some_and(|t| t.chars().any(char::is_alphabetic)) {
+        for r in runs.iter().filter(|r| !r.skip) {
+            if !langs_has(&langs, r.lang) && p.text.get(r.range.clone()).is_some_and(|t| t.chars().any(char::is_alphabetic)) {
                 langs.push(r.lang);
             }
         }
