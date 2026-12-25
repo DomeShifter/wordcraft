@@ -42,22 +42,57 @@ pub fn paragraph_issues(
     grammar: bool,
     list_item: bool,
 ) -> Vec<wordcraft_proof::Issue> {
-    if p.text.trim().is_empty() || p.text.len() > 100_000 {
+    if p.text.trim().is_empty() || p.text.len() > MAX_CHECKED {
         return Vec::new();
     }
     let text = proof_text(p);
+    let mut issues = unfiltered_issues(p, &text, runs, spelling, grammar, list_item);
+    super::external::drop_ignored(&text, &mut issues);
+    super::ignore_once::drop_ignored(&text, p.rev, &mut issues);
+    issues
+}
+
+/// Longer paragraphs are not checked at all (bytes).
+pub const MAX_CHECKED: usize = 100_000;
+
+/// [`paragraph_issues`] with those the user ignored in one place still in it.
+pub(super) fn unfiltered_issues(
+    p: &Paragraph,
+    text: &str,
+    runs: &[ProofRun],
+    spelling: &wordcraft_proof::Options,
+    grammar: bool,
+    list_item: bool,
+) -> Vec<wordcraft_proof::Issue> {
+    if p.text.trim().is_empty() || p.text.len() > MAX_CHECKED {
+        return Vec::new();
+    }
     let spans: Vec<(std::ops::Range<usize>, wordcraft_proof::ProofLang)> = runs.iter().map(|r| (r.range.clone(), r.lang)).collect();
     let skipped = skipped_ranges(runs);
-    let mut issues = wordcraft_proof::check_text_with(&text, &spans, spelling, grammar, list_item);
-    // An outside checker's findings (StarDocs 0019), for a paragraph written in English only.
-    if grammar && runs.iter().all(|r| r.lang.tag().to_string().starts_with("en")) {
-        issues = super::external::merge(&text, issues, |off| lang_at(runs, off));
+    let mut issues = wordcraft_proof::check_text_with(text, &spans, spelling, grammar, list_item);
+    // An outside checker's findings (StarDocs 0019), for a paragraph written in its languages only.
+    if grammar && asks_outside(runs) {
+        issues = super::external::merge(text, issues, |off| lang_at(runs, off));
     }
-    let issues = super::host_spell::english_from_host(&text, runs, spelling, issues);
+    let mut issues = super::host_spell::english_from_host(text, runs, spelling, issues);
+    // Nothing across a picture, a note's number or struck-out text (StarDocs 0072): replacing
+    // those words would take it away.
+    issues.retain(|i| !text.get(i.start..i.end).is_some_and(|t| t.contains('\u{1}')));
     if skipped.is_empty() {
         return issues;
     }
     issues.into_iter().filter(|i| !overlaps(&skipped, i.start, i.end)).collect()
+}
+
+/// Whether a paragraph's text goes to the host's own checker ([`super::set_external_grammar`]).
+pub fn asks_outside(runs: &[ProofRun]) -> bool {
+    runs.iter().all(|r| outside_grammar_checks(r.lang))
+}
+
+/// Whether the host's own grammar checker is asked about text in `lang`: the one place that
+/// knows which languages it has.
+pub fn outside_grammar_checks(lang: wordcraft_proof::ProofLang) -> bool {
+    lang.is_english()
 }
 
 /// The byte ranges of the runs left unchecked, in order, those that overlap merged: their
