@@ -90,10 +90,34 @@ fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
 /// d'orthographe possible" for French text), so it says Possible spelling mistake instead.
 /// English grammar rules' messages are catalog keys; other languages' rules explain in their own.
 pub(crate) fn issue_heading(issue: &serde_json::Value) -> String {
-    if issue.get("kind").and_then(|k| k.as_str()) == Some("spelling") {
-        return tl!("Possible spelling mistake").to_string();
+    let spelling = issue.get("kind").and_then(|k| k.as_str()) == Some("spelling");
+    proofing_heading(spelling, issue.get("message").and_then(|m| m.as_str()).unwrap_or(""))
+}
+
+/// What is wrong, as the right-click menu says it, for a host's own panel (StarDocs 0071).
+pub fn proofing_heading(spelling: bool, message: &str) -> String {
+    if spelling { tl!("Possible spelling mistake") } else { tl!(message) }.to_string()
+}
+
+/// How a suggestion reads in the menu and in a host's panel (StarDocs 0071): the words
+/// themselves; what it does for one that leaves nothing or only a space.
+pub fn suggestion_label(suggestion: &str, marked: &str) -> String {
+    match suggestion {
+        "" => format!("Remove \"{}\"", marked.trim()),
+        " " => "One space".to_string(),
+        s => s.to_string(),
     }
-    tl!(issue.get("message").and_then(|m| m.as_str()).unwrap_or("")).to_string()
+}
+
+/// What Ignore, Ignore All and Add to Dictionary do, for a host's menu rows and panel
+/// (StarDocs 0071).
+pub fn proofing_hint(id: &str, word: &str) -> Option<String> {
+    Some(match id {
+        "review.ignoreOnce" | "review.ignoreGrammar" => "Leave this as it is until you reopen the document".to_string(),
+        "review.ignoreAll" => format!("Leave \"{word}\" as it is everywhere until you reopen the document"),
+        "review.addToDictionary" => format!("Never mark \"{word}\" again, in any app"),
+        _ => return None,
+    })
 }
 
 pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
@@ -112,6 +136,11 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             None => ui.add_enabled(on, crate::rtl::menu_item(ui, tl!(label), &sc, 0.0)),
         };
         crate::note_context_item(ui.ctx(), label, r.rect);
+        let word = || app.canvas.context_issue.as_ref().and_then(|i| i.get("text")).and_then(|t| t.as_str()).unwrap_or("");
+        let r = match app.host_menu_look.and_then(|_| proofing_hint(id, word())) {
+            Some(hint) => r.on_hover_text(hint),
+            None => r,
+        };
         if r.clicked() {
             let _ = app.run(id, params);
             ui.close();
@@ -127,13 +156,17 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         let r = ui.label(egui::RichText::new(&heading).small().weak());
         // A place for scripts to read the heading (StarDocs 0019, card 77 polish).
         crate::note_context_item(ui.ctx(), &format!("Heading: {heading}"), r.rect);
-        if sugg.is_empty() {
+        let marked = issue.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        if sugg.is_empty() && app.host_menu_look.is_some() {
+            ui.label("No suggestions");
+        } else if sugg.is_empty() {
             ui.label(egui::RichText::new(tl!("(no suggestions)")).italics());
         }
         for sgt in sugg {
+            let shown = suggestion_label(&sgt, &marked);
             let r = match app.host_menu_look {
-                Some(look) => ui.add((look.row)(&sgt, "")),
-                None => ui.button(egui::RichText::new(&sgt).strong()),
+                Some(look) => ui.add((look.row)(&shown, "")),
+                None => ui.button(egui::RichText::new(&shown).strong()),
             };
             // A place for scripts to click, like the menu's other entries (StarDocs 0019).
             crate::note_context_item(ui.ctx(), &format!("Suggestion: {sgt}"), r.rect);
@@ -143,6 +176,7 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             }
         }
         if issue.get("kind").and_then(|k| k.as_str()) == Some("spelling") {
+            item(ui, app, "Ignore", "review.ignoreOnce", json!({}));
             item(ui, app, "Ignore All", "review.ignoreAll", json!({}));
             item(ui, app, "Add to Dictionary", "review.addToDictionary", json!({}));
         } else {

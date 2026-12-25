@@ -19,6 +19,7 @@ mod column_ruler;
 mod context_menu;
 #[cfg(test)]
 pub(crate) use context_menu::issue_heading;
+pub use context_menu::{proofing_heading, proofing_hint, suggestion_label};
 mod cursor;
 mod geometry;
 mod host_cards;

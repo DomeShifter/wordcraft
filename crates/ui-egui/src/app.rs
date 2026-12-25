@@ -157,6 +157,8 @@ impl WordApp {
             host_look: super::HostLook::default(),
             comments_beside: super::CommentsBeside::default(),
             comments_hosted: false,
+            proofing_hosted: false,
+            proofing_asked: false,
             person_colour: None,
             host_menu_paste: None,
             host_find_stepper: None,
@@ -245,6 +247,23 @@ impl WordApp {
     /// docked pane is not drawn, and the host calls [`WordApp::comments_body`] inside its panel.
     pub fn set_comments_hosted(&mut self, hosted: bool) {
         self.comments_hosted = hosted;
+    }
+
+    /// A host that shows spelling and grammar in its own side panel (StarDocs 0071) says so:
+    /// Spelling & Grammar (F7, a menu, a button) then neither moves the cursor nor opens the
+    /// docked pane, but is kept for [`WordApp::take_proofing_ask`]. Scripts ([`WordApp::execute`])
+    /// get the next issue as before.
+    pub fn set_proofing_hosted(&mut self, hosted: bool) {
+        self.proofing_hosted = hosted;
+        if hosted {
+            self.spelling_review = None;
+        }
+    }
+
+    /// Whether the user asked for Spelling & Grammar since the last call. The host's panel goes
+    /// to the next mistake with [`wordcraft_engine::cmd::review::Findings`].
+    pub fn take_proofing_ask(&mut self) -> bool {
+        std::mem::take(&mut self.proofing_asked)
     }
 
     /// A host that gives each person one colour says how to find it from a comment's author:

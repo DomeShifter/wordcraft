@@ -220,6 +220,8 @@ impl WordApp {
             host_look: _,
             comments_beside: _,
             comments_hosted: _,
+            proofing_hosted: _,
+            proofing_asked: _,
             person_colour: _,
             // Per document: the shown document's, swapped with `parked` on a document switch.
             autosave_path: _,
