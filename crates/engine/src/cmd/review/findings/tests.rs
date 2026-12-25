@@ -435,11 +435,12 @@ fn proofing_two_outside_findings_on_the_same_words_are_one() {
     para::set_external_grammar(true);
     let text = "We saw a blue house today.";
     let (mut s, mut f, n) = answered(text, vec![outside(text, "a blue", "Hm (two, first)"), outside(text, "a blue", "Hm (two, second)")]);
+    let marks = s.execute("review.issues", json!({})).unwrap().as_array().map(Vec::len);
     select(&mut s, "a blue", 0);
     run(&mut s, "review.ignoreOnce", json!({}));
     let after = all(&mut f, &s);
     para::set_external_grammar(false);
-    assert_eq!((n, after), (1, 0));
+    assert_eq!((n, marks, after), (1, Some(1), 0));
 }
 
 /// Advice on more words than the ignored ones is another mistake, and so is a misspelt word.

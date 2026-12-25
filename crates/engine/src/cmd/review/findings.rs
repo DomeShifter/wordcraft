@@ -277,7 +277,13 @@ impl Findings {
             let split = match on {
                 Some(j) if forward => j + 1,
                 Some(j) => j,
-                None if !here => if forward { 0 } else { found.len() },
+                None if !here => {
+                    if forward {
+                        0
+                    } else {
+                        found.len()
+                    }
+                }
                 None if forward => found.iter().position(|r| r.start >= a.off || (a == b && r.end > a.off)).unwrap_or(found.len()),
                 None => found.partition_point(|r| r.start < a.off),
             };
