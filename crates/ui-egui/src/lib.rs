@@ -34,6 +34,7 @@ pub mod a11y;
 pub mod a11y_pane;
 pub mod async_saves;
 pub mod autoscroll;
+#[cfg_attr(feature = "print-page-only", path = "backstage_print.rs")]
 pub mod backstage;
 pub mod canvas;
 pub mod caret_glide;

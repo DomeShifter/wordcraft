@@ -565,6 +565,8 @@ impl WordApp {
                 if let Some(pane) = s("pane") {
                     self.ui.options_pane = pane.into();
                 }
+                #[cfg(feature = "print-page-only")]
+                crate::backstage::only_print(self);
                 json!({"backstage": self.ui.backstage})
             }
             "ui.dialog" if s("name") == Some("colors") => {
