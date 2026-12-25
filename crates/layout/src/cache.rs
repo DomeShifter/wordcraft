@@ -105,6 +105,7 @@ pub(crate) fn env_hash(doc: &Document, opts: &LayoutOptions) -> u64 {
     opts.field_codes.hash(&mut h);
     opts.proof.hash(&mut h);
     crate::para::host_spell::proof_generation().hash(&mut h);
+    crate::para::ignore_once::ignored_once_generation().hash(&mut h);
     hyphenation_key(doc).hash(&mut h);
     outline.hash(&mut h);
     opts.filename.hash(&mut h);
