@@ -435,7 +435,7 @@ fn proofing_two_outside_findings_on_the_same_words_are_one() {
     para::set_external_grammar(true);
     let text = "We saw a blue house today.";
     let (mut s, mut f, n) = answered(text, vec![outside(text, "a blue", "Hm (two, first)"), outside(text, "a blue", "Hm (two, second)")]);
-    let marks = s.execute("review.issues", json!({})).unwrap().as_array().map(Vec::len);
+    let marks = run(&mut s, "review.issues", json!({})).as_array().map(Vec::len);
     select(&mut s, "a blue", 0);
     run(&mut s, "review.ignoreOnce", json!({}));
     let after = all(&mut f, &s);
