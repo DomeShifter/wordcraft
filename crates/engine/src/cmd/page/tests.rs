@@ -433,3 +433,75 @@ fn page_number_format_keeps_or_clears_the_start() {
     assert_eq!(back["pageNumFormat"], "decimal");
     assert_eq!(back["pageNumStart"], 1);
 }
+
+/// "one" on an upright page, "two" on a wide one, "three" on an upright one, each with margins of
+/// its own.
+fn upright_wide_upright() -> Session {
+    let mut s = doc();
+    for block in [1, 2] {
+        s.sel = Selection::caret(Pos { story: StoryRef::Body, path: wordcraft_doc::Path::top(block), off: 0 });
+        s.run("layout.break", &json!({"kind": "nextPage"})).unwrap();
+    }
+    let ends: Vec<usize> = s.doc.sections().iter().map(|(e, _)| *e).collect();
+    let x = s.doc.section_mut(ends[1]);
+    (x.page_w, x.page_h, x.landscape) = (x.page_h, x.page_w, true);
+    for (i, end) in ends.iter().enumerate() {
+        let x = s.doc.section_mut(*end);
+        (x.margin_top, x.margin_bottom, x.margin_right) = (40.0 + i as f32, 50.0 + i as f32, 60.0 + i as f32);
+    }
+    s.run("select.all", &json!({})).unwrap();
+    s
+}
+
+fn sections(s: &Session) -> Vec<SectionProps> {
+    s.doc.sections().into_iter().map(|(_, x)| x.clone()).collect()
+}
+
+/// StarDocs 0073: the ruler sends the side it drags. With everything selected only that side
+/// changes, in every section.
+#[test]
+fn dragging_one_margin_over_everything_leaves_the_other_sides_alone() {
+    let mut s = upright_wide_upright();
+    let mut want = sections(&s);
+    for x in &mut want {
+        x.margin_left = 100.0;
+    }
+    s.run("layout.margins", &json!({"left": 100.0})).unwrap();
+    assert_eq!(sections(&s), want);
+}
+
+/// StarDocs 0073: the fit counts for each section, and none is written when one doesn't fit.
+#[test]
+fn margins_are_checked_on_every_section() {
+    let mut s = upright_wide_upright();
+    let before = sections(&s);
+    // 400 pt at the top fits on the upright pages of 792 pt, 540 pt not on the wide one of 612.
+    assert!(s.run("layout.margins", &json!({"top": 540.0})).is_err());
+    assert_eq!(sections(&s), before);
+}
+
+/// StarDocs 0073: margins aren't a suggestion, so "Reject all" doesn't take back some of them.
+#[test]
+fn margins_while_suggesting_are_no_tracked_change() {
+    let mut s = upright_wide_upright();
+    s.run("review.trackChanges", &json!({"value": true})).unwrap();
+    s.run("layout.margins", &json!({"left": 100.0})).unwrap();
+    let now = sections(&s);
+    assert!(now.iter().all(|x| x.fmt_change.is_none() && x.margin_left == 100.0));
+    s.run("review.rejectAll", &json!({})).unwrap();
+    assert_eq!(sections(&s), now);
+}
+
+/// StarDocs 0073: a text box belongs to the section of the paragraph it hangs on.
+#[test]
+fn margins_from_a_text_box_change_its_own_section() {
+    let mut s = upright_wide_upright();
+    s.sel = Selection::caret(Pos { story: StoryRef::Body, path: wordcraft_doc::Path::top(1), off: 0 });
+    s.run("insert.textBox", &json!({})).unwrap();
+    let id = s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(1)).unwrap().objects.iter().find_map(|o| o.text_box()).unwrap();
+    s.sel = Selection::caret(Pos { story: StoryRef::Part(id), path: wordcraft_doc::Path::top(0), off: 0 });
+    let mut want = sections(&s);
+    want[1].margin_left = 100.0;
+    s.run("layout.margins", &json!({"left": 100.0})).unwrap();
+    assert_eq!(sections(&s), want);
+}
