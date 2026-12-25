@@ -113,7 +113,8 @@ pub fn suggestion_label(suggestion: &str, marked: &str) -> String {
 /// (StarDocs 0072).
 pub fn proofing_hint(id: &str, word: &str) -> Option<String> {
     Some(match id {
-        "review.ignoreOnce" | "review.ignoreGrammar" => "Leave this as it is until you reopen the document".to_string(),
+        "review.ignoreOnce" => "Leave this as it is until you reopen the document".to_string(),
+        "review.ignoreGrammar" => format!("Don't give this advice about \"{word}\" again until you reopen the document"),
         "review.ignoreAll" => format!("Leave \"{word}\" as it is everywhere until you reopen the document"),
         "review.addToDictionary" => format!("Never mark \"{word}\" again, in any app"),
         _ => return None,

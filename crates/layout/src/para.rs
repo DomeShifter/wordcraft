@@ -52,7 +52,7 @@ pub use model::{CellText, ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, Lin
 pub use paragraph::layout_para;
 #[cfg(test)]
 pub(crate) use paragraph::word_widths;
-pub use proof::{MAX_CHECKED, ProofRun, asks_outside, is_list_item, outside_grammar_checks, paragraph_issues, proof_runs, proof_text};
+pub use proof::{MAX_CHECKED, ProofRun, asks_outside, ignore_grammar_at, is_list_item, outside_grammar_checks, paragraph_issues, proof_runs, proof_text};
 
 /// A laid-out paragraph.
 #[derive(Clone, Debug)]

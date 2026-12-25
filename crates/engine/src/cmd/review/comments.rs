@@ -278,6 +278,35 @@ pub(crate) fn comments_with_text(s: &Session, story: StoryRef) -> BTreeSet<u32> 
     comment_spans(s, story).into_iter().filter(|(_, c)| c.start && c.end && c.text).map(|(id, _)| id).collect()
 }
 
+/// Whether `a..b`, words of one paragraph, are all there is between a comment's two marks: a
+/// deletion of them would take the comment along ([`drop_emptied_comments`]).
+pub(super) fn is_all_of_a_comment(s: &Session, a: &Pos, b: &Pos) -> bool {
+    let Some(p) = s.doc.para_at(a).filter(|_| !s.doc.comments.is_empty()) else { return false };
+    let w = wordcraft_doc::para::OBJ.len_utf8();
+    let marks: Vec<(usize, &InlineObject)> = p.objects_with_offsets().collect();
+    // The comment marks right before the words, and right after them.
+    let mut from = a.off;
+    let mut begun = BTreeSet::new();
+    for (off, mark) in marks.iter().rev().skip_while(|(off, _)| *off >= a.off) {
+        match mark {
+            InlineObject::CommentStart { id } if off + w == from => drop(begun.insert(*id)),
+            InlineObject::CommentEnd { .. } if off + w == from => {}
+            _ => break,
+        }
+        from = *off;
+    }
+    let mut to = b.off;
+    for (off, mark) in marks.iter().skip_while(|(off, _)| *off < b.off) {
+        match mark {
+            InlineObject::CommentEnd { id } if *off == to && begun.contains(id) => return true,
+            InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. } if *off == to => {}
+            _ => break,
+        }
+        to = off + w;
+    }
+    false
+}
+
 /// After text was deleted down to `at` (StarDocs card 359): a comment of `had_text` whose
 /// text is now all gone is deleted with its replies, in the same undo step as the deletion. One
 /// that lost only a mark with the text it covered stays on what is left: the mark goes back at

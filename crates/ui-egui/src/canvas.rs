@@ -200,8 +200,9 @@ pub struct CanvasState {
     pub canvas_rect: Option<Rect>,
     pub focused: bool,
     /// The page's widget id and the pass that last drew it, so a click elsewhere can hand the
-    /// keyboard straight back to it (`WordApp::refocus_after_chrome_click`).
-    pub(crate) widget_id: Option<(egui::Id, u64)>,
+    /// keyboard straight back to it (`WordApp::refocus_after_chrome_click`), and a host can tell
+    /// who has the keyboard (StarDocs 0072).
+    pub widget_id: Option<(egui::Id, u64)>,
     pub render_ms: f64,
     pub ime_preedit: String,
     /// The chars of `ime_preedit` the input method marks as its cursor or selection, as it reports

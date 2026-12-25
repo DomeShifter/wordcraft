@@ -128,14 +128,33 @@ fn is_ignored(s: &Store, text: &str, start: usize, end: usize, message: &str) ->
     !s.ignored.is_empty() && text.get(start..end).is_some_and(|f| s.ignored.contains(&(f.to_string(), message.to_string())))
 }
 
-/// Several grammar findings on exactly the same words are one for the reader (StarDocs 0072): the
-/// first stands for them all, and when that one is ignored none of them is left. Findings on more
-/// or fewer words, and spelling, are not touched.
+/// Ignore for the grammar findings on exactly the bytes `r` of `text` (StarDocs 0072): each of
+/// `own` (the paragraph's issues) and of the outside checker's, also one that isn't shown because
+/// another is. What they say about these words is hidden for the rest of this session wherever it
+/// is said; a finding that says something else about them is not.
+pub(super) fn ignore_all_on(text: &str, r: &std::ops::Range<usize>, own: &[wordcraft_proof::Issue], outside: bool) {
+    let Some(words) = text.get(r.clone()) else { return };
+    let mut said: Vec<String> = own
+        .iter()
+        .filter(|i| i.kind == wordcraft_proof::IssueKind::Grammar && (i.start, i.end) == (r.start, r.end))
+        .map(|i| i.message.clone())
+        .collect();
+    if outside {
+        said.extend(lookup(text).into_iter().filter(|f| (f.start, f.end) == (r.start, r.end)).map(|f| f.message));
+    }
+    for message in said {
+        ignore_external_grammar(words, &message);
+    }
+}
+
+/// Takes the ignored grammar findings out (StarDocs 0072). Of several left on exactly the same
+/// words only the first stays: they are one for the reader, and Ignore settles them together
+/// ([`ignore_all_on`]). Findings on more or fewer words, and spelling, are not touched.
 pub(super) fn settle(text: &str, issues: &mut Vec<wordcraft_proof::Issue>) {
     let s = store();
     let mut seen = HashSet::new();
     issues.retain(|i| {
-        i.kind != wordcraft_proof::IssueKind::Grammar || (seen.insert((i.start, i.end)) && !is_ignored(&s, text, i.start, i.end, &i.message))
+        i.kind != wordcraft_proof::IssueKind::Grammar || (!is_ignored(&s, text, i.start, i.end, &i.message) && seen.insert((i.start, i.end)))
     });
 }
 
@@ -215,7 +234,7 @@ pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
 
 /// `own` (the built-in checks' issues, in order) plus the outside findings for `text` that are
 /// valid ranges on character boundaries and overlap none of `own`, in order. An ignored one of
-/// `own` stands in nobody's way here; [`settle`] then takes those on exactly its words.
+/// `own` stands in nobody's way.
 pub(super) fn merge(
     text: &str,
     mut own: Vec<wordcraft_proof::Issue>,

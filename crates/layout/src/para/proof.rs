@@ -52,6 +52,15 @@ pub fn paragraph_issues(
     issues
 }
 
+/// Ignore for the grammar findings on exactly the bytes `r` of a paragraph (StarDocs 0072): what
+/// each of them says about these words is hidden for this session, here and wherever else the same
+/// is said about the same words.
+pub fn ignore_grammar_at(p: &Paragraph, runs: &[ProofRun], list_item: bool, r: std::ops::Range<usize>) {
+    let text = proof_text(p);
+    let issues = unfiltered_issues(p, &text, runs, &Default::default(), true, list_item);
+    super::external::ignore_all_on(&text, &r, &issues, asks_outside(runs));
+}
+
 /// Longer paragraphs are not checked at all (bytes).
 pub const MAX_CHECKED: usize = 100_000;
 

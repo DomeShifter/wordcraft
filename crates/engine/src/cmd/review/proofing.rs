@@ -98,21 +98,24 @@ pub(super) fn ignored(s: &mut Session) {
     s.relayout();
 }
 
-/// `review.ignoreGrammar`: the grammar finding under the caret, hidden for this session only
-/// (Word's Ignore).
+/// `review.ignoreGrammar`: the grammar finding under the caret, with any other on exactly the same
+/// words there ([`wordcraft_layout::para::ignore_grammar_at`]), hidden for this session only.
 pub(super) fn ignore_grammar(s: &mut Session, _: &Value) -> CmdResult {
+    use wordcraft_layout::para;
     let Some((a, b, i)) = issue_at(s, &s.sel.focus) else { return Ok(Value::Null) };
     if i.kind != wordcraft_proof::IssueKind::Grammar {
         return Ok(Value::Null);
     }
     let flagged = issue_text(s, &a, &b);
-    wordcraft_layout::para::ignore_external_grammar(&flagged, &i.message);
+    if let Some(p) = s.doc.para_at(&a) {
+        para::ignore_grammar_at(p, &para::proof_runs(&s.doc, p, None), para::is_list_item(&s.doc, p), a.off..b.off);
+    }
     ignored(s);
     Ok(json!({"ignored": flagged, "message": i.message}))
 }
 
-/// `review.ignoreOnce`: what is marked under the caret stays as it is, here only for a
-/// misspelt word ([`wordcraft_layout::para::ignore_once`]), for this session.
+/// `review.ignoreOnce`: what is marked under the caret stays as it is for this session: a misspelt
+/// word in this place only ([`wordcraft_layout::para::ignore_once`]), grammar as [`ignore_grammar`].
 pub(super) fn ignore_once(s: &mut Session, v: &Value) -> CmdResult {
     use wordcraft_layout::para::ignore_once;
     let Some((a, b, i)) = issue_at(s, &s.sel.focus) else { return Ok(Value::Null) };
@@ -170,8 +173,13 @@ fn own_word(s: &mut Session, word: &str, _lang: &str) -> Result<(), CmdError> {
     Ok(())
 }
 
+/// Holds a comment's place while its words are typed over ([`apply_suggestion`]): a word joiner,
+/// which nobody sees and no checker takes for a letter.
+const STAND_IN: &str = "\u{2060}";
+
 /// `review.applySuggestion`: the marked words under the caret become `text`. Words ignored in the
-/// same paragraph stay ignored, and a comment on exactly the marked words stays on the new ones.
+/// same paragraph stay ignored, a comment on exactly the marked words stays on the new ones, and in
+/// a field's result the new ones are part of it too.
 pub(super) fn apply_suggestion(s: &mut Session, v: &Value) -> CmdResult {
     use wordcraft_layout::para::ignore_once;
     let text = p::req_str(v, "text")?.to_string();
@@ -183,20 +191,22 @@ pub(super) fn apply_suggestion(s: &mut Session, v: &Value) -> CmdResult {
         let runs = wordcraft_layout::para::proof_runs(&s.doc, p, None);
         ignore_once::ignored_here(p, &runs, &s.prefs.spelling())
     });
-    let one_line = !text.is_empty() && !text.contains(['\n', '\r', '\u{b}', '\u{c}']);
-    if one_line && !s.doc.settings.track_changes && !s.doc.comments.is_empty() {
-        // Deleting first would take a comment whose words are all replaced with it (card 359):
-        // the new words go in behind the old ones, inside the comment, before those go.
-        s.sel = Selection::caret(b.clone());
-        crate::cmd::type_text(s, &text)?;
-        let end = s.sel.focus.clone();
-        s.sel = Selection { anchor: a.clone(), focus: b.clone() };
-        crate::cmd::delete_selection(s)?;
-        let gone = b.off - a.off;
-        s.sel = Selection::caret(Pos { off: end.off.saturating_sub(gone), ..end });
-    } else {
-        s.sel = Selection { anchor: a.clone(), focus: b };
-        crate::cmd::type_text(s, &text)?;
+    // Typing over the words would take a comment on just them away with them (card 359): a letter
+    // stands in for them meanwhile. The new words land behind it, where the old ones were.
+    let keeps = !text.is_empty() && !s.doc.settings.track_changes && super::comments::is_all_of_a_comment(s, &a, &b);
+    let held = if keeps { STAND_IN.len() } else { 0 };
+    if keeps {
+        let props = s.doc.para_at(&a).map(|p| p.props_of_char(a.off).clone()).unwrap_or_default();
+        s.doc.insert_text(&a, STAND_IN, &props)?;
+    }
+    s.sel = Selection { anchor: Pos { off: a.off + held, ..a.clone() }, focus: Pos { off: b.off + held, ..b } };
+    crate::cmd::type_text(s, &text)?;
+    if keeps && s.doc.para_at(&a).and_then(|p| p.text.get(a.off..)).is_some_and(|t| t.starts_with(STAND_IN)) {
+        s.doc.delete_range(&a, &Pos { off: a.off + held, ..a.clone() })?;
+        let at = s.sel.focus.clone();
+        if at.path == a.path {
+            s.sel = Selection::caret(Pos { off: at.off.saturating_sub(held), ..at });
+        }
     }
     if let (Some(was), Some(now)) = (ignored, s.doc.para_at(&a)) {
         ignore_once::carry(&was, now);
