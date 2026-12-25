@@ -506,3 +506,255 @@ fn proofing_list_works_in_a_made_up_second_language() {
     assert_eq!((after_ignore, after_add), (1, 0));
     assert_eq!(added, json!({"added": "šuñæ", "lang": "qaa"}), "the word goes with its language");
 }
+
+/// Puts `spec` in the first paragraph of `story`: `{` and `}` begin and end a field, `<` and `>`
+/// the comment `id`.
+fn write(s: &mut Session, story: StoryRef, spec: &str, id: u32) {
+    use wordcraft_doc::{CharProps, InlineObject, Path};
+    let p = s.doc.para_mut(story, &Path::top(0)).unwrap();
+    p.delete(0, p.len()).unwrap();
+    for c in spec.chars() {
+        let at = p.len();
+        let plain = CharProps::default();
+        match c {
+            '{' => p.insert_object(at, InlineObject::FieldStart { instr: "REF x".into(), locked: false, dirty: false }, &plain).unwrap(),
+            '}' => p.insert_object(at, InlineObject::FieldEnd, &plain).unwrap(),
+            '<' => p.insert_object(at, InlineObject::CommentStart { id }, &plain).unwrap(),
+            '>' => p.insert_object(at, InlineObject::CommentEnd { id }, &plain).unwrap(),
+            c => drop(p.insert_text(at, c.encode_utf8(&mut [0; 4]), &plain).unwrap()),
+        }
+    }
+    s.relayout();
+}
+
+/// The first paragraph of `story` as [`write`] takes it, struck-out words between `~`.
+fn read(s: &Session, story: StoryRef) -> String {
+    use wordcraft_doc::InlineObject;
+    let p = s.doc.para(story, &wordcraft_doc::Path::top(0)).unwrap();
+    let mut objects = p.objects_with_offsets();
+    let (mut out, mut struck) = (String::new(), false);
+    for (i, c) in p.text.char_indices() {
+        if p.props_of_char(i).del.is_some() != struck {
+            struck = !struck;
+            out.push('~');
+        }
+        out.push(match c {
+            wordcraft_doc::para::OBJ => match objects.next().unwrap().1 {
+                InlineObject::FieldStart { .. } => '{',
+                InlineObject::FieldEnd => '}',
+                InlineObject::CommentStart { .. } => '<',
+                InlineObject::CommentEnd { .. } => '>',
+                _ => '?',
+            },
+            c => c,
+        });
+    }
+    if struck {
+        out.push('~');
+    }
+    out
+}
+
+/// Corrects `brwn` in `spec` and says what became of it. Undo gives back exactly the document
+/// there was.
+fn corrected(story: impl Fn(&mut Session) -> StoryRef, spec: &str, elsewhere: bool, suggesting: bool) -> String {
+    let mut s = session("Here it is.\nThe note.");
+    let story = story(&mut s);
+    let mut comment = |word: &str| {
+        select(&mut s, word, 0);
+        run(&mut s, "review.newComment", json!({"text": "Really?"}))["id"].as_u64().unwrap() as u32
+    };
+    // The marks of this one go where `spec` has them.
+    let id = if spec.contains('<') { comment("Here") } else { 0 };
+    if elsewhere {
+        comment("note");
+    }
+    if id > 0 && story != StoryRef::Body {
+        write(&mut s, StoryRef::Body, "Here it is.", id);
+    }
+    write(&mut s, story, spec, id);
+    if suggesting {
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+    }
+    let p = s.doc.para(story, &wordcraft_doc::Path::top(0)).unwrap();
+    let off = p.text.find("brwn").unwrap() + 2;
+    s.sel = Selection::caret(Pos { story, path: wordcraft_doc::Path::top(0), off });
+    assert_eq!(finding_at(&s).expect("it is marked").text, "brwn", "{spec}");
+    let (before, comments, steps) = (s.doc.clone(), s.doc.comments.len(), s.undo_labels().len());
+    run(&mut s, "review.applySuggestion", json!({"text": "brown"}));
+    assert_eq!(s.doc.comments.len(), comments, "{spec}: every comment is still there");
+    assert!(!s.doc.has_unbalanced_field_ranges(), "{spec}");
+    let caret = &s.sel.focus;
+    let left = s.doc.para_at(caret).and_then(|p| p.text.get(..caret.off)).unwrap();
+    assert!(s.sel.is_collapsed() && left.ends_with("brown"), "{spec}: the cursor is behind the new word, not after {left:?}");
+    let now = read(&s, story);
+    assert_eq!(s.undo_labels().len(), steps + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.doc.same_content(&before), "{spec}: undone it is the same document, not {}", read(&s, story));
+    assert_eq!(read(&s, story), spec);
+    now
+}
+
+/// Every [`corrected`] of `specs` that isn't just the new word in the old one's place (while
+/// suggesting: beside the old one, struck out), with a comment elsewhere and without.
+fn misplaced(story: impl Fn(&mut Session) -> StoryRef + Copy, specs: &[&str]) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for spec in specs {
+        for (elsewhere, suggesting) in [(false, false), (true, false), (false, true), (true, true)] {
+            let want = spec.replace("brwn", if suggesting { "brown~brwn~" } else { "brown" });
+            let got = corrected(story, spec, elsewhere, suggesting);
+            if got != want {
+                wrong.push(format!("{spec} (comment elsewhere: {elsewhere}, suggesting: {suggesting}) became {got}"));
+            }
+        }
+    }
+    wrong
+}
+
+/// A field's result (a reference, a citation) is written again when the field is updated: a word
+/// corrected in it has to stay in it, or it would be there twice.
+#[test]
+fn proofing_correction_in_a_field_stays_in_the_field() {
+    let _t = turn();
+    let fields = [
+        "See {brwn} now.",
+        "See {brwn or not} now.",
+        "See {a brwn fox} now.",
+        "See {the brwn} now.",
+        "{brwn}",
+        "See {brwn}{one} now.",
+        "See {one}{brwn} now.",
+        "See {one}{the brwn}{two} now.",
+        "See {one {brwn}} now.",
+    ];
+    assert_eq!(misplaced(|_| StoryRef::Body, &fields), Vec::<String>::new());
+}
+
+/// The same with a comment that begins or ends at the word, in the field and around it.
+#[test]
+fn proofing_correction_keeps_a_comment_and_a_field_around_the_word() {
+    let _t = turn();
+    let both = [
+        // On exactly the word.
+        "See <brwn> now.",
+        "<brwn>",
+        "See <{brwn}> now.",
+        "See {<brwn>} now.",
+        "{<brwn>}",
+        "See {the <brwn>} now.",
+        "See {<brwn> fox} now.",
+        "See {<brwn>}{one} now.",
+        "See {one}{<brwn>} now.",
+        "See {one}<{brwn}> now.",
+        // Beginning or ending there.
+        "See {<brwn or> not} now.",
+        "See {the <or brwn>} now.",
+        "See <{brwn} now>.",
+        "<See {brwn}> now.",
+        "<See {the> brwn} now.",
+        // Beside it.
+        "<See >{brwn} now.",
+        "See {brwn}< now>.",
+        "See {<the >brwn} now.",
+        "See {brwn< or>} now.",
+    ];
+    assert_eq!(misplaced(|_| StoryRef::Body, &both), Vec::<String>::new());
+}
+
+/// The new word looks like the old one's first letter, as when it is typed over it.
+#[test]
+fn proofing_correction_looks_the_same_with_a_comment_on_the_word() {
+    let _t = turn();
+    let bold = |spec: &str| {
+        let mut s = session("Here it is.");
+        select(&mut s, "Here", 0);
+        let id = run(&mut s, "review.newComment", json!({"text": "Really?"}))["id"].as_u64().unwrap() as u32;
+        write(&mut s, StoryRef::Body, spec, id);
+        let at = text_at(&s, "brwn");
+        s.doc.format_range(&Pos::body(0, at), &Pos::body(0, at + 2), &|c| c.bold = Some(true)).unwrap();
+        s.sel = Selection::caret(Pos::body(0, at + 1));
+        run(&mut s, "review.applySuggestion", json!({"text": "brown"}));
+        let (at, p) = (text_at(&s, "brown"), s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap());
+        (0..5).map(|i| p.props_of_char(at + i).bold == Some(true)).collect::<Vec<_>>()
+    };
+    assert_eq!(bold("See <{the brwn}> now."), [true; 5]);
+    assert_eq!(bold("See {the <brwn>} now."), [true; 5]);
+}
+
+/// Where `word` begins in the first paragraph.
+fn text_at(s: &Session, word: &str) -> usize {
+    s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap().text.find(word).unwrap()
+}
+
+/// The header, a footnote and a text box: the list is of the part the cursor is in, and a
+/// correction there is like one in the text.
+#[test]
+fn proofing_corrections_in_a_header_a_footnote_and_a_text_box() {
+    let _t = turn();
+    fn header(s: &mut Session) -> StoryRef {
+        let made = run(s, "insert.editHeader", json!({}));
+        StoryRef::Part(made["story"].as_u64().unwrap() as u32)
+    }
+    fn footnote(s: &mut Session) -> StoryRef {
+        s.sel = Selection::caret(Pos::body(1, 8));
+        StoryRef::Part(run(s, "references.footnote", json!({"text": "x"}))["id"].as_u64().unwrap() as u32)
+    }
+    fn text_box(s: &mut Session) -> StoryRef {
+        s.sel = Selection::caret(Pos::body(1, 8));
+        StoryRef::Part(run(s, "insert.textBox", json!({"text": "x"}))["story"].as_u64().unwrap() as u32)
+    }
+    let specs = ["See brwn now.", "brwn", "See {brwn} now.", "See {the brwn}{one} now.", "See <brwn> now.", "See {the <brwn>} now."];
+    for (name, story) in [("header", header as fn(&mut Session) -> StoryRef), ("footnote", footnote), ("text box", text_box)] {
+        assert_eq!(misplaced(story, &specs), Vec::<String>::new(), "{name}");
+        // Through the list, with a mistake in the text that is not this part's.
+        let mut s = session("A wrod here.\nThe note.");
+        let story = story(&mut s);
+        write(&mut s, story, "The brwn fox, a lazzy dog.", 0);
+        let body = text(&s);
+        s.sel = Selection::caret(Pos { story, path: wordcraft_doc::Path::top(0), off: 0 });
+        let mut f = Findings::default();
+        assert_eq!(all(&mut f, &s), 2, "{name}");
+        assert_eq!(go(&mut f, &mut s, true).as_deref(), Some("brwn"));
+        run(&mut s, "review.applySuggestion", json!({"text": "brown"}));
+        assert_eq!(go(&mut f, &mut s, true).as_deref(), Some("lazzy"));
+        assert_eq!((s.sel.focus.story, f.place(&s)), (story, Some(1)), "{name}");
+        run(&mut s, "review.applySuggestion", json!({"text": "lazy"}));
+        assert_eq!((all(&mut f, &s), go(&mut f, &mut s, true)), (0, None), "{name}");
+        assert_eq!((read(&s, story).as_str(), text(&s)), ("The brown fox, a lazy dog.", body), "{name}");
+    }
+}
+
+/// Ignore settles the findings on those words there: what each of them says is not said about the
+/// same words again in the document, and anything else about them still is.
+#[test]
+fn proofing_ignore_of_grammar_hides_what_was_settled_there_and_nothing_else() {
+    let _t = turn();
+    para::set_external_grammar(true);
+    // The first has two outside findings, the last two one of them and one of their own.
+    let lines = ["We saw a green house today.", "Now a green house stood.", "Then a green door fell.", "Yes, but but no.", "All but but one."];
+    let on = |line: usize, words: &str, says: &[&str]| {
+        para::put_external_grammar(lines[line], says.iter().map(|m| outside(lines[line], words, m)).collect());
+    };
+    on(0, "a green", &["Hm (settled, one)", "Hm (settled, two)"]);
+    on(1, "a green", &["Hm (settled, two)"]);
+    on(2, "a green", &["Hm (settled, one)", "Hm (another)"]);
+    on(3, "but but", &["Said twice (settled)"]);
+    on(4, "but but", &["Said twice (settled)", "Said twice (another)"]);
+    let mut s = session(&lines.join("\n"));
+    let mut f = Findings::default();
+    let mut counts = vec![all(&mut f, &s)];
+    let mut says = Vec::new();
+    for words in ["a green", "but but"] {
+        select(&mut s, words, 0);
+        run(&mut s, "review.ignoreOnce", json!({}));
+        counts.push(all(&mut f, &s));
+        go(&mut f, &mut s, true);
+        says.push((s.selected_text(), s.sel.focus.path.last(), finding_at(&s).map(|f| f.message)));
+    }
+    para::set_external_grammar(false);
+    // Each line one; then the second line's goes with the first's, and the third shows its other one.
+    assert_eq!(counts, [5, 3, 2]);
+    let still = |words: &str, line: usize, m: &str| (words.to_string(), line, Some(m.to_string()));
+    assert_eq!(says[0], still("a green", 2, "Hm (another)"));
+    assert_eq!(says[1], still("but but", 4, "Said twice (another)"));
+}
