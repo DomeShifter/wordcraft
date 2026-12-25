@@ -4,6 +4,9 @@
 //! goes into its pane's function. Settings agents can change too go through `file.options`; the
 //! rest live in [`crate::UiState`] (saved in `ui.json`).
 
+// Without the File page nothing opens the panes; the lengths and units here are still used.
+#![cfg_attr(feature = "print-page-only", allow(dead_code, unused_imports))]
+
 use std::cell::Cell;
 
 use egui::{RichText, Ui, vec2};
@@ -135,6 +138,7 @@ fn pane_label(id: &str) -> &'static str {
 }
 
 /// The Options page.
+#[cfg(not(feature = "print-page-only"))]
 pub fn page(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(tl!("Options")).font(semibold(26.0)));

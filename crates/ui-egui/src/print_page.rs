@@ -134,11 +134,13 @@ fn layout_of(app: &WordApp, ctx: &egui::Context) -> Arc<DocLayout> {
     l
 }
 
-/// A bounded per-cell texture cache, refreshed when the page, scale or Print Markup changes.
+/// A bounded per-cell texture cache, refreshed when the page, scale, Print Markup or the page
+/// colour choice changes. Like the print, the page has its colour only when that is chosen.
 fn page_texture(app: &WordApp, ctx: &egui::Context, lay: &DocLayout, page: usize, cache_slot: usize, width: f32) -> Option<TextureHandle> {
     let id = egui::Id::unique(("print_page_texture", cache_slot));
-    let key = (app.session.rev(), app.session.prefs.print_markup, page, width as u32, (ctx.pixels_per_point() * 100.0) as u32);
-    if let Some((k, t)) = ctx.data(|d| d.get_temp::<((u64, bool, usize, u32, u32), TextureHandle)>(id))
+    let shows = (app.session.prefs.print_markup, app.ui.print_backgrounds);
+    let key = (app.session.rev(), shows, page, width as u32, (ctx.pixels_per_point() * 100.0) as u32);
+    if let Some((k, t)) = ctx.data(|d| d.get_temp::<((u64, (bool, bool), usize, u32, u32), TextureHandle)>(id))
         && k == key
     {
         return Some(t);
@@ -147,7 +149,9 @@ fn page_texture(app: &WordApp, ctx: &egui::Context, lay: &DocLayout, page: usize
     // Zoomed in, the texture stays within what the GPU takes and is stretched beyond that.
     let max_side = ctx.input(|i| i.max_texture_side) as f32 / pg.w.max(pg.h).max(1.0);
     let scale = (width / pg.w.max(1.0) * ctx.pixels_per_point()).clamp(0.05, 4.0).min(max_side);
-    let img = wordcraft_render::render_page(&app.session.doc, pg, scale, &Default::default());
+    let read_paper = (!app.ui.print_backgrounds).then_some(wordcraft_doc::Rgb::WHITE);
+    let opts = wordcraft_render::RenderOptions { read_paper, ..Default::default() };
+    let img = wordcraft_render::render_page(&app.session.doc, pg, scale, &opts);
     let color = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.to_straight());
     let tex = ctx.load_texture("print_page_preview", color, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, (key, tex.clone())));

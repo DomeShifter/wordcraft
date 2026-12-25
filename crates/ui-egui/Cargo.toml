@@ -8,6 +8,11 @@ description = "WordCraft egui front end (Word-style ribbon UI); swappable: nothi
 [lints]
 workspace = true
 
+[features]
+# For a host with its own File menu: the Print page alone, without the File page's side menu and
+# its other pages (`src/backstage_print.rs` is built instead of `src/backstage.rs`).
+print-page-only = []
+
 [dependencies]
 craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "92d392cff132eaf53e13afff77f38b5c11b73aa0" }
 # Interface translations: lookup, fallback, plurals and system-locale matching over the craft-i18n
