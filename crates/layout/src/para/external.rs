@@ -128,13 +128,15 @@ fn is_ignored(s: &Store, text: &str, start: usize, end: usize, message: &str) ->
     !s.ignored.is_empty() && text.get(start..end).is_some_and(|f| s.ignored.contains(&(f.to_string(), message.to_string())))
 }
 
-/// Takes the ignored grammar findings out of `issues`: also a built-in rule's in a paragraph the
-/// outside checker isn't asked about.
-pub(super) fn drop_ignored(text: &str, issues: &mut Vec<wordcraft_proof::Issue>) {
+/// Several grammar findings on exactly the same words are one for the reader (StarDocs 0072): the
+/// first stands for them all, and when that one is ignored none of them is left. Findings on more
+/// or fewer words, and spelling, are not touched.
+pub(super) fn settle(text: &str, issues: &mut Vec<wordcraft_proof::Issue>) {
     let s = store();
-    if !s.ignored.is_empty() {
-        issues.retain(|i| i.kind != wordcraft_proof::IssueKind::Grammar || !is_ignored(&s, text, i.start, i.end, &i.message));
-    }
+    let mut seen = HashSet::new();
+    issues.retain(|i| {
+        i.kind != wordcraft_proof::IssueKind::Grammar || (seen.insert((i.start, i.end)) && !is_ignored(&s, text, i.start, i.end, &i.message))
+    });
 }
 
 /// What the store knows about a text (StarDocs 0072), by [`external_grammar_key`].
@@ -195,7 +197,7 @@ pub(crate) fn stamp(p: &wordcraft_doc::Paragraph) -> u64 {
     s.known.get(&key(&super::proof_text(p))).map_or(0, |(stamp, _)| *stamp)
 }
 
-/// The findings known for `text`; a text met for the first time is queued for the host.
+/// The findings known for `text`, ignored ones too ([`settle`]); a text met for the first time is queued for the host.
 pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
     let mut s = store();
     if !s.on {
@@ -203,7 +205,7 @@ pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
     }
     let k = key(text);
     if let Some((_, issues)) = s.known.get(&k) {
-        return issues.iter().filter(|i| !is_ignored(&s, text, i.start, i.end, &i.message)).cloned().collect();
+        return issues.clone();
     }
     if s.pending.len() < MAX_PENDING && s.asked.insert(k) {
         s.pending.push(text.to_string());
@@ -212,26 +214,25 @@ pub(super) fn lookup(text: &str) -> Vec<ExternalIssue> {
 }
 
 /// `own` (the built-in checks' issues, in order) plus the outside findings for `text` that are
-/// valid ranges on character boundaries and overlap none of `own`, in order.
+/// valid ranges on character boundaries and overlap none of `own`, in order. An ignored one of
+/// `own` stands in nobody's way here; [`settle`] then takes those on exactly its words.
 pub(super) fn merge(
     text: &str,
     mut own: Vec<wordcraft_proof::Issue>,
     lang: impl Fn(usize) -> wordcraft_proof::ProofLang,
 ) -> Vec<wordcraft_proof::Issue> {
-    {
-        let s = store();
-        if !s.ignored.is_empty() {
-            own.retain(|i| i.kind != wordcraft_proof::IssueKind::Grammar || !is_ignored(&s, text, i.start, i.end, &i.message));
-        }
-    }
     let found = lookup(text);
     if found.is_empty() {
         return own;
     }
-    let built_in = own.len();
+    let taken: Vec<(usize, usize)> = {
+        let s = store();
+        let ignored = |i: &wordcraft_proof::Issue| i.kind == wordcraft_proof::IssueKind::Grammar && is_ignored(&s, text, i.start, i.end, &i.message);
+        own.iter().filter(|i| !ignored(i)).map(|i| (i.start, i.end)).collect()
+    };
     for f in found {
         let valid = f.start < f.end && f.end <= text.len() && text.is_char_boundary(f.start) && text.is_char_boundary(f.end);
-        if !valid || own.iter().take(built_in).any(|o| o.start < f.end && f.start < o.end) {
+        if !valid || taken.iter().any(|&(a, b)| a < f.end && f.start < b) {
             continue;
         }
         own.push(wordcraft_proof::Issue {
@@ -318,11 +319,16 @@ mod tests {
         set_external_grammar(true);
         let text = "They was late.";
         put_external_grammar(text, vec![issue(5, 8)]);
-        assert_eq!(lookup(text).len(), 1);
+        let left = || {
+            let mut issues = merge(text, Vec::new(), |_| Default::default());
+            settle(text, &mut issues);
+            issues.len()
+        };
+        assert_eq!(left(), 1);
         let before = external_grammar_generation();
-        ignore_external_grammar("was", "m");
+        ignore_external_grammar("was", "Use were");
         assert_ne!(external_grammar_generation(), before, "paragraphs are laid out again");
-        assert!(lookup(text).is_empty());
+        assert_eq!(left(), 0);
         set_external_grammar(false);
     }
 

@@ -391,9 +391,8 @@ fn outside(text: &str, words: &str, message: &str) -> para::ExternalIssue {
     para::ExternalIssue { start, end: start + words.len(), message: message.into(), suggestions: vec!["the".into()] }
 }
 
-/// Ignored grammar stays ignored in the whole process: each test has words of its own.
-///
 /// The document `text` with the outside checker's `answer` on it, and how many mistakes it has.
+/// (Ignored grammar stays ignored in the whole process: each test has words of its own.)
 fn answered(text: &str, answer: Vec<para::ExternalIssue>) -> (Session, Findings, usize) {
     para::put_external_grammar(text, answer);
     let (s, mut f) = (session(text), Findings::default());
@@ -466,7 +465,8 @@ fn proofing_ignore_leaves_a_finding_on_other_words_and_of_the_other_kind() {
     }
     para::set_external_grammar(false);
     assert_eq!(more, (1, 1, Some("went to to".to_string())));
-    assert_eq!((left, kinds), (vec![2, 1, 0], vec![Some(true), Some(false)]));
+    // Both on one word are one stop: ignored as a spelling, it is still there for its grammar.
+    assert_eq!((left, kinds), (vec![1, 1, 0], vec![Some(true), Some(false)]));
 }
 
 /// A second language, made up (`qaa` is kept free for private use) and read from a pack: nothing

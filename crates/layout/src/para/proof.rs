@@ -47,7 +47,7 @@ pub fn paragraph_issues(
     }
     let text = proof_text(p);
     let mut issues = unfiltered_issues(p, &text, runs, spelling, grammar, list_item);
-    super::external::drop_ignored(&text, &mut issues);
+    super::external::settle(&text, &mut issues);
     super::ignore_once::drop_ignored(&text, p.rev, &mut issues);
     issues
 }
@@ -55,7 +55,7 @@ pub fn paragraph_issues(
 /// Longer paragraphs are not checked at all (bytes).
 pub const MAX_CHECKED: usize = 100_000;
 
-/// [`paragraph_issues`] with those the user ignored in one place still in it.
+/// [`paragraph_issues`] with those the user ignored still in it.
 pub(super) fn unfiltered_issues(
     p: &Paragraph,
     text: &str,

@@ -29,7 +29,7 @@ static IGNORED: RwLock<Option<HashMap<String, Vec<Place>>>> = RwLock::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Changes whenever a place or a grammar finding was ignored. Ignoring only ever takes marks away
-/// (and may uncover another one on the same words).
+/// (and may uncover another one that shares some of the words).
 pub fn ignored_once_generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
