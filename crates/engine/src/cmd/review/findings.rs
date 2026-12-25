@@ -107,6 +107,8 @@ pub struct Findings {
     basis: Option<Basis>,
     clock: Clock,
     entries: Vec<Entry>,
+    /// The last number there was, while a changed paragraph is not looked at yet.
+    last: Option<usize>,
 }
 
 impl Findings {
@@ -127,6 +129,7 @@ impl Findings {
         }
         if !same {
             self.entries.clear();
+            self.last = None;
             self.basis = Some(Basis {
                 document: s.document_id(),
                 story,
@@ -216,6 +219,7 @@ impl Findings {
                 self.look(s, k);
             }
         }
+        self.last = self.sum();
         true
     }
 
@@ -223,12 +227,17 @@ impl Findings {
     /// looked at again the last number stands.
     pub fn count(&self) -> Option<usize> {
         self.basis.as_ref()?;
+        self.sum().or(self.last)
+    }
+
+    /// The number, when something is known about every paragraph.
+    fn sum(&self) -> Option<usize> {
         self.entries.iter().map(|e| e.seen.as_ref().map(|s| s.found.len())).sum()
     }
 
     /// Which of them (from 1) the selected or clicked words are, when all are known.
     pub fn place(&self, s: &Session) -> Option<usize> {
-        self.count()?;
+        self.sum()?;
         let (a, b, _) = issue_at(s, &s.sel.focus)?;
         let mut before = 0;
         for e in &self.entries {

@@ -142,6 +142,7 @@ fn proofing_list_is_worked_out_in_slices_and_only_again_where_something_changed(
     run(&mut s, "text.insert", json!({"text": "brwn "}));
     assert!(!f.check(&s, &mut || false));
     assert_eq!(f.count(), Some(2));
+    assert_eq!(f.place(&s), None, "a place is given with a number that is up to date");
     let mut looked = 0;
     assert!(f.check(&s, &mut || {
         looked += 1;
@@ -293,7 +294,7 @@ fn proofing_correction_while_suggesting_is_a_suggestion_and_the_sentence_leaves_
     run(&mut s, "review.trackChanges", json!({"value": true}));
     select(&mut s, "brwn", 0);
     run(&mut s, "review.applySuggestion", json!({"text": "brown"}));
-    assert_eq!(s.undo_labels().last().map(String::as_str), Some("Change"));
+    assert_eq!(s.undo_labels().first().map(String::as_str), Some("Change"));
     let p = s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
     assert!(p.text.contains("brwn") && p.text.contains("brown"), "both are there until it is accepted: {}", p.text);
     let mut f = Findings::default();
@@ -318,7 +319,11 @@ fn proofing_correction_keeps_a_comment_on_exactly_that_word() {
     let list = run(&mut s, "review.comments", json!({}));
     assert_eq!(list.as_array().map(Vec::len), Some(1), "{list}");
     assert_eq!(list[0]["id"], id);
-    assert!(list[0].to_string().contains("brown"), "it is on the new word: {list}");
+    let p = s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
+    let ends = p.object_offsets();
+    assert_eq!(ends.len(), 2, "its beginning and its end");
+    let inside = p.text[ends[0]..ends[1]].trim_start_matches(wordcraft_doc::para::OBJ);
+    assert_eq!(inside, "brown", "it is on the new word");
     // The cursor is after the new word.
     run(&mut s, "text.insert", json!({"text": "!"}));
     assert_eq!(text(&s), "The brown! fox.");
