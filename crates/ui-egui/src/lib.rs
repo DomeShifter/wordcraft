@@ -98,7 +98,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wordcraft_engine::Session;
 
+pub use canvas::{proofing_heading, proofing_hint, suggestion_label};
 pub use control::ControlRequest;
+
+/// The name of a language tag in the interface language (StarDocs 0072): "English (United
+/// Kingdom)", "French (Canada)"; the tag itself for one WordCraft has no name for.
+pub fn language_display_name(tag: &str) -> String {
+    ribbon::display_name(Some(tag))
+}
+
 pub use dialogs::dialogs_chart;
 pub use dialogs::dialogs_controls;
 pub use dialogs::dialogs_insert;
@@ -833,6 +841,11 @@ pub struct WordApp {
     /// The host draws the Comments pane itself, in its own side panel ([`WordApp::set_comments_hosted`],
     /// StarDocs 0020): the docked pane stays away.
     pub(crate) comments_hosted: bool,
+    /// The host draws spelling and grammar itself, in its own side panel
+    /// ([`WordApp::set_proofing_hosted`], StarDocs 0072).
+    pub(crate) proofing_hosted: bool,
+    /// Spelling & Grammar was asked for and the host hasn't taken it yet.
+    pub(crate) proofing_asked: bool,
     /// The host's colour for a person (StarDocs: one colour per account), used by comment
     /// avatars; `None` keeps the host look's button fill ([`WordApp::set_person_colour`]).
     pub(crate) person_colour: Option<fn(&str) -> egui::Color32>,
