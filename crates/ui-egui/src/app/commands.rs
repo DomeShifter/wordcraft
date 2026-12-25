@@ -170,8 +170,10 @@ impl WordApp {
             }
             return r;
         }
-        // Web: saving and exporting become downloads.
-        if self.services.download.is_some() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng") {
+        // Web: saving and exporting become downloads. So does Print's own PDF in a build with that
+        // page alone: the engine's command writes a file, which a browser page can't.
+        let print_pdf = cfg!(feature = "print-page-only") && id == "file.printPdf";
+        if self.services.download.is_some() && (print_pdf || matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng")) {
             let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.web_save_name(id));
             let name = if id == "file.exportPdf" && !name.ends_with(".pdf") { format!("{name}.pdf") } else { name };
             // A save with a password encrypts this and later saves (`file.save`'s `password`).
@@ -191,7 +193,11 @@ impl WordApp {
             let password =
                 if matches!(id, "file.save" | "file.saveAs") { self.session.password.as_ref().map(wordcraft_engine::Password::as_str) } else { None };
             let opts = wordcraft_engine::cmd::file::export_options(&self.session, &params);
-            let bytes = wordcraft_engine::io::save_bytes_with(&name, &self.session.doc, password, &opts)?;
+            let bytes = if print_pdf {
+                self.session.print_pdf(&params).map_err(|e| e.to_string())?.0
+            } else {
+                wordcraft_engine::io::save_bytes_with(&name, &self.session.doc, password, &opts)?
+            };
             // A ticket left over from an earlier call isn't this save's.
             let saves = self.services.async_saves.clone();
             if let Some(saves) = &saves {

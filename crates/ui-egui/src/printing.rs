@@ -171,6 +171,26 @@ pub fn pwg_media(paper: &str) -> Option<&'static str> {
     })
 }
 
+/// Runs `make` with the two print choices applied: fields brought up to date first, and the page
+/// colour (or picture) left out unless it is to be printed. The document has it back afterwards.
+pub(crate) fn with_choices<R>(app: &mut crate::WordApp, make: impl FnOnce(&mut crate::WordApp) -> R) -> R {
+    if app.ui.update_fields_before_print
+        && let Err(error) = app.session.run("references.updateFields", &serde_json::json!({"all": true}))
+    {
+        log::warn!("updating fields before printing: {error}");
+    }
+    let colour = if app.ui.print_backgrounds { None } else { app.session.doc.settings.page_color.take() };
+    let picture = if app.ui.print_backgrounds { None } else { app.session.doc.settings.page_picture.take() };
+    let made = make(app);
+    if colour.is_some() {
+        app.session.doc.settings.page_color = colour;
+    }
+    if picture.is_some() {
+        app.session.doc.settings.page_picture = picture;
+    }
+    made
+}
+
 /// Build the upstream page-range/markup PDF and hand it to the chosen host print flow.
 pub fn submit(app: &mut crate::WordApp, params: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::json;
@@ -193,20 +213,7 @@ pub fn submit(app: &mut crate::WordApp, params: &serde_json::Value) -> Result<se
         // the copies twice, and duplex could put the end of one copy behind the next.
         object.insert("copies".into(), json!(1));
     }
-    if app.ui.update_fields_before_print
-        && let Err(error) = app.session.run("references.updateFields", &json!({"all": true}))
-    {
-        log::warn!("updating fields before printing: {error}");
-    }
-    let colour = if app.ui.print_backgrounds { None } else { app.session.doc.settings.page_color.take() };
-    let picture = if app.ui.print_backgrounds { None } else { app.session.doc.settings.page_picture.take() };
-    let pdf = app.session.print_job_pdf(&pdf_params).map_err(|error| error.to_string());
-    if colour.is_some() {
-        app.session.doc.settings.page_color = colour;
-    }
-    if picture.is_some() {
-        app.session.doc.settings.page_picture = picture;
-    }
+    let pdf = with_choices(app, |app| app.session.print_job_pdf(&pdf_params)).map_err(|error| error.to_string());
     let result = pdf.and_then(|(bytes, plan)| {
         if native && plan.chosen.checked_mul(settings.copies as usize).is_none_or(|pages| pages > wordcraft_engine::print::MAX_PRINT_PAGES) {
             return Err("the selected pages and copies exceed the print-job page limit".into());

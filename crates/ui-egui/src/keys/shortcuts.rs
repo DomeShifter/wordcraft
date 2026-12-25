@@ -248,12 +248,21 @@ pub(super) fn is_global_shortcut(key: Key, m: Modifiers) -> bool {
     m.command || m.alt || is_function_key(key)
 }
 
+/// Whether the Print page stands over the document in a build with that page alone: no shortcut
+/// runs then, since it would change a document nobody can see.
+pub(super) fn under_print(app: &WordApp) -> bool {
+    cfg!(feature = "print-page-only") && app.ui.backstage
+}
+
 /// Command shortcuts when the canvas isn't focused and no text field is: nothing has the
 /// keyboard, or a button or a pane's title bar does. A focused widget in an open dialog or popup
 /// keeps the keys, so Ctrl+Z on a dialog button can't undo the document behind it.
 pub fn global_shortcuts(app: &mut WordApp, ctx: &egui::Context) {
     // No shortcuts run while a modal dialog is open (#3859); Customize Keyboard records the keys
     // pressed meanwhile.
+    if under_print(app) {
+        return;
+    }
     if app.canvas.focused || ctx.text_edit_focused() || (ctx.egui_wants_keyboard_input() && crate::panes::overlay_open(app, ctx)) || app.modal_open()
     {
         return;
@@ -262,7 +271,7 @@ pub fn global_shortcuts(app: &mut WordApp, ctx: &egui::Context) {
     let window = app.windows.shown();
     for e in events {
         // The rest of the keys were pressed in a window that closed or went to the back.
-        if app.windows.shown() != window {
+        if app.windows.shown() != window || under_print(app) {
             break;
         }
         if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {

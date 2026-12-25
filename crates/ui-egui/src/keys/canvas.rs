@@ -5,7 +5,7 @@ use super::ime::{
 };
 use super::shortcuts::{
     EquationReplacementDrop, dispatch, equation_key, is_context_menu_key, is_modifier_key, is_paste_release, is_paste_special_release,
-    is_shift_delete, paste_release_modifiers,
+    is_shift_delete, paste_release_modifiers, under_print,
 };
 use super::{Key, Modifiers, WordApp, json};
 
@@ -52,8 +52,8 @@ pub fn canvas_events(app: &mut WordApp, ctx: &egui::Context) {
     }
     for e in events.iter().cloned() {
         // A key closed the window (Mod+W) or brought another forward: the frame's other keys
-        // were typed in this one and are dropped.
-        if app.windows.shown() != window {
+        // were typed in this one and are dropped. So are those after the key that opened Print.
+        if app.windows.shown() != window || under_print(app) {
             break;
         }
         if stale_composition(app, &e, &mut batch) {

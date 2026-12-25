@@ -47,6 +47,8 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     if back || (!taken && ui.input(|i| i.key_pressed(egui::Key::Escape))) {
         app.ui.backstage = false;
         app.canvas.want_focus = true;
+        // This frame's other keys were pressed on Print too: none of them reaches the document.
+        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { pressed: true, .. })));
     }
 }
 
@@ -64,7 +66,7 @@ fn options(app: &mut WordApp, ui: &mut Ui) {
         {
             let _ = app.run("file.printMarkup", json!({"value": markup}));
         }
-        ui.checkbox(&mut app.ui.print_backgrounds, "Print the page colour").on_hover_text("A PDF you save always has the page colour.");
+        ui.checkbox(&mut app.ui.print_backgrounds, "Print the page colour").on_hover_text("Also in \"Save these pages as PDF\". Every other PDF always has the page colour.");
         // Updating changes the document (one step to undo), so somebody who may only read or
         // comment is not offered it.
         let may = app.session.why_disabled("references.updateFields").is_none();

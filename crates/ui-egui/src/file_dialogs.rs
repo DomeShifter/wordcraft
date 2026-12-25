@@ -309,7 +309,12 @@ impl WordApp {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
                 let mut params = settings;
                 params["path"] = json!(path);
-                let r = self.run("file.printPdf", params);
+                // The page it was asked on shows the page colour and field choices: the PDF follows them.
+                let r = if cfg!(feature = "print-page-only") {
+                    crate::printing::with_choices(self, |app| app.run("file.printPdf", params))
+                } else {
+                    self.run("file.printPdf", params)
+                };
                 if r.is_ok() {
                     self.status(crate::i18n::fmt(tl!("Exported {path}"), &[("path", &crate::i18n::isolate_path(&path))]));
                 }
