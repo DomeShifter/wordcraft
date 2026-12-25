@@ -90,7 +90,7 @@ fn remove(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -99,6 +99,10 @@ mod tests {
 
     /// Tests that set the process-wide backend take turns.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
+        LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     /// Puts the process back to no backend and no background thread when dropped, even when
     /// the test panicked.
