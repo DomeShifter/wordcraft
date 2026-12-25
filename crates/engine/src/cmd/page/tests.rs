@@ -496,9 +496,11 @@ fn margins_while_suggesting_are_no_tracked_change() {
 #[test]
 fn margins_from_a_text_box_change_its_own_section() {
     let mut s = upright_wide_upright();
-    s.sel = Selection::caret(Pos { story: StoryRef::Body, path: wordcraft_doc::Path::top(1), off: 0 });
+    // The wide section's last block: a break at the start of a paragraph leaves an empty one before it.
+    let block = s.doc.sections()[1].0;
+    s.sel = Selection::caret(Pos { story: StoryRef::Body, path: wordcraft_doc::Path::top(block), off: 0 });
     s.run("insert.textBox", &json!({})).unwrap();
-    let id = s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(1)).unwrap().objects.iter().find_map(|o| o.text_box()).unwrap();
+    let id = s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(block)).unwrap().objects.iter().find_map(|o| o.text_box()).unwrap();
     s.sel = Selection::caret(Pos { story: StoryRef::Part(id), path: wordcraft_doc::Path::top(0), off: 0 });
     let mut want = sections(&s);
     want[1].margin_left = 100.0;
