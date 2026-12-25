@@ -391,6 +391,8 @@ fn outside(text: &str, words: &str, message: &str) -> para::ExternalIssue {
     para::ExternalIssue { start, end: start + words.len(), message: message.into(), suggestions: vec!["the".into()] }
 }
 
+/// Ignored grammar stays ignored in the whole process: each test has words of its own.
+///
 /// The document `text` with the outside checker's `answer` on it, and how many mistakes it has.
 fn answered(text: &str, answer: Vec<para::ExternalIssue>) -> (Session, Findings, usize) {
     para::put_external_grammar(text, answer);
@@ -406,21 +408,21 @@ fn answered(text: &str, answer: Vec<para::ExternalIssue>) -> (Session, Findings,
 fn proofing_two_grammar_findings_on_the_same_words_are_one() {
     let _t = turn();
     para::set_external_grammar(true);
-    let text = "We saw the the house today.";
-    let (mut s, mut f, n) = answered(text, vec![outside(text, "the the", "Said twice (outside, one)")]);
-    assert_eq!((n, go(&mut f, &mut s, true).as_deref()), (1, Some("the the")));
+    let text = "Salt and and pepper here.";
+    let (mut s, mut f, n) = answered(text, vec![outside(text, "and and", "Said twice (outside, one)")]);
+    assert_eq!((n, go(&mut f, &mut s, true).as_deref()), (1, Some("and and")));
     assert!(!finding_at(&s).unwrap().message.contains("outside"), "the built-in one is shown");
     // A suggestion taken: neither is left on the new words.
     let mut t = session(text);
-    select(&mut t, "the the", 0);
-    para::put_external_grammar("We saw the house today.", Vec::new());
-    run(&mut t, "review.applySuggestion", json!({"text": "the"}));
+    select(&mut t, "and and", 0);
+    para::put_external_grammar("Salt and pepper here.", Vec::new());
+    run(&mut t, "review.applySuggestion", json!({"text": "and"}));
     let changed = all(&mut Findings::default(), &t);
     run(&mut s, "review.ignoreOnce", json!({}));
     let ignored = (all(&mut f, &s), go(&mut f, &mut s, true), ignored_count(&s));
     // The same words elsewhere, where both checkers find them again.
-    let other = "Then the the door shut.";
-    let elsewhere = answered(other, vec![outside(other, "the the", "Said twice (outside, one)")]).2;
+    let other = "Up and and down again.";
+    let elsewhere = answered(other, vec![outside(other, "and and", "Said twice (outside, one)")]).2;
     para::set_external_grammar(false);
     assert_eq!(changed, 0);
     assert_eq!(ignored, (0, None, 1), "the outside one does not come up in its place");
@@ -446,9 +448,9 @@ fn proofing_two_outside_findings_on_the_same_words_are_one() {
 fn proofing_ignore_leaves_a_finding_on_other_words_and_of_the_other_kind() {
     let _t = turn();
     para::set_external_grammar(true);
-    let text = "They saw the the house yesterday.";
-    let (mut s, mut f, n) = answered(text, vec![outside(text, "saw the the", "More words (outside)")]);
-    select(&mut s, "the the", 0);
+    let text = "They went to to town yesterday.";
+    let (mut s, mut f, n) = answered(text, vec![outside(text, "went to to", "More words (outside)")]);
+    select(&mut s, "to to", 0);
     run(&mut s, "review.ignoreOnce", json!({}));
     let more = (n, all(&mut f, &s), go(&mut f, &mut s, true));
     // Misspelt and without its capital: the spelling is offered first.
@@ -463,7 +465,7 @@ fn proofing_ignore_leaves_a_finding_on_other_words_and_of_the_other_kind() {
         left.push(all(&mut f, &s));
     }
     para::set_external_grammar(false);
-    assert_eq!(more, (1, 1, Some("saw the the".to_string())));
+    assert_eq!(more, (1, 1, Some("went to to".to_string())));
     assert_eq!((left, kinds), (vec![2, 1, 0], vec![Some(true), Some(false)]));
 }
 
