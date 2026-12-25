@@ -10,8 +10,10 @@ use wordcraft_doc::{Block, Pos, StoryRef};
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
+pub mod apply;
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
+    let mut specs = vec![
         CommandSpec::new("layout.margins", "Margins", "Layout › Page Setup", margins).params(
             r#"{"preset"?: "normal|narrow|moderate|wide|mirrored|office2003", "top"?: pt, "bottom"?: pt, "left"?: pt, "right"?: pt, "gutter"?: pt, "mirror"?: bool}"#,
         ),
@@ -94,7 +96,9 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
         })
         .pure(),
-    ]
+    ];
+    specs.extend(apply::specs());
+    specs
 }
 
 /// Line Numbers: on with a restart mode (`value`), or off (`none`). `start`, `countBy` and
@@ -243,8 +247,27 @@ fn section_of_part(s: &Session, id: u32) -> usize {
 pub fn section_index_of_focus(s: &Session) -> usize {
     match s.sel.focus.story {
         wordcraft_doc::StoryRef::Body => s.doc.section_index_of(s.sel.focus.path.0.first().copied().unwrap_or(0) as usize),
-        wordcraft_doc::StoryRef::Part(id) => section_of_part(s, id),
+        wordcraft_doc::StoryRef::Part(_) => section_of_story(s),
     }
+}
+
+/// The section a header, a note or a text box belongs to; a text box can hang in a header, a note
+/// or another text box (StarDocs 0073: it counted as the first section's).
+fn section_of_story(s: &Session) -> usize {
+    let mut story = s.sel.focus.story;
+    // Nested no deeper than this (hostile documents).
+    for _ in 0..8 {
+        let StoryRef::Part(id) = story else { break };
+        if s.doc.parts.get(&id).is_none_or(|p| p.kind != wordcraft_doc::PartKind::TextBox) {
+            return section_of_part(s, id);
+        }
+        let Some(at) = s.doc.text_box_anchor(id) else { break };
+        if at.story == StoryRef::Body {
+            return s.doc.section_index_of(at.path.0.first().copied().unwrap_or(0) as usize);
+        }
+        story = at.story;
+    }
+    0
 }
 
 pub fn sect(s: &Session) -> SectionProps {
@@ -491,26 +514,33 @@ fn border_sides_mut(b: &mut Borders) -> impl Iterator<Item = &mut Border> {
 
 fn margins(s: &mut Session, v: &Value) -> CmdResult {
     let preset = p::str(v, "preset");
-    let (t, b, l, r) = match preset {
+    // Only the sides given (StarDocs 0073): a ruler drag with everything selected moves one side
+    // of every section and leaves the rest of each as it is.
+    let sides: [Option<f32>; 4] = match preset {
         Some(x) => match MARGIN_PRESETS.iter().find(|(id, _)| *id == x) {
-            Some((_, [t, b, l, r])) => (*t, *b, *l, *r),
+            Some((_, m)) => m.map(Some),
             None => return Err(CmdError::Params(format!("unknown preset `{x}`"))),
         },
-        None => {
-            let c = sect(s);
-            (
-                p::f32(v, "top").unwrap_or(c.margin_top),
-                p::f32(v, "bottom").unwrap_or(c.margin_bottom),
-                p::f32(v, "left").unwrap_or(c.margin_left),
-                p::f32(v, "right").unwrap_or(c.margin_right),
-            )
-        }
+        None => ["top", "bottom", "left", "right"].map(|k| p::f32(v, k)),
     };
     // Negative margins count as zero before the fit check, so one can't offset another.
-    let (t, b, l, r) = (t.max(0.0), b.max(0.0), l.max(0.0), r.max(0.0));
+    let [t, b, l, r] = sides.map(|m| m.map(|m| m.max(0.0)));
     let gutter = p::f32(v, "gutter").map(|g| g.max(0.0));
-    let cur = sect(s);
-    if !margins_fit((cur.page_w, cur.page_h), (t, b, l, r), gutter.unwrap_or(cur.gutter)) {
+    let set = |x: &mut SectionProps| {
+        x.margin_top = t.unwrap_or(x.margin_top);
+        x.margin_bottom = b.unwrap_or(x.margin_bottom);
+        x.margin_left = l.unwrap_or(x.margin_left);
+        x.margin_right = r.unwrap_or(x.margin_right);
+        x.gutter = gutter.unwrap_or(x.gutter);
+    };
+    // Checked for each section before any is written.
+    let ends = selected_section_ends(s);
+    let fits = |x: &SectionProps| {
+        let mut x = x.clone();
+        set(&mut x);
+        margins_fit((x.page_w, x.page_h), (x.margin_top, x.margin_bottom, x.margin_left, x.margin_right), x.gutter)
+    };
+    if !s.doc.sections().iter().filter(|(end, _)| ends.contains(end)).all(|(_, x)| fits(x)) {
         return Err(CmdError::Params("margins leave no room for text".into()));
     }
     // A preset picks mirrored or not, as does `mirror` (Page Setup's Multiple pages); plain numbers
@@ -518,15 +548,7 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(on) = p::bool(v, "mirror").or(preset.map(|k| k == "mirrored")) {
         s.doc.settings.mirror_margins = on;
     }
-    with_sect(s, |x| {
-        x.margin_top = t;
-        x.margin_bottom = b;
-        x.margin_left = l;
-        x.margin_right = r;
-        if let Some(g) = gutter {
-            x.gutter = g;
-        }
-    })
+    with_sect(s, set)
 }
 
 /// Why `layout.size` refuses a page its margins don't fit.
