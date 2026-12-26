@@ -91,8 +91,8 @@ fn at_every_place(suggesting: bool, right: impl Fn(&Document, Session, (usize, u
     for (id, params) in commands() {
         // Behind the strike, before it at the start of the paragraph, and with the struck words selected.
         for (text, gone, sel) in [(TEXT, (5, 9), (9, 9)), ("gone end.", (0, 4), (0, 0)), (TEXT, (5, 9), (5, 9))] {
-            if id == "insert.link" && sel.0 != sel.1 {
-                continue; // That links the words themselves.
+            if matches!(id, "insert.link" | "format.enclose") && sel.0 != sel.1 {
+                continue; // The one links the words themselves, the other takes at most two letters.
             }
             if !suggesting && sel.0 != sel.1 {
                 continue; // Replacing the struck words is a real deletion in Editing.
