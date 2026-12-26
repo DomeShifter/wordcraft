@@ -840,6 +840,9 @@ pub struct WordApp {
     /// the default dark grey. On a colour where white reads better than black the host also sets
     /// [`wordcraft_engine::ViewState::dark_mode`]. Read Mode and a document's own page go before it.
     pub screen_paper: Option<wordcraft_doc::Rgb>,
+    /// How a selection shows on that paper (StarDocs 0076): what is laid over it, and a line round
+    /// all of it where that alone is hard to see. `None` = the theme's.
+    pub screen_selection: Option<(egui::Color32, egui::Stroke)>,
     /// How a host's comment cards show beside the page ([`WordApp::set_comments_beside`]).
     pub(crate) comments_beside: CommentsBeside,
     /// The host draws the Comments pane itself, in its own side panel ([`WordApp::set_comments_hosted`],

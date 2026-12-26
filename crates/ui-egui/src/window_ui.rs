@@ -220,6 +220,7 @@ impl WordApp {
             host_find_stepper: _,
             host_look: _,
             screen_paper: _,
+            screen_selection: _,
             comments_beside: _,
             comments_hosted: _,
             proofing_hosted: _,

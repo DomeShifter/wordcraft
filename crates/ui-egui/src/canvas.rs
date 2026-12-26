@@ -1241,6 +1241,28 @@ fn paint_pages(pass: PagePaint<'_>) -> PagePaintOutput {
     PagePaintOutput { rects, visible_tile_keys, rendered }
 }
 
+/// The line round `rects` taken together: none between two that touch (the lines of a paragraph, the
+/// cells of a table).
+fn outline(rects: &[Rect]) -> Vec<[Pos2; 2]> {
+    let mut out = Vec::new();
+    for (i, r) in rects.iter().enumerate() {
+        let others = || rects.iter().enumerate().filter(move |(k, _)| *k != i).map(|(_, o)| o);
+        for (y, beyond) in [(r.min.y, r.min.y - 1.0), (r.max.y, r.max.y + 1.0)] {
+            let mut open = vec![(r.min.x, r.max.x)];
+            for o in others().filter(|o| o.y_range().contains(beyond)) {
+                open = open.iter().flat_map(|&(a, b)| [(a, b.min(o.min.x)), (a.max(o.max.x), b)]).filter(|(a, b)| b > a).collect();
+            }
+            out.extend(open.into_iter().map(|(a, b)| [pos2(a, y), pos2(b, y)]));
+        }
+        for (x, beyond) in [(r.min.x, r.min.x - 1.0), (r.max.x, r.max.x + 1.0)] {
+            if !others().any(|o| o.contains(pos2(beyond, r.center().y))) {
+                out.push([pos2(x, r.min.y), pos2(x, r.max.y)]);
+            }
+        }
+    }
+    out
+}
+
 fn paint_read_aloud_highlight(
     app: &mut WordApp,
     painter: &egui::Painter,
@@ -1762,15 +1784,22 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             app.session.find.results.get(app.session.find.current).is_some_and(|m| m.0 == a && m.1 == b)
         };
         let visible_clip = ui.clip_rect();
+        let (wash, edge) = app.screen_selection.unwrap_or((t.selection, egui::Stroke::NONE));
         let mut screen_rects: Vec<Rect> = Vec::with_capacity(selected.len());
         for (pi, r) in selected {
             if let Some(pr) = rects.get(pi) {
                 let scale = layout.pages.get(pi).map_or(geo.scale, |page| page_screen_scale(*pr, page, geo.scale));
                 let sr = Rect::from_min_size(pos2(pr.min.x + r.x * scale, pr.min.y + r.y * scale), vec2(r.w * scale, r.h * scale));
                 if !sel_is_current_match {
-                    painter.rect_filled(sr, 0.0, t.selection);
+                    painter.rect_filled(sr, 0.0, wash);
                 }
                 screen_rects.push(sr);
+            }
+        }
+        if edge.width > 0.0 && !sel_is_current_match {
+            let shown: Vec<Rect> = screen_rects.iter().copied().filter(|r| r.intersects(visible_clip)).collect();
+            for line in outline(&shown) {
+                painter.line_segment(line, edge);
             }
         }
         // Anchor only to visible selection geometry. A selection can span pages, and its

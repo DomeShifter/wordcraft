@@ -729,7 +729,7 @@ fn quick_access_toolbar_is_a_ui_command_and_survives_a_restart() {
     assert_eq!(c.run("ui.quickAccessToolbar", json!({"value": false})).unwrap()["quickAccessToolbar"], false, "works without a document");
 }
 
-fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
+pub(crate) fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
     egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
         |ui, app: &mut WordApp| {
             let ctx = ui.ctx().clone();

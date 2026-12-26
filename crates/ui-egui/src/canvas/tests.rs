@@ -469,6 +469,44 @@ fn a_hosts_paper_is_on_the_screen_only() {
     assert_eq!(view_key(&a, false, None, true), keys[0]);
 }
 
+/// StarDocs 0076: a host's selection colours go over the selected lines, with one line round all of
+/// them; without them the theme's wash is there as ever, with no line.
+#[test]
+fn a_hosts_selection_colours_are_on_the_page() {
+    use egui::{Color32, Shape, Stroke};
+    let text = "one two three four five six seven eight nine ten ".repeat(6);
+    let mut h = crate::tests::harness(WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text(&text)), Default::default()));
+    h.state_mut().run("select.all", json!({})).unwrap();
+    let (wash, edge) = (Color32::from_rgba_unmultiplied(9, 80, 20, 0x40), Stroke::new(1.0, Color32::from_rgb(3, 200, 4)));
+    let theme = crate::theme::Tokens::get(&h.ctx).selection;
+    let mut drawn = |own: Option<(Color32, Stroke)>| {
+        h.state_mut().screen_selection = own;
+        h.step();
+        h.step();
+        let fills = |want: Color32| h.output().shapes.iter().filter(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == want)).count();
+        let lines = h.output().shapes.iter().filter(|s| matches!(&s.shape, Shape::LineSegment { stroke, .. } if *stroke == edge)).count();
+        (fills(wash), fills(theme), lines)
+    };
+    let (own, usual, lines) = drawn(Some((wash, edge)));
+    assert!(own >= 3 && usual == 0, "each line: {own}, {usual}");
+    assert!(lines >= 4 && lines < own * 4, "none between the lines: {lines} for {own}");
+    assert_eq!(drawn(Some((wash, Stroke::NONE))), (own, 0, 0));
+    assert_eq!(drawn(None), (0, own, 0));
+}
+
+#[test]
+fn the_line_round_a_selection_leaves_out_where_its_parts_touch() {
+    let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+    assert_eq!(outline(&[r(0.0, 0.0, 50.0, 10.0)]).len(), 4);
+    // From the middle of one line to the middle of the next.
+    let two = outline(&[r(20.0, 0.0, 50.0, 10.0), r(0.0, 10.0, 30.0, 20.0)]);
+    assert!(two.contains(&[pos2(30.0, 10.0), pos2(50.0, 10.0)]) && two.contains(&[pos2(0.0, 10.0), pos2(20.0, 10.0)]), "{two:?}");
+    assert_eq!(two.len(), 8);
+    // Four cells of a table: the outside only.
+    let cells = outline(&[r(0.0, 0.0, 10.0, 10.0), r(10.0, 0.0, 20.0, 10.0), r(0.0, 10.0, 10.0, 20.0), r(10.0, 10.0, 20.0, 20.0)]);
+    assert!(cells.len() == 8 && cells.iter().flatten().all(|p| p.x == 0.0 || p.x == 20.0 || p.y == 0.0 || p.y == 20.0), "{cells:?}");
+}
+
 /// #299: the caret's colour is worked out only when the caret is drawn: with text selected
 /// there is no caret, so the page's draw list isn't built for it.
 #[test]
