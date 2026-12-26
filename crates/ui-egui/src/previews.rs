@@ -8,6 +8,7 @@ use egui::{Rect, Response, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, Document, Paragraph, Table, para_block};
+use wordcraft_render::PageLook;
 
 use crate::WordApp;
 use crate::theme::{Tokens, regular};
@@ -475,7 +476,7 @@ pub fn font_sample(
     mark: Option<wordcraft_doc::props::VertAlign>,
     (w, h, ppp): (f32, f32, f32),
     paper: wordcraft_doc::Rgb,
-    dark: bool,
+    look: PageLook,
 ) -> Option<egui::ColorImage> {
     let mut p = Paragraph::with_text(text, props.clone());
     if let Some(v) = mark {
@@ -489,18 +490,22 @@ pub fn font_sample(
     snippet_blocks(
         &Document::new(),
         vec![Block::Para(p)],
-        SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin: 2.0, paper: Some(paper), dark },
+        SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin: 2.0, paper: Some(paper), look },
     )
 }
 
 /// Lay out `para` (with `base`'s styles) in a `w`×`h` pt box and rasterise it.
 pub fn snippet(base: &Document, para: Paragraph, w: f32, h: f32, ppp: f32, margin: f32) -> Option<egui::ColorImage> {
-    snippet_blocks(base, vec![Block::Para(para)], SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin, paper: None, dark: false })
+    snippet_blocks(
+        base,
+        vec![Block::Para(para)],
+        SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin, paper: None, look: PageLook::Stored },
+    )
 }
 
-/// [`snippet`] on the dark page of View › Switch Modes when `dark` (the Styles gallery, #663).
-pub fn style_snippet(base: &Document, para: Paragraph, w: f32, h: f32, ppp: f32, margin: f32, dark: bool) -> Option<egui::ColorImage> {
-    snippet_blocks(base, vec![Block::Para(para)], SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin, paper: None, dark })
+/// [`snippet`] drawn as the pages are: dark or on a coloured paper (the Styles gallery, #663).
+pub fn style_snippet(base: &Document, para: Paragraph, w: f32, h: f32, ppp: f32, margin: f32, look: PageLook) -> Option<egui::ColorImage> {
+    snippet_blocks(base, vec![Block::Para(para)], SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin, paper: None, look })
 }
 
 /// How a gallery draws a page preview: as rendered on a light interface or on Switch Modes' dark
@@ -515,11 +520,11 @@ struct SnippetOptions {
     pixels_per_point: f32,
     margin: f32,
     paper: Option<wordcraft_doc::Rgb>,
-    dark: bool,
+    look: PageLook,
 }
 
 fn snippet_blocks(base: &Document, blocks: Vec<Block>, options: SnippetOptions) -> Option<egui::ColorImage> {
-    let SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin, paper, dark } = options;
+    let SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin, paper, look } = options;
     let mut d = Document::new();
     d.styles = base.styles.clone();
     d.numbering = base.numbering.clone();
@@ -536,7 +541,7 @@ fn snippet_blocks(base: &Document, blocks: Vec<Block>, options: SnippetOptions) 
     if let Some(p) = paper {
         opts.paper = p;
     }
-    opts.dark = dark;
+    opts.set_page(look);
     let img = wordcraft_render::render_area(&d, page, wordcraft_geom::Rect::new(0.0, 0.0, w + 2.0 * margin, h + margin), ppp, &opts);
     let px = img.to_straight();
     Some(egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &px))
@@ -581,7 +586,11 @@ pub fn style_preview(app: &mut WordApp, ui: &mut Ui, id: &str, ty: &str, size: e
                 Block::Para(p)
             }
         };
-        snippet_blocks(doc, vec![block], SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin: 4.0, paper: None, dark: false })
+        snippet_blocks(
+            doc,
+            vec![block],
+            SnippetOptions { width: w, height: h, pixels_per_point: ppp, margin: 4.0, paper: None, look: PageLook::Stored },
+        )
     });
     if let Some(hd) = tex {
         let sz = hd.size_vec2() / ppp;
@@ -628,8 +637,8 @@ pub fn style_gallery(app: &mut WordApp, ui: &mut Ui, state: &Value) {
             ui.painter().rect_filled(r, 3.0, t.hover);
         }
         let lang = crate::i18n::current().code();
-        let dark_page = crate::canvas::dark_page(app);
-        let key = format!("style:{id}:{skey}:{ppp}:{lang}:{dark_page}");
+        let look = crate::canvas::page_look(app);
+        let key = format!("style:{id}:{skey}:{ppp}:{lang}:{look:?}");
         let doc = &app.session.doc;
         let tex = app.previews.get_or(ui.ctx(), &key, || {
             // Sample letters in the interface's script (`АаБбВвГг` in Russian).
@@ -641,13 +650,13 @@ pub fn style_gallery(app: &mut WordApp, ui: &mut Ui, state: &Value) {
             p.props.indent_left = Some(if first.is_finite() { (-first).max(0.0) } else { 0.0 });
             p.props.borders = None;
             p.props.shading = None;
-            style_snippet(doc, p, 220.0, 30.0, ppp, 1.0, dark_page)
+            style_snippet(doc, p, 220.0, 30.0, ppp, 1.0, look)
         });
         if let Some(h) = tex {
             let sz = h.size_vec2() / ppp;
             let ir = Rect::from_min_size(pos2(r.min.x + 3.0, r.min.y + 4.0), sz.min(vec2(68.0, 32.0)));
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2((ir.width() / sz.x).min(1.0), (ir.height() / sz.y).min(1.0)));
-            ui.painter().with_clip_rect(r).image(h.id(), ir, uv, preview_tint(&t, dark_page));
+            ui.painter().with_clip_rect(r).image(h.id(), ir, uv, preview_tint(&t, matches!(look, PageLook::Dark(_))));
         }
         let mut job = egui::text::LayoutJob::single_section(name.clone(), egui::TextFormat::simple(regular(10.5), t.text));
         job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 6.0);
@@ -723,7 +732,7 @@ pub fn style_set_gallery(app: &mut WordApp, ui: &mut Ui) {
             snippet_blocks(
                 &s.doc,
                 blocks,
-                SnippetOptions { width: 120.0, height: 110.0, pixels_per_point: ppp * 0.42, margin: 6.0, paper: None, dark: false },
+                SnippetOptions { width: 120.0, height: 110.0, pixels_per_point: ppp * 0.42, margin: 6.0, paper: None, look: PageLook::Stored },
             )
         });
         if let Some(h) = tex {
@@ -762,7 +771,7 @@ pub fn table_style_tile(ui: &mut Ui, app: &mut WordApp, style: &str) -> Response
         snippet_blocks(
             doc,
             vec![Block::Table(tb), Block::Para(Paragraph::new())],
-            SnippetOptions { width: 104.0, height: 70.0, pixels_per_point: ppp * 0.48, margin: 4.0, paper: None, dark: false },
+            SnippetOptions { width: 104.0, height: 70.0, pixels_per_point: ppp * 0.48, margin: 4.0, paper: None, look: PageLook::Stored },
         )
     });
     if let Some(h) = tex {

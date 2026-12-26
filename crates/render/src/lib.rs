@@ -25,8 +25,8 @@ use media::{draw_page_picture, draw_vector, lock, pixmap_for, premul_pixmap, vec
 
 mod color_glyph;
 mod dark;
-pub use dark::has_own_page;
 use dark::{Back, Behind};
+pub use dark::{PageLook, has_own_page};
 pub mod icon_lib;
 
 /// Worker threads for rasterising (0 on the web, where there are no threads).
@@ -174,14 +174,18 @@ pub struct RenderOptions {
     /// Dark page (View › Switch Modes): every colour but pictures has its lightness inverted, so
     /// white paper turns black and black text white while hues stay the same. Screen only.
     pub dark: bool,
-    /// The grey that black becomes on a dark page (white paper turns this, not pure black).
-    pub dark_paper: u8,
+    /// The paper of a dark page, a colour on which white reads better than black: white turns
+    /// this, not pure black.
+    pub dark_paper: Rgb,
+    /// A light screen paper that a host chose (StarDocs 0075), over white paper: everything keeps
+    /// its stored colour, and text that is hard to read on this paper is moved until it isn't.
+    pub light_paper: Option<Rgb>,
     /// Read Mode's Page Color: paper drawn instead of the document's page color and page
     /// picture. `None` shows the document's page background. Screen only.
     pub read_paper: Option<Rgb>,
 }
 
-/// Default grey for a dark page's paper.
+/// Default grey for a dark page's paper (every channel).
 pub const DARK_PAPER: u8 = 0x33;
 
 /// Read Mode's Sepia paper: Word's RGB (112, 66, 20) at 80% transparency over white.
@@ -189,15 +193,19 @@ pub const SEPIA_PAPER: Rgb = Rgb(0xE2, 0xD9, 0xD0);
 
 impl RenderOptions {
     /// The on-screen color of the paper under `doc`'s pages: [`RenderOptions::read_paper`],
-    /// else the document's page color, else [`RenderOptions::paper`].
+    /// else the document's page color, else [`RenderOptions::paper`]. A host's
+    /// [`RenderOptions::light_paper`] goes before all of them.
     pub fn paper_of(&self, doc: &Document) -> Rgb {
+        if let Some(p) = self.light_paper {
+            return p;
+        }
         self.ink(self.read_paper.or(doc.settings.page_color).unwrap_or(self.paper))
     }
 
     /// The on-screen color of paper with no page color: [`RenderOptions::read_paper`], else
-    /// [`RenderOptions::paper`]. White Read Mode paper on a dark page is the dark paper grey.
+    /// [`RenderOptions::paper`]. White Read Mode paper on a dark page is the dark paper.
     pub fn blank_paper(&self) -> Rgb {
-        self.ink(self.read_paper.unwrap_or(self.paper))
+        self.light_paper.unwrap_or_else(|| self.ink(self.read_paper.unwrap_or(self.paper)))
     }
 
     /// The on-screen colour for a document colour (see [`RenderOptions::dark`]).
@@ -205,11 +213,11 @@ impl RenderOptions {
         if !self.dark {
             return c;
         }
-        // Invert, then lift the blacks to the paper grey so the page isn't a black hole.
+        // Invert, then lift the blacks to the paper so the page isn't a black hole.
         let Rgb(r, g, b) = invert_lightness(c);
-        let p = self.dark_paper as u32;
-        let lift = |v: u8| (p + v as u32 * (255 - p) / 255).min(255) as u8;
-        Rgb(lift(r), lift(g), lift(b))
+        let paper = self.dark_paper;
+        let lift = |v: u8, p: u8| (u32::from(p) + u32::from(v) * (255 - u32::from(p)) / 255).min(255) as u8;
+        Rgb(lift(r, paper.0), lift(g, paper.1), lift(b, paper.2))
     }
 
     /// The on-screen colour for a text background (highlight, character shading). A dark page
@@ -228,14 +236,13 @@ impl RenderOptions {
     /// page: the first of its turned colour, its own colour, and the turned colour moved towards
     /// white or black that is readable there (see [`RenderOptions::ink_over`]).
     pub fn ink_text(&self, c: Rgb, bg: Option<Rgb>) -> Rgb {
-        let stored = bg.unwrap_or(Rgb::WHITE);
-        self.ink_over(c, Back::Colour { stored, screen: self.ink_fill(stored) })
+        let screen = bg.map_or_else(|| self.blank_paper(), |bg| self.ink_fill(bg));
+        self.ink_over(c, Back::Colour { stored: bg.unwrap_or(Rgb::WHITE), screen })
     }
 }
 
-// The dim assumes the default dark paper grey (`DARK_PAPER`; the app never sets another
-// `dark_paper`): the backgrounds stay close to it and under #4A4A4A, so white text on them
-// reaches 4.5:1. Revisit both if the paper grey becomes configurable.
+// The dim is the same on every dark paper: the backgrounds stay under #4A4A4A, so white text on
+// them reaches 4.5:1 whatever the paper is.
 /// Darkest channel of a text background on a dark page ([`RenderOptions::ink_bg`]).
 const DARK_TEXT_BG_FLOOR: u8 = 0x10;
 /// How far a full channel lifts a dark page's text background above the floor.
@@ -270,7 +277,8 @@ impl Default for RenderOptions {
             text_darkening: false,
             hinting: false,
             dark: false,
-            dark_paper: DARK_PAPER,
+            dark_paper: Rgb(DARK_PAPER, DARK_PAPER, DARK_PAPER),
+            light_paper: None,
             read_paper: None,
         }
     }
@@ -615,9 +623,9 @@ impl<'a> Frame<'_, 'a> {
         Frame { view: self.view * m, visible, to_page: Some(self.to_page.map_or(m, |t| t * m)), ..*self }
     }
 
-    /// Notes a fill or picture for the text drawn after it (dark pages only).
+    /// Notes a fill or picture for the text drawn after it (not on a page drawn as stored).
     fn note(&self, it: &'a Draw) {
-        if self.opts.dark {
+        if self.opts.recolours() {
             self.behind.borrow_mut().note(self.to_page.map(|m| m.inverse()), self.clip, it);
         }
     }
@@ -635,7 +643,7 @@ impl<'a> Frame<'_, 'a> {
 
     /// The on-screen colour of text or of a line stored as `c` at (`x`, `y`).
     fn text(&self, c: Rgb, text_bg: Option<Rgb>, x: f64, y: f64) -> Rgb {
-        if self.opts.dark { self.opts.ink_over(c, self.back(text_bg, x, y)) } else { c }
+        if self.opts.recolours() { self.opts.ink_over(c, self.back(text_bg, x, y)) } else { c }
     }
 }
 
@@ -687,11 +695,11 @@ fn draw<'a>(ctx: &mut RenderContext, fr: &Frame<'_, 'a>, it: &'a Draw) {
         Draw::Clip { rect, items } => {
             let r = kurbo_rect(rect);
             let shown = r.is_finite() && r.overlaps(*fr.visible);
-            // On a dark page what is out of sight may still lie behind something in sight.
-            if !shown && (!fr.opts.dark || !r.is_finite()) {
+            // What is out of sight may still lie behind something in sight.
+            if !shown && (!fr.opts.recolours() || !r.is_finite()) {
                 return;
             }
-            let clip = fr.opts.dark.then(|| fr.behind.borrow_mut().clip(fr.to_page.map(|m| m.inverse()), *rect, fr.clip));
+            let clip = fr.opts.recolours().then(|| fr.behind.borrow_mut().clip(fr.to_page.map(|m| m.inverse()), *rect, fr.clip));
             ctx.set_transform(fr.view);
             ctx.push_clip_layer(&r.to_path(0.1));
             let local = r.intersect(*fr.visible);
@@ -796,7 +804,7 @@ fn draw_glyphs(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let inked = |(_, x, y): &(u32, f32, f32)| fr.text(*c, *text_bg, f64::from(*x + *size * 0.2), f64::from(*y - *size * 0.3));
     let mut paint = *c;
     let mut varied = false;
-    if opts.dark {
+    if opts.recolours() {
         if !glyphs.iter().any(|(_, x, y)| near(f64::from(*x), f64::from(*y))) {
             return;
         }
@@ -1014,7 +1022,7 @@ fn draw_art(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         return;
     }
     ctx.set_transform(fr.view);
-    let back = if fr.opts.dark { fr.back(*text_bg, b.center().x, b.center().y) } else { Back::Picture };
+    let back = if fr.opts.recolours() { fr.back(*text_bg, b.center().x, b.center().y) } else { Back::Picture };
     for l in wordcraft_layout::wordart::art_layers(path, fx, *c, *alpha) {
         // The letters read against their highlight like plain text (#1252); shadows don't.
         let ink = |c: Rgb| if l.letters { fr.opts.ink_over(c, back) } else { fr.opts.ink(c) };

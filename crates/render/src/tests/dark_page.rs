@@ -146,6 +146,79 @@ fn every_text_colour_reads_on_every_fill() {
     }
 }
 
+/// The papers of StarDocs' menu and a few that are just dark or just light enough.
+const DARK_PAPERS: [Rgb; 6] = [Rgb::BLACK, Rgb(0x14, 0x21, 0x3D), Rgb(0x2B, 0x26, 0x22), Rgb(0x75, 0x75, 0x75), Rgb(0xD0, 0, 0), Rgb(0, 0, 0xFF)];
+const LIGHT_PAPERS: [Rgb; 6] =
+    [Rgb(0xFA, 0xF0, 0xDC), Rgb(0xCC, 0xE8, 0xCF), Rgb(0xE8, 0xEA, 0xED), Rgb(0x77, 0x77, 0x77), Rgb(0xFF, 0x66, 0), Rgb(0, 0xFF, 0)];
+
+fn on(look: PageLook) -> RenderOptions {
+    let mut o = RenderOptions::default();
+    o.set_page(look);
+    o
+}
+
+/// 0075: the same on every paper: on the page itself, in a cell and on a shape.
+#[test]
+fn every_text_colour_reads_on_every_paper() {
+    let looks = DARK_PAPERS.map(PageLook::Dark).into_iter().chain(LIGHT_PAPERS.map(PageLook::Light));
+    for look in looks {
+        let o = on(look);
+        for c in palette() {
+            let (got, target) = (o.ink_text(c, None), contrast(c, Rgb::WHITE).min(4.5));
+            let k = contrast(got, o.blank_paper());
+            assert!(k + 0.01 >= target, "{c:?} on the page, {look:?}: {got:?} has {k:.2}, wanted {target:.2}");
+            for bg in palette() {
+                let target = contrast(c, bg).min(4.5);
+                for screen in [o.ink_fill(bg), o.ink(bg)] {
+                    let k = contrast(o.ink_over(c, Back::Colour { stored: bg, screen }), screen);
+                    assert!(k + 0.01 >= target, "{c:?} on {bg:?}, {look:?}: {k:.2}, wanted {target:.2}");
+                }
+            }
+        }
+    }
+}
+
+/// 0075: a dark paper is the page and what was white; a light one is the page only.
+#[test]
+fn a_page_on_a_chosen_paper() {
+    let mut d = everything();
+    let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+    let corner = |d: &Document, look: PageLook| rgb(render_page(d, &l.pages[0], 1.0, &on(look)).pixel(5, 5));
+    for (look, p) in DARK_PAPERS.map(|p| (PageLook::Dark(p), p)).into_iter().chain(LIGHT_PAPERS.map(|p| (PageLook::Light(p), p))) {
+        assert_eq!(corner(&d, look), p);
+        assert_eq!(background_at(&d, &l.pages[0], &on(look), 5.0, 5.0), p, "the caret's");
+        let img = render_page(&d, &l.pages[0], 1.0, &on(look));
+        assert_eq!(rgb(img.pixel(70, 305)), rgb(shot(&d, 1.0, false).pixel(70, 305)), "{look:?}: the photo keeps its colours");
+    }
+    let (midnight, cream) = (on(PageLook::Dark(DARK_PAPERS[1])), on(PageLook::Light(LIGHT_PAPERS[0])));
+    assert_eq!(midnight.ink_fill(Rgb::WHITE), DARK_PAPERS[1]);
+    for c in palette() {
+        assert_eq!((cream.ink_fill(c), cream.ink(c)), (c, c), "fills keep their colours on a light paper");
+    }
+    assert_eq!(cream.ink_text(Rgb::BLACK, None), Rgb::BLACK);
+    assert_eq!(cream.ink_text(Rgb(0xC0, 0, 0), None), Rgb(0xC0, 0, 0), "what reads stays as stored");
+    // White as a page colour is no colour of its own.
+    d.settings.page_color = Some(Rgb::WHITE);
+    assert_eq!((corner(&d, PageLook::Dark(DARK_PAPERS[1])), corner(&d, PageLook::Light(LIGHT_PAPERS[0]))), (DARK_PAPERS[1], LIGHT_PAPERS[0]));
+}
+
+/// 0075: pale letters are made to read on a light paper; in a dark cell they stay.
+#[test]
+fn letters_on_a_light_paper() {
+    let grey = Rgb(0x74, 0x74, 0x74); // 4.6 on white, 3.7 on soft green
+    let mut d = Document::from_text("x");
+    d.body = vec![para_block(text("WWWWWW", Some(grey))), cells(&[(NAVY, text("WWWWWW", Some(Rgb::WHITE)))])];
+    let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+    let o = on(PageLook::Light(LIGHT_PAPERS[1]));
+    let img = render_page(&d, &l.pages[0], 2.0, &o);
+    let whole = (0, 0, img.width, img.height);
+    let ink = o.ink_text(grey, None);
+    assert!(contrast(ink, LIGHT_PAPERS[1]) >= 4.5 && ink != grey);
+    assert!(count(&img, whole, ink) > 100, "the letters are drawn in {ink:?}");
+    assert_eq!(count(&img, whole, grey), 0);
+    assert!(count(&img, whole, Rgb::WHITE) > 100, "white letters in the navy cell");
+}
+
 /// The examples of the design.
 #[test]
 fn known_colours_on_a_dark_page() {
@@ -253,9 +326,18 @@ fn an_equations_bar_is_drawn_like_its_letters() {
 /// The page drawn in tiles is the page drawn whole.
 #[test]
 fn tiles_match_the_whole_dark_page() {
+    tiles_match(PageLook::Dark(Rgb(DARK_PAPER, DARK_PAPER, DARK_PAPER)));
+}
+
+#[test]
+fn tiles_match_the_whole_page_on_a_light_paper() {
+    tiles_match(PageLook::Light(LIGHT_PAPERS[1]));
+}
+
+fn tiles_match(look: PageLook) {
     let d = everything();
     let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
-    let opts = RenderOptions { dark: true, ..Default::default() };
+    let opts = on(look);
     let whole = render_page(&d, &l.pages[0], 1.0, &opts);
     let (tw, th) = (102, 99);
     for (tx, ty) in (0..6).flat_map(|x| (0..8).map(move |y| (x * tw, y * th))) {

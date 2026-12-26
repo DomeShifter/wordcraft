@@ -437,6 +437,38 @@ fn drawing_over_the_pages_follows_the_read_mode_page_color() {
     assert_eq!(blank(&a), Rgb::WHITE, "the paper under the raster, not the page color");
 }
 
+/// StarDocs 0075: a host's paper, dark or light, is on the page, under it and in the page's cache
+/// key; Read Mode, a page colour of the document's own and every export go without it.
+#[test]
+fn a_hosts_paper_is_on_the_screen_only() {
+    use wordcraft_doc::props::Rgb;
+    use wordcraft_render::PageLook;
+    let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Hello WordCraft")), Default::default());
+    let layout = a.session.layout();
+    let print = |a: &WordApp| wordcraft_render::render_page(&a.session.doc, &layout.pages[0], 0.1, &Default::default()).pixels;
+    let (before, mut keys) = (print(&a), vec![view_key(&a, false, None, true)]);
+    let papers = [(true, Rgb(0x14, 0x21, 0x3D)), (true, Rgb::BLACK), (false, Rgb(0xFA, 0xF0, 0xDC)), (false, Rgb(0xCC, 0xE8, 0xCF))];
+    for (dark, p) in papers {
+        (a.screen_paper, a.session.view.dark_mode) = (Some(p), dark);
+        let o = page_render_options(&a, false);
+        assert_eq!((o.dark, o.paper_of(&a.session.doc), o.blank_paper()), (dark, p, p));
+        assert_eq!(page_look(&a), if dark { PageLook::Dark(p) } else { PageLook::Light(p) });
+        let key = view_key(&a, false, None, true);
+        assert!(!keys.contains(&key), "{p:?} is drawn anew");
+        keys.push(key);
+        assert_eq!(print(&a), before, "{p:?} isn't printed");
+        a.run("view.readMode", json!({})).unwrap();
+        assert_eq!(page_render_options(&a, false).blank_paper(), Rgb::WHITE, "Read Mode has its own papers");
+        a.run("view.printLayout", json!({})).unwrap();
+        a.run("design.pageColor", json!({"color": "#102040"})).unwrap();
+        assert_eq!(page_look(&a), PageLook::Stored);
+        assert_eq!(page_render_options(&a, false).paper_of(&a.session.doc), Rgb(0x10, 0x20, 0x40), "its own colour");
+        a.run("design.pageColor", json!({"color": "none"})).unwrap();
+    }
+    (a.screen_paper, a.session.view.dark_mode) = (None, false);
+    assert_eq!(view_key(&a, false, None, true), keys[0]);
+}
+
 /// #299: the caret's colour is worked out only when the caret is drawn: with text selected
 /// there is no caret, so the page's draw list isn't built for it.
 #[test]

@@ -1,5 +1,6 @@
-//! The colours of a dark page (StarDocs 0074): fills stay dark, and every text is readable on what
-//! is really behind it. A light page passes through here unchanged.
+//! The colours of a dark page (StarDocs 0074) and of a coloured screen paper (0075): fills stay
+//! dark on a dark page, and every text is readable on what is really behind it. A page drawn as
+//! stored passes through here unchanged.
 use super::{Affine, Arc, Document, Draw, HashMap, Mutex, Pixmap, RenderOptions, Rgb, ShapeKind, contrast, kurbo, media, shape_path};
 
 /// The contrast dark-page text gets at least, unless the author's own colours had less (WCAG AA).
@@ -17,6 +18,18 @@ pub fn has_own_page(doc: &Document) -> bool {
     doc.settings.page_picture.is_some() || doc.settings.page_color.is_some_and(|c| c != Rgb::WHITE)
 }
 
+/// How the pages are drawn on this screen (StarDocs 0075).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PageLook {
+    /// As the document stores them.
+    #[default]
+    Stored,
+    /// On this dark paper, the colours turned.
+    Dark(Rgb),
+    /// On this light paper, the colours as stored.
+    Light(Rgb),
+}
+
 /// What lies behind a point: the stored colour there and the one on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Back {
@@ -29,6 +42,22 @@ pub(crate) enum Back {
 }
 
 impl RenderOptions {
+    /// Draws the page by `look`.
+    pub fn set_page(&mut self, look: PageLook) {
+        self.dark = matches!(look, PageLook::Dark(_));
+        self.light_paper = None;
+        match look {
+            PageLook::Stored => {}
+            PageLook::Dark(p) => self.dark_paper = p,
+            PageLook::Light(p) => self.light_paper = Some(p),
+        }
+    }
+
+    /// Whether text takes its colour from what is behind it, so that this has to be kept.
+    pub(crate) fn recolours(&self) -> bool {
+        self.dark || self.light_paper.is_some()
+    }
+
     /// The on-screen colour of a fill (a cell, a paragraph, a highlight, commented text). On a dark
     /// page: the darker of its own and its turned colour, dimmed when white text can't be read on it.
     pub fn ink_fill(&self, c: Rgb) -> Rgb {
@@ -40,9 +69,10 @@ impl RenderOptions {
         if contrast(Rgb::WHITE, darker) >= READABLE { darker } else { self.ink_bg(c) }
     }
 
-    /// The on-screen colour of text (its underline, an equation) stored as `c`, over `back`.
+    /// The on-screen colour of text (its underline, an equation) stored as `c`, over `back`. On a
+    /// light paper nothing is turned, so the stored colour is the first one tried.
     pub(crate) fn ink_over(&self, c: Rgb, back: Back) -> Rgb {
-        if !self.dark {
+        if !self.recolours() {
             return c;
         }
         let Back::Colour { stored, screen } = back else { return c };
@@ -79,8 +109,8 @@ struct Clip {
     outer: Option<usize>,
 }
 
-/// The fills and pictures drawn so far on a dark page, in drawing order. Nothing is kept for a
-/// light page. They are noted whether or not the tile being drawn shows them, so that a page drawn
+/// The fills and pictures drawn so far on a page, in drawing order. Nothing is kept for one drawn
+/// as stored. They are noted whether or not the tile being drawn shows them, so that a page drawn
 /// in tiles comes out as the whole one.
 #[derive(Default)]
 pub(crate) struct Behind<'a> {
@@ -149,9 +179,9 @@ impl<'a> Behind<'a> {
                 break;
             }
         }
-        // Only a page without its own colour is dark, so the paper was stored as white.
+        // Only a page without its own colour comes here, so the paper was stored as white.
         let stored = opts.read_paper.unwrap_or(opts.paper);
-        let (mut s, mut o) = (stored, opts.ink(stored));
+        let (mut s, mut o) = (stored, opts.blank_paper());
         for (stored, screen, a) in through.iter().rev() {
             s = blend(s, *stored, *a);
             o = blend(o, *screen, *a);

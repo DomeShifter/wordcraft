@@ -64,10 +64,9 @@ pub(super) fn font_sample_box(
     hidden: bool,
 ) {
     use wordcraft_doc::props::VertAlign;
-    let dark = crate::canvas::dark_page(app);
+    let look = crate::canvas::page_look(app);
     let mut render_options = crate::canvas::screen_render_options();
-    render_options.dark = dark;
-    render_options.dark_paper = wordcraft_render::DARK_PAPER;
+    render_options.set_page(look);
     let display_paper = render_options.paper_of(&app.session.doc);
     let mark = if sup {
         Some(VertAlign::Superscript)
@@ -80,8 +79,8 @@ pub(super) fn font_sample_box(
     let (w, h) = (SAMPLE_WIDTH, 56.0);
     let ppp = ui.ctx().pixels_per_point();
     let text = tl!("AaBbYyZz");
-    let key = format!("fontsample:{text}:{props:?}:{mark:?}:{paper:?}:{display_paper:?}:{dark}:{w}:{ppp}");
-    let tex = app.previews.get_or(ui.ctx(), &key, || crate::previews::font_sample(text, props, mark, (w, h, ppp), paper, dark));
+    let key = format!("fontsample:{text}:{props:?}:{mark:?}:{paper:?}:{display_paper:?}:{look:?}:{w}:{ppp}");
+    let tex = app.previews.get_or(ui.ctx(), &key, || crate::previews::font_sample(text, props, mark, (w, h, ppp), paper, look));
     let (r, _) = ui.allocate_exact_size(vec2(w + 4.0, h + 2.0), egui::Sense::hover());
     let t = crate::theme::Tokens::get(ui.ctx());
     let page = crate::theme::c32(display_paper);

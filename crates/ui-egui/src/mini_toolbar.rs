@@ -456,12 +456,12 @@ pub(crate) fn highlight_menu(ui: &mut egui::Ui, app: &mut WordApp) {
     for_everyone_else(ui, app);
 }
 
-/// The end of the font colour and highlight menus while the page is drawn dark: the selected text in
+/// The end of the font colour and highlight menus while the page is drawn dark or on a coloured paper: the selected text in
 /// its stored colours on white, as everybody else and a print have it. Nothing while the page is
 /// drawn as stored, or when the selection has more than one colour.
 pub fn for_everyone_else(ui: &mut egui::Ui, app: &mut WordApp) {
     use wordcraft_doc::Rgb;
-    if !crate::canvas::dark_page(app) {
+    if crate::canvas::page_look(app) == wordcraft_render::PageLook::Stored {
         return;
     }
     let state = app.run("format.state", json!({})).unwrap_or_default();

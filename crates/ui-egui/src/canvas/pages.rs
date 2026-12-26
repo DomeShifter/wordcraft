@@ -9,7 +9,7 @@ pub(super) fn view_key(app: &WordApp, dim_body: bool, hidden: Option<&Pos>, hint
     // A page drawn unhinted mid-zoom must not pass for the hinted page (see [`hint_pages`]).
     hinted.hash(&mut h);
     let v = &app.session.view;
-    (v.marks, app.session.prefs.marks, v.show_markup, v.dark_mode, wordcraft_render::DARK_PAPER, v.hide_ink, v.draw.replay).hash(&mut h);
+    (v.marks, app.session.prefs.marks, v.show_markup, v.dark_mode, app.screen_paper, v.hide_ink, v.draw.replay).hash(&mut h);
     (v.read_mode, v.read_page_color, app.session.prefs.paper_color).hash(&mut h);
     app.session.prefs.markup.hash(&mut h);
     host_comment_fill(app).hash(&mut h);
@@ -257,6 +257,19 @@ pub(crate) fn dark_page(app: &WordApp) -> bool {
     if v.read_mode { v.read_page_color == ReadPageColor::Inverse } else { v.dark_mode && !wordcraft_render::has_own_page(&app.session.doc) }
 }
 
+/// How the pages are drawn: on the default dark paper, or on the paper a host chose
+/// ([`WordApp::screen_paper`], StarDocs 0075), dark or light by [`dark_page`]. Read Mode has its own
+/// papers, and a document with a page colour or picture of its own keeps it.
+pub(crate) fn page_look(app: &WordApp) -> wordcraft_render::PageLook {
+    use wordcraft_render::{DARK_PAPER, PageLook};
+    let host = app.screen_paper.filter(|_| !app.session.view.read_mode);
+    if dark_page(app) {
+        PageLook::Dark(host.unwrap_or(wordcraft_doc::Rgb(DARK_PAPER, DARK_PAPER, DARK_PAPER)))
+    } else {
+        host.filter(|_| !wordcraft_render::has_own_page(&app.session.doc)).map_or(PageLook::Stored, PageLook::Light)
+    }
+}
+
 /// Render options for this view's page rasters: marks, markup, dark page, header/body dimming.
 pub(super) fn page_render_options(app: &WordApp, dim_body: bool) -> wordcraft_render::RenderOptions {
     let mut opts = screen_render_options();
@@ -273,10 +286,9 @@ pub(super) fn page_render_options(app: &WordApp, dim_body: bool) -> wordcraft_re
     if app.comments_beside == crate::CommentsBeside::Hidden && super::geometry::host_margin_look(app).is_some() {
         opts.display.revisions.comments = false;
     }
-    opts.dark = dark_page(app);
-    opts.dark_paper = wordcraft_render::DARK_PAPER;
-    // A screen tint (View › Paper color) paints the page, unless the page is drawn dark.
-    if !opts.dark {
+    opts.set_page(page_look(app));
+    // A screen tint (View › Paper color) paints the page, unless it is drawn dark or on a host's paper.
+    if !opts.dark && opts.light_paper.is_none() {
         opts.paper = app.session.prefs.paper_color.color();
     }
     // In Read Mode the Page color sets the paper: Sepia and Inverse as before, None the

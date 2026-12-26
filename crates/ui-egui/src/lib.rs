@@ -836,6 +836,10 @@ pub struct WordApp {
     /// A host's look for the dialogs and the Comments pane ([`WordApp::set_host_look`],
     /// StarDocs 0008).
     pub(crate) host_look: HostLook,
+    /// The paper a host draws the pages on (StarDocs 0075), on the screen only; `None` = white, or
+    /// the default dark grey. On a colour where white reads better than black the host also sets
+    /// [`wordcraft_engine::ViewState::dark_mode`]. Read Mode and a document's own page go before it.
+    pub screen_paper: Option<wordcraft_doc::Rgb>,
     /// How a host's comment cards show beside the page ([`WordApp::set_comments_beside`]).
     pub(crate) comments_beside: CommentsBeside,
     /// The host draws the Comments pane itself, in its own side panel ([`WordApp::set_comments_hosted`],

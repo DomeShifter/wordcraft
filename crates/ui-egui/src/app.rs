@@ -156,6 +156,7 @@ impl WordApp {
             host_picture_menu: None,
             host_menu_look: None,
             host_look: super::HostLook::default(),
+            screen_paper: None,
             comments_beside: super::CommentsBeside::default(),
             comments_hosted: false,
             proofing_hosted: false,

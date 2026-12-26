@@ -49,8 +49,8 @@ pub use cursor::{caret_screen, pos_from_screen};
 pub(crate) use geometry::SEAM;
 #[cfg(test)]
 pub(crate) use geometry::WHITE_SPACE_PAD;
-pub use geometry::{Geometry, geometry, markup_width, sync_fit_zoom};
 pub(crate) use geometry::shown_comment;
+pub use geometry::{Geometry, geometry, markup_width, sync_fit_zoom};
 #[cfg(test)]
 use geometry::{collapse_white_space, columns_for, place_pages};
 use geometry::{floating_comments, on_page_gap, on_visible_page, white_space_hidden};
@@ -71,7 +71,7 @@ pub use navigation::{nearest_page, page_at, page_to_screen};
 use navigation::{scrollbar_page_tip, viewed_page};
 #[cfg(test)]
 use pages::{DRAWING_GRID_MAX_LINES, DRAWING_GRID_MIN_PX};
-pub(crate) use pages::{PageKeys, dark_page, page_doc, page_screen_scale, preview_sel, screen_render_options};
+pub(crate) use pages::{PageKeys, dark_page, page_doc, page_look, page_screen_scale, preview_sel, screen_render_options};
 use pages::{
     drawing_grid, drawing_grid_step, gridline_cells, page_image, page_key, page_render_options, page_shows, shown_layout, texel_aligned_rect,
     view_key, visible_tiles,
@@ -85,10 +85,10 @@ use reading::{
 use rulers::rulers;
 #[cfg(test)]
 use rulers::{RULER_LABEL_PX, RULER_MAX_MARKS, RULER_SPARSEST, RulerMark, UNIT_TICK, ruler_d, ruler_density, ruler_marks, ruler_x};
-pub use suggestion_card::{PaneSuggestionRow, SuggestionCard};
 pub use story::{EquationFrame, editing_header_footer, in_text_box};
 use story::{dims_body, equation_frame};
 pub(crate) use story::{part_kind, text_box_host};
+pub use suggestion_card::{PaneSuggestionRow, SuggestionCard};
 
 /// Points on screen per document point at 100% (96 px per inch, like a word processor).
 pub const PX_PER_PT: f32 = 96.0 / 72.0;
@@ -1693,12 +1693,14 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             if app.canvas.find_marks.as_ref().is_none_or(|(k, _)| *k != key) {
                 let mut rects_out = Vec::new();
                 for (i, (a, b)) in found.iter().enumerate() {
-                    rects_out.extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint).into_iter().map(|(pi, r)| (pi, r, start + i)));
+                    rects_out
+                        .extend(layout.selection_rects(&app.session.doc, a, b, app.session.page_hint).into_iter().map(|(pi, r)| (pi, r, start + i)));
                 }
                 app.canvas.find_marks = Some((key, rects_out));
             }
             // Only the pages on screen (and one either side) are painted.
-            let on_screen: Vec<usize> = rects.iter().enumerate().filter(|(_, r)| r.intersects(view_rect.expand(view_rect.height()))).map(|(i, _)| i).collect();
+            let on_screen: Vec<usize> =
+                rects.iter().enumerate().filter(|(_, r)| r.intersects(view_rect.expand(view_rect.height()))).map(|(i, _)| i).collect();
             let mut painted = 0;
             let mut painted_current = 0;
             // The current match (strong mark) is only a match of the pane's live search.
