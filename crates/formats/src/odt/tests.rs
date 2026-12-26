@@ -1286,7 +1286,9 @@ fn meta_creation_date_timezones_and_fallbacks() {
         </office:meta></office:document-meta>"#;
     let m2 = read_meta(xml_dc_date_fallback);
     assert_eq!(m2.created, "2024-03-05T13:45:00Z");
-    assert_eq!(m2.author, "Solo Creator");
+    // `dc:creator` alone is who saved the file last (ODF 1.3 Part 3, 4.3.2.6), not its author.
+    assert_eq!(m2.author, "");
+    assert_eq!(super::import::read_changes(xml_dc_date_fallback).0, "Solo Creator");
 }
 
 #[test]

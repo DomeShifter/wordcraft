@@ -126,6 +126,24 @@ fn who_changed_the_document_last_and_when_round_trip() {
 }
 
 #[test]
+fn a_file_without_an_author_comes_back_without_one() {
+    // The author taken out, saved by Grace: she is who changed it last and never becomes the author,
+    // however often it is saved. Neither name is lost when both are there.
+    for author in ["", "Ada"] {
+        let mut d = wordcraft_doc::Document::new();
+        d.body = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text("x", Default::default()))];
+        d.core.creator = author.into();
+        d.core.last_modified_by = "Grace".into();
+        for _ in 0..3 {
+            let saved = crate::odt::export(&d).unwrap();
+            assert_eq!(crate::odt::tests::entry(&saved, "meta.xml").contains("initial-creator"), !author.is_empty());
+            d = crate::odt::import(&saved).unwrap();
+            assert_eq!((d.core.creator.as_str(), d.core.last_modified_by.as_str()), (author, "Grace"));
+        }
+    }
+}
+
+#[test]
 fn every_file_written_has_its_manifest_entry() {
     // ODF 1.3 Part 2 §4.3: every file but `mimetype` and `META-INF/`'s is listed, a kept part
     // with no media type (LibreOffice's empty accelerator configuration) too: LibreOffice won't
