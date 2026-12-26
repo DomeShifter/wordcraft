@@ -945,6 +945,21 @@ fn the_status_bar_names_the_page_in_view_not_only_the_caret_page() {
     assert!(h.query_by_label("Page 9 of 12").is_some(), "scrolled to page 9, the status bar says page 9");
     assert!(h.query_by_label("Page 1 of 12").is_none());
     assert_eq!((h.state().session.rev(), &h.state().session.sel), (rev, &sel), "scrolling changes neither the document nor the selection");
+    // A host's own "go to page" (StarDocs 0081): the page's top at the top of the window, over a
+    // caret that asks to be seen, with the page before it out of sight.
+    h.state_mut().canvas.show_page = Some(4);
+    h.state_mut().canvas.scroll_to_caret = true;
+    for _ in 0..4 {
+        h.step();
+    }
+    let c = &h.state().canvas;
+    let top = c.page_rects[4].min.y - c.viewport.expect("drawn").min.y;
+    assert!((0.0..=GAP).contains(&top), "page 5 stands {top} below the top");
+    assert!(h.query_by_label("Page 5 of 12").is_some());
+    let at = c.scroll_offset;
+    h.state_mut().canvas.show_page = Some(99);
+    h.step();
+    assert_eq!((h.state().canvas.show_page, h.state().canvas.scroll_offset), (None, at), "no such page: nothing moves");
 }
 
 /// `viewed_page`: the caret's page while any of its line is on screen, else the window's top page.

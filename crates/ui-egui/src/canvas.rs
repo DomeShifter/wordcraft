@@ -138,6 +138,9 @@ pub struct CanvasState {
     pub keep_view: bool,
     /// A heading navigation click aligns its page against the navigation pane, not just visible.
     pub(crate) nav_to_caret: bool,
+    /// Bring the top of this page (0-based) to the top of the window on the next frame, instead of
+    /// following the caret: a host's own "go to page" (StarDocs 0081).
+    pub show_page: Option<usize>,
     /// Touchpad travel not yet converted to an entire reading-column turn.
     read_wheel_accum: f32,
     /// Last actual viewport seen during a resize, distinct from the committed reading page size.
@@ -422,6 +425,7 @@ impl Default for CanvasState {
             scroll_to_caret: true,
             keep_view: false,
             nav_to_caret: false,
+            show_page: None,
             read_wheel_accum: 0.0,
             read_viewport: Settle::default(),
             web_viewport: Settle::default(),
@@ -680,7 +684,17 @@ fn prepare_view(app: &mut WordApp, ui: &Ui, full: Rect, layout: &DocLayout) -> C
 
 fn update_caret_scroll(app: &mut WordApp, view: &CanvasView) -> Option<Rect> {
     let mut target = None;
-    if app.canvas.nav_to_caret {
+    if let Some(page) = app.canvas.show_page.take() {
+        app.canvas.nav_to_caret = false;
+        if let (Some(pr), Some(band)) = (view.geo.rects.get(page), view.geo.bands.get(page)) {
+            // Half the gap above it, so that the page before it is out of sight (and isn't the one
+            // the status bar names). Sideways only when the page's left edge is out of sight.
+            let y = if app.session.view.read_mode { 0.0 } else { (pr.top() + band.0 - GAP * 0.5).max(0.0) };
+            let left = app.canvas.scroll_offset.x;
+            let seen = pr.left() >= left && pr.left() < left + view.area.width();
+            app.canvas.scroll_request = Some(vec2(if seen { left } else { (pr.left() - GAP).max(0.0) }, y));
+        }
+    } else if app.canvas.nav_to_caret {
         app.canvas.read_target_page = None;
         if let Some(c) = view.caret
             && let Some(pr) = view.geo.rects.get(c.page)
