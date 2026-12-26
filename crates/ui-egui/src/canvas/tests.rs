@@ -403,6 +403,8 @@ fn read_mode_page_color_sets_the_reading_paper() {
     a.run("view.readPageColor", json!({"value": "sepia"})).unwrap();
     assert_eq!(paper(&a), wordcraft_render::SEPIA_PAPER);
     a.run("view.printLayout", json!({})).unwrap();
+    assert!(!page_render_options(&a, false).dark, "a page colour of its own stays on a dark page");
+    a.run("design.pageColor", json!({"color": "none"})).unwrap();
     assert!(page_render_options(&a, false).dark, "Print Layout keeps Switch Modes");
 }
 
@@ -416,6 +418,8 @@ fn drawing_over_the_pages_follows_the_read_mode_page_color() {
     let blank = |a: &WordApp| page_render_options(a, false).blank_paper();
     let grey = Rgb(wordcraft_render::DARK_PAPER, wordcraft_render::DARK_PAPER, wordcraft_render::DARK_PAPER);
     a.session.view.dark_mode = true;
+    assert!(!dark_page(&a), "a page colour of its own stays");
+    a.run("design.pageColor", json!({"color": "none"})).unwrap();
     assert!(dark_page(&a), "Switch Modes in Print Layout");
     assert_eq!(blank(&a), grey);
     a.run("view.readMode", json!({})).unwrap();
