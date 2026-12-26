@@ -64,6 +64,8 @@ pub enum Draw {
         /// A text background (highlight or character shading), which a dark page dims instead
         /// of inverting so the text on it stays readable. Other fills (paragraph, cell, page) don't.
         text_bg: bool,
+        /// Drawn like text, not as a background: an equation's bar (StarDocs 0074).
+        ink: bool,
     },
     Line {
         x0: f32,

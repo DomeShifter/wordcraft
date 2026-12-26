@@ -24,6 +24,9 @@ pub use media::{decode_pixmap, decode_pixmap_fx, image_size, metafile_size};
 use media::{draw_page_picture, draw_vector, lock, pixmap_for, premul_pixmap, vector_for};
 
 mod color_glyph;
+mod dark;
+pub use dark::has_own_page;
+use dark::{Back, Behind};
 pub mod icon_lib;
 
 /// Worker threads for rasterising (0 on the web, where there are no threads).
@@ -221,17 +224,12 @@ impl RenderOptions {
         Rgb(f(c.0), f(c.1), f(c.2))
     }
 
-    /// The on-screen colour for text (or its underline) drawn on the text background `bg`, if
-    /// any. A dark page dims those backgrounds ([`RenderOptions::ink_bg`]), so the text takes the
-    /// lighter of its colour and its inverted colour (black, explicit or Automatic, turns white;
-    /// Automatic white on a dark highlight stays white), and white if that still falls short of
-    /// 4.5:1 against the dimmed background (pure blue or red on a dim olive). White always
-    /// reaches it: no dimmed background is lighter than #4A4A4A.
+    /// The on-screen colour for text (or its underline) on the text background `bg`, else on the
+    /// page: the first of its turned colour, its own colour, and the turned colour moved towards
+    /// white or black that is readable there (see [`RenderOptions::ink_over`]).
     pub fn ink_text(&self, c: Rgb, bg: Option<Rgb>) -> Rgb {
-        let inked = self.ink(c);
-        let Some(bg) = bg.filter(|_| self.dark) else { return inked };
-        let lighter = if c.luma() > inked.luma() { c } else { inked };
-        if contrast(lighter, self.ink_bg(bg)) >= 4.5 { lighter } else { Rgb::WHITE }
+        let stored = bg.unwrap_or(Rgb::WHITE);
+        self.ink_over(c, Back::Colour { stored, screen: self.ink_fill(stored) })
     }
 }
 
@@ -244,7 +242,7 @@ const DARK_TEXT_BG_FLOOR: u8 = 0x10;
 const DARK_TEXT_BG_SPAN: u8 = 0x3A;
 
 /// WCAG 2 contrast ratio between two sRGB colours (1 to 21).
-fn contrast(a: Rgb, b: Rgb) -> f32 {
+pub fn contrast(a: Rgb, b: Rgb) -> f32 {
     let lin = |v: u8| {
         let s = v as f32 / 255.0;
         if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
@@ -310,13 +308,17 @@ fn render_region_capped(doc: &Document, page: &Page, w: u32, h: u32, view: Affin
         draw_watermark(&mut ctx, view, page, wm, opts);
     }
     // A dimmed layer is drawn whole, then faded once, so its overlaps don't darken.
-    for (alpha, items) in page_layers(doc, page, &opts.display) {
+    let layers = page_layers(doc, page, &opts.display);
+    let behind = std::cell::RefCell::new(Behind::default());
+    let fr = Frame { doc, opts, view, visible: &visible, to_page: None, clip: None, behind: &behind };
+    for (alpha, items) in &layers {
+        let alpha = *alpha;
         let faded = alpha < 1.0 && !items.is_empty();
         if faded {
             ctx.push_opacity_layer(alpha);
         }
-        for it in &items {
-            draw(&mut ctx, doc, it, view, &visible, opts);
+        for it in items {
+            draw(&mut ctx, &fr, it);
         }
         if faded {
             ctx.pop_layer();
@@ -381,8 +383,8 @@ fn blend_backgrounds(items: &[Draw], p: wordcraft_geom::Point, opts: &RenderOpti
         return;
     }
     for it in items {
-        let (color, alpha) = match it {
-            Draw::Fill { rect, color, alpha, .. } if rect.contains(p) => (*color, *alpha),
+        let (c, alpha) = match it {
+            Draw::Fill { rect, color, alpha, .. } if rect.contains(p) => (opts.ink_fill(*color), *alpha),
             // The shape's own outline (an ellipse's corners are not inside it), in its fill's
             // colour and opacity there (#1500: gradients and transparency).
             Draw::Shape { rect, kind, fill: Some(fill), corner, effects, .. }
@@ -393,7 +395,7 @@ fn blend_backgrounds(items: &[Draw], p: wordcraft_geom::Point, opts: &RenderOpti
             {
                 let (color, alpha) = fill.at(p.x, p.y);
                 let alpha = effects.sanitized().soft_edge.map_or(alpha, |radius| soft_fill_alpha(*rect, *kind, *corner, radius, fill, p));
-                (color, alpha)
+                (opts.ink(color), alpha)
             }
             Draw::Clip { rect, items } if rect.contains(p) => {
                 blend_backgrounds(items, p, opts, bg, depth + 1);
@@ -406,7 +408,6 @@ fn blend_backgrounds(items: &[Draw], p: wordcraft_geom::Point, opts: &RenderOpti
             _ => continue,
         };
         let a = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
-        let c = opts.ink(color);
         for (v, n) in bg.iter_mut().zip([c.0, c.1, c.2]) {
             *v += (n as f32 - *v) * a;
         }
@@ -593,11 +594,49 @@ fn path_len_bound(path: &BezPath) -> f64 {
 
 /// Where and how a display item is rasterized: `view` maps its current point coordinates to
 /// pixels, and `visible` is a culling area in those point coordinates.
-struct Frame<'a> {
-    doc: &'a Document,
-    opts: &'a RenderOptions,
+///
+/// The rest is for a dark page, whose text takes its colour from what is behind it: `to_page` maps
+/// the item's coordinates to page points (`None`: they are the same), `clip` is the innermost clip,
+/// and `behind` holds what has been drawn so far.
+#[derive(Clone, Copy)]
+struct Frame<'b, 'a> {
+    doc: &'b Document,
+    opts: &'b RenderOptions,
     view: Affine,
-    visible: &'a kurbo::Rect,
+    visible: &'b kurbo::Rect,
+    to_page: Option<Affine>,
+    clip: Option<usize>,
+    behind: &'b std::cell::RefCell<Behind<'a>>,
+}
+
+impl<'a> Frame<'_, 'a> {
+    /// The frame inside a turned or rotated item, whose coordinates `m` maps to this one's.
+    fn turned<'c>(&'c self, m: Affine, visible: &'c kurbo::Rect) -> Frame<'c, 'a> {
+        Frame { view: self.view * m, visible, to_page: Some(self.to_page.map_or(m, |t| t * m)), ..*self }
+    }
+
+    /// Notes a fill or picture for the text drawn after it (dark pages only).
+    fn note(&self, it: &'a Draw) {
+        if self.opts.dark {
+            self.behind.borrow_mut().note(self.to_page.map(|m| m.inverse()), self.clip, it);
+        }
+    }
+
+    /// What is behind (`x`, `y`): the run's own highlight `text_bg`, else what was drawn there.
+    fn back(&self, text_bg: Option<Rgb>, x: f64, y: f64) -> Back {
+        match text_bg {
+            Some(bg) => Back::Colour { stored: bg, screen: self.opts.ink_fill(bg) },
+            None => {
+                let p = kurbo::Point::new(x, y);
+                self.behind.borrow().at(self.doc, self.opts, self.to_page.map_or(p, |m| m * p))
+            }
+        }
+    }
+
+    /// The on-screen colour of text or of a line stored as `c` at (`x`, `y`).
+    fn text(&self, c: Rgb, text_bg: Option<Rgb>, x: f64, y: f64) -> Rgb {
+        if self.opts.dark { self.opts.ink_over(c, self.back(text_bg, x, y)) } else { c }
+    }
 }
 
 /// The rectangle in kurbo's terms.
@@ -609,72 +648,94 @@ fn kurbo_rect(rect: &wordcraft_geom::Rect) -> kurbo::Rect {
 /// `visible` is a culling area in those point coordinates; nested clips intersect it and turns
 /// transform it into the child's coordinates. Shape and path strokes apply their stored caps,
 /// while ink uses its tool's round ends and joins.
-fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visible: &kurbo::Rect, opts: &RenderOptions) {
-    let fr = Frame { doc, opts, view, visible };
+fn draw<'a>(ctx: &mut RenderContext, fr: &Frame<'_, 'a>, it: &'a Draw) {
     match it {
         Draw::Figure { draws, .. } => {
             for d in draws {
-                draw(ctx, doc, d, view, visible, opts);
+                draw(ctx, fr, d);
             }
         }
-        Draw::Fill { .. } => draw_fill(ctx, &fr, it),
-        Draw::Line { .. } => draw_line(ctx, &fr, it),
-        Draw::Glyphs { .. } => draw_glyphs(ctx, &fr, it),
-        Draw::Mark { .. } => draw_mark(ctx, &fr, it),
-        Draw::MarkText { .. } => draw_mark_text(ctx, &fr, it),
-        Draw::Image { .. } => draw_image(ctx, &fr, it),
-        Draw::Path { .. } => draw_path(ctx, &fr, it),
-        Draw::Art { .. } => draw_art(ctx, &fr, it),
-        Draw::CheckBox { .. } => draw_check_box(ctx, &fr, it),
-        Draw::Ink { .. } => draw_ink(ctx, &fr, it),
-        Draw::Shape { .. } => draw_shape(ctx, &fr, it),
+        Draw::Fill { ink, .. } => {
+            if !ink {
+                fr.note(it);
+            }
+            draw_fill(ctx, fr, it);
+        }
+        Draw::Line { .. } => draw_line(ctx, fr, it),
+        Draw::Glyphs { .. } => draw_glyphs(ctx, fr, it),
+        Draw::Mark { .. } => draw_mark(ctx, fr, it),
+        Draw::MarkText { .. } => draw_mark_text(ctx, fr, it),
+        Draw::Image { .. } => {
+            fr.note(it);
+            draw_image(ctx, fr, it);
+        }
+        Draw::Path { fill, .. } => {
+            if fill.is_some() {
+                fr.note(it);
+            }
+            draw_path(ctx, fr, it);
+        }
+        Draw::Art { .. } => draw_art(ctx, fr, it),
+        Draw::CheckBox { .. } => draw_check_box(ctx, fr, it),
+        Draw::Ink { .. } => draw_ink(ctx, fr, it),
+        Draw::Shape { fill, .. } => {
+            if fill.is_some() {
+                fr.note(it);
+            }
+            draw_shape(ctx, fr, it);
+        }
         Draw::Clip { rect, items } => {
             let r = kurbo_rect(rect);
-            if !r.is_finite() || !r.overlaps(*visible) {
+            let shown = r.is_finite() && r.overlaps(*fr.visible);
+            // On a dark page what is out of sight may still lie behind something in sight.
+            if !shown && (!fr.opts.dark || !r.is_finite()) {
                 return;
             }
-            ctx.set_transform(view);
+            let clip = fr.opts.dark.then(|| fr.behind.borrow_mut().clip(fr.to_page.map(|m| m.inverse()), *rect, fr.clip));
+            ctx.set_transform(fr.view);
             ctx.push_clip_layer(&r.to_path(0.1));
-            let local = r.intersect(*visible);
+            let local = r.intersect(*fr.visible);
             for it in items {
-                draw(ctx, doc, it, view, &local, opts);
+                draw(ctx, &Frame { visible: &local, clip, ..*fr }, it);
             }
             ctx.pop_layer();
         }
         Draw::Turned { x, y, turn, items } => {
             let m = Affine::new(Draw::turn_matrix(*turn, *x, *y).map(f64::from));
-            let local = m.inverse().transform_rect_bbox(*visible);
+            let local = m.inverse().transform_rect_bbox(*fr.visible);
             for it in items {
-                draw(ctx, doc, it, view * m, &local, opts);
+                draw(ctx, &fr.turned(m, &local), it);
             }
         }
         Draw::Rotated { cx, cy, spin, items } => {
             let m = Affine::new(spin.matrix(*cx, *cy).map(f64::from));
-            let local = m.inverse().transform_rect_bbox(*visible);
+            let local = m.inverse().transform_rect_bbox(*fr.visible);
             for it in items {
-                draw(ctx, doc, it, view * m, &local, opts);
+                draw(ctx, &fr.turned(m, &local), it);
             }
         }
     }
 }
 
 fn draw_fill(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
-    let Draw::Fill { rect, color: c, alpha, text_bg } = it else { return };
+    let Draw::Fill { rect, color: c, alpha, ink, .. } = it else { return };
     let r = kurbo_rect(rect);
     if !r.overlaps(*fr.visible) {
         return;
     }
     ctx.set_transform(fr.view);
-    ctx.set_paint(color(if *text_bg { fr.opts.ink_bg(*c) } else { fr.opts.ink(*c) }, *alpha));
+    // An equation's bars are drawn like its letters.
+    let c = if *ink { fr.text(*c, None, r.center().x, r.center().y) } else { fr.opts.ink_fill(*c) };
+    ctx.set_paint(color(c, *alpha));
     ctx.fill_rect(&r);
 }
 
 fn draw_line(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let Draw::Line { x0, y0, x1, y1, width, color: c, stroke, alpha, text_bg } = it else { return };
     ctx.set_transform(fr.view);
-    ctx.set_paint(color(fr.opts.ink_text(*c, *text_bg), *alpha));
     let w = *width as f64;
     let (x0, y0, x1, y1) = (*x0 as f64, *y0 as f64, *x1 as f64, *y1 as f64);
+    ctx.set_paint(color(fr.text(*c, *text_bg, (x0 + x1) / 2.0, (y0 + y1) / 2.0), *alpha));
     // Flat ends, like the PDF export and Word: a round cap sticks half the width out past
     // every end, blobbing over the neighbouring border at a table's corners (#2892). Wavy
     // underlines keep round ends, as the PDF draws them.
@@ -729,7 +790,21 @@ fn draw_glyphs(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let (view, visible, opts) = (fr.view, fr.visible, fr.opts);
     let db = FontDb::global();
     let k = *size as f64 / face.upem.max(1.0);
-    ctx.set_paint(color(opts.ink_text(*c, *text_bg), *alpha));
+    // Written so a NaN position is skipped too.
+    let near = |gx: f64, gy: f64| gx >= visible.x0 - 100.0 && gx <= visible.x1 && gy >= visible.y0 && gy <= visible.y1 + 200.0;
+    // The colour in the middle of a letter; a run half over a picture or a shape takes it letter by letter.
+    let inked = |(_, x, y): &(u32, f32, f32)| fr.text(*c, *text_bg, f64::from(*x + *size * 0.2), f64::from(*y - *size * 0.3));
+    let mut paint = *c;
+    let mut varied = false;
+    if opts.dark {
+        if !glyphs.iter().any(|(_, x, y)| near(f64::from(*x), f64::from(*y))) {
+            return;
+        }
+        let ends = [glyphs.first(), glyphs.get(glyphs.len() / 2), glyphs.last()].map(|g| g.map_or(*c, inked));
+        paint = ends[0];
+        varied = ends.iter().any(|v| *v != paint);
+    }
+    ctx.set_paint(color(paint, *alpha));
     let skew = if *synth_italic { Affine::new([1.0, 0.0, -0.21, 1.0, 0.0, 0.0]) } else { Affine::IDENTITY };
     // Scaled letters (`w:w`): each glyph stretched across from its pen position.
     let sx = if x_scale.is_finite() && *x_scale > 0.0 { f64::from(*x_scale) } else { 1.0 };
@@ -756,15 +831,17 @@ fn draw_glyphs(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let mut hinted_stroke = false;
     for (gid, x, y) in glyphs {
         let (gx, gy) = (*x as f64, *y as f64);
-        // Written so a NaN position is skipped too.
-        let near = gx >= visible.x0 - 100.0 && gx <= visible.x1 && gy >= visible.y0 && gy <= visible.y1 + 200.0;
-        if !near {
+        if !near(gx, gy) {
             continue;
+        }
+        if varied {
+            paint = inked(&(*gid, *x, *y));
+            ctx.set_paint(color(paint, *alpha));
         }
         if colour && let Some(d) = color_glyph::drawable(face, *gid, ppem, true) {
             let at = view * Affine::translate((gx, gy)) * skew * Affine::scale(k);
-            color_glyph::draw(ctx, &d, at, face.upem, color(opts.ink(*c), 1.0), *alpha);
-            ctx.set_paint(color(opts.ink(*c), *alpha));
+            color_glyph::draw(ctx, &d, at, face.upem, color(paint, 1.0), *alpha);
+            ctx.set_paint(color(paint, *alpha));
             continue;
         }
         if let Some(o) = hint_ppem.and_then(|p| db.hinted_outline(face, *gid, p)) {
@@ -924,9 +1001,10 @@ fn draw_art(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         return;
     }
     ctx.set_transform(fr.view);
+    let back = if fr.opts.dark { fr.back(*text_bg, b.center().x, b.center().y) } else { Back::Picture };
     for l in wordcraft_layout::wordart::art_layers(path, fx, *c, *alpha) {
         // The letters read against their highlight like plain text (#1252); shadows don't.
-        let ink = |c: Rgb| if l.letters { fr.opts.ink_text(c, *text_bg) } else { fr.opts.ink(c) };
+        let ink = |c: Rgb| if l.letters { fr.opts.ink_over(c, back) } else { fr.opts.ink(c) };
         set_paint_inked(ctx, &l.paint, ink);
         match l.stroke {
             Some(w) => {
@@ -949,7 +1027,7 @@ fn draw_check_box(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     if !r.is_finite() || !r.overlaps(*fr.visible) {
         return;
     }
-    ctx.set_paint(color(fr.opts.ink_text(*c, *text_bg), *alpha));
+    ctx.set_paint(color(fr.text(*c, *text_bg, r.center().x, r.center().y), *alpha));
     let [sx, b, k, sy, ..] = fr.view.as_coeffs();
     let upright = sx > 0.0 && b.abs() < 1e-9 && k.abs() < 1e-9 && (sx - sy).abs() < 1e-6;
     let side = (r.width() * sx).round();
@@ -1194,8 +1272,10 @@ pub fn render_items(doc: &Document, items: &[Draw], area: wordcraft_geom::Rect, 
         * Affine::translate((-x as f64, -y as f64));
     let mut ctx = RenderContext::new_with(w16, h16, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
     let visible = view.inverse().transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w16 as f64, h16 as f64)).inflate(40.0, 40.0);
+    let behind = std::cell::RefCell::new(Behind::default());
+    let fr = Frame { doc, opts, view, visible: &visible, to_page: None, clip: None, behind: &behind };
     for it in items {
-        draw(&mut ctx, doc, it, view, &visible, opts);
+        draw(&mut ctx, &fr, it);
     }
     ctx.flush();
     let mut pixels = vec![0u8; w16 as usize * h16 as usize * 4];

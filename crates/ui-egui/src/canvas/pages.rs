@@ -250,10 +250,11 @@ pub(crate) fn preview_sel(app: &WordApp) -> Option<&wordcraft_engine::Selection>
 
 /// Whether the pages are drawn dark: View › Switch Modes, or in Read Mode the Page color's
 /// Inverse (Switch Modes is ignored there). Drawing over the pages (ink, drag previews) follows it.
+/// A document with a page colour or picture of its own keeps it (StarDocs 0074).
 pub(crate) fn dark_page(app: &WordApp) -> bool {
     use wordcraft_engine::cmd::view::ReadPageColor;
     let v = &app.session.view;
-    if v.read_mode { v.read_page_color == ReadPageColor::Inverse } else { v.dark_mode }
+    if v.read_mode { v.read_page_color == ReadPageColor::Inverse } else { v.dark_mode && !wordcraft_render::has_own_page(&app.session.doc) }
 }
 
 /// Render options for this view's page rasters: marks, markup, dark page, header/body dimming.

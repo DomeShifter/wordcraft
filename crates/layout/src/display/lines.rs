@@ -488,7 +488,13 @@ fn comment_backgrounds(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         };
         for (x0, x1) in ctx.pl.x_spans(ctx.li, start.max(ctx.line.start), end.min(ctx.line.stop)) {
             if x1 > x0 {
-                out.push(Draw::Fill { rect: Rect::new(ctx.x + x0, ctx.top, x1 - x0, ctx.line.height), color, alpha: ctx.alpha, text_bg: false });
+                out.push(Draw::Fill {
+                    rect: Rect::new(ctx.x + x0, ctx.top, x1 - x0, ctx.line.height),
+                    color,
+                    alpha: ctx.alpha,
+                    text_bg: false,
+                    ink: false,
+                });
             }
         }
     }
@@ -509,6 +515,7 @@ fn character_backgrounds(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
                 color,
                 alpha: ctx.alpha,
                 text_bg: true,
+                ink: false,
             });
         }
         let border = style.rc.border;
@@ -925,7 +932,7 @@ fn equation(items: &[MItem], x: f32, base: f32, alpha: f32, screen: bool, out: &
                 x_scale: 1.0,
             }),
             MItem::Rect { x: rx, y, w, h, color } => {
-                out.push(Draw::Fill { rect: Rect::new(x + rx, base - y - h, *w, *h), color: *color, alpha, text_bg: false })
+                out.push(Draw::Fill { rect: Rect::new(x + rx, base - y - h, *w, *h), color: *color, alpha, text_bg: false, ink: true })
             }
             MItem::Line { x0, y0, x1, y1, width, color, dotted } => out.push(Draw::Line {
                 x0: x + x0,

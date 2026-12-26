@@ -3,6 +3,7 @@ use wordcraft_layout::display::page_display;
 use wordcraft_layout::{LayoutCache, LayoutOptions, layout};
 
 mod color_glyphs;
+mod dark_page;
 
 /// The first and last pixel rows with ink in a black-on-white [`render_text_line`] raster.
 fn ink_rows(img: &Rendered) -> Option<(usize, usize)> {
@@ -885,14 +886,14 @@ fn dark_page_text_backgrounds_keep_text_readable() {
     let colours: Vec<Rgb> = Highlight::ALL.iter().filter_map(|h| h.rgb()).collect();
     assert_eq!(colours.len(), 16);
     for c in colours {
-        let bg = dark.ink_bg(c);
+        let bg = dark.ink_fill(c);
         for (what, tc) in [("automatic", text_color(&TextColor::Auto, Some(c))), ("black", Rgb::BLACK)] {
             let fg = dark.ink_text(tc, Some(c));
             assert_eq!(fg, Rgb::WHITE, "{what} text on {c:?} draws white");
             let k = contrast(fg, bg);
             assert!(k >= 4.5, "{what} text on {c:?}: {fg:?} on {bg:?} has contrast {k:.2}");
         }
-        assert_eq!(light.ink_bg(c), c, "light page keeps {c:?}");
+        assert_eq!(light.ink_fill(c), c, "light page keeps {c:?}");
         assert_eq!(light.ink_text(c, Some(c)), c, "light page keeps text {c:?}");
     }
     // Yellow turns a dim olive (~#4a4a10), still yellow in hue.
@@ -912,11 +913,13 @@ fn dark_page_coloured_text_on_highlights_reads() {
     let colours: Vec<Rgb> = Highlight::ALL.iter().filter_map(|h| h.rgb()).collect();
     let texts: Vec<Rgb> = [Rgb(0, 0, 255), Rgb(255, 0, 0)].into_iter().chain(colours.iter().copied()).collect();
     for &h in &colours {
-        let bg = dark.ink_bg(h);
+        let bg = dark.ink_fill(h);
         for &tc in &texts {
             let fg = dark.ink_text(tc, Some(h));
             let k = contrast(fg, bg);
-            assert!(k >= 4.5, "text {tc:?} on {h:?}: {fg:?} on {bg:?} has contrast {k:.2}");
+            // StarDocs 0074: 4.5, or what the author's own two colours had (red on red stays hidden).
+            let want = contrast(tc, h).min(4.5);
+            assert!(k + 0.01 >= want, "text {tc:?} on {h:?}: {fg:?} on {bg:?} has contrast {k:.2}, wanted {want:.2}");
         }
     }
 }

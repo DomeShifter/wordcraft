@@ -64,7 +64,7 @@ pub(super) fn font_sample_box(
     hidden: bool,
 ) {
     use wordcraft_doc::props::VertAlign;
-    let dark = app.session.view.dark_mode;
+    let dark = crate::canvas::dark_page(app);
     let mut render_options = crate::canvas::screen_render_options();
     render_options.dark = dark;
     render_options.dark_paper = wordcraft_render::DARK_PAPER;

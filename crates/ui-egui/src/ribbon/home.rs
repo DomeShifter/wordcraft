@@ -163,6 +163,7 @@ pub(super) fn home(app: &mut WordApp, ui: &mut Ui) {
                         mi(ui, app, "Automatic", "format.color", json!({"color": "auto"}));
                         let theme = app.session.doc.settings.theme_colors.clone();
                         crate::colors::menu(ui, app, &theme, Target::cmd("format.color").remember(Remember::FontColor));
+                        crate::mini_toolbar::for_everyone_else(ui, app);
                     },
                 );
             });

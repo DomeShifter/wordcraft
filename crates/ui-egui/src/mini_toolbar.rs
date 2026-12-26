@@ -453,6 +453,33 @@ pub(crate) fn highlight_menu(ui: &mut egui::Ui, app: &mut WordApp) {
         widgets::run_from_ribbon(app, "format.highlight", json!({"color": "none"}));
         ui.close();
     }
+    for_everyone_else(ui, app);
+}
+
+/// The end of the font colour and highlight menus while the page is drawn dark: the selected text in
+/// its stored colours on white, as everybody else and a print have it. Nothing while the page is
+/// drawn as stored, or when the selection has more than one colour.
+pub fn for_everyone_else(ui: &mut egui::Ui, app: &mut WordApp) {
+    use wordcraft_doc::Rgb;
+    if !crate::canvas::dark_page(app) {
+        return;
+    }
+    let state = app.run("format.state", json!({})).unwrap_or_default();
+    let Some(color) = state["color"].as_str() else { return };
+    let (black, white) = (Rgb(0, 0, 0), Rgb(255, 255, 255));
+    let back = state["highlight"].as_str().and_then(Rgb::parse).unwrap_or(white);
+    let auto = if wordcraft_render::contrast(black, back) >= 4.5 { black } else { white };
+    let ink = Rgb::parse(color).unwrap_or(auto);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(tl!("For everyone else")).small().weak());
+        let (r, sample) = ui.allocate_exact_size(Vec2::new(34.0, 22.0), Sense::hover());
+        sample.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, tl!("Colours as stored")));
+        ui.painter().rect_filled(r, 2.0, egui::Color32::WHITE);
+        ui.painter().rect_filled(r.shrink(3.0), 0.0, crate::theme::c32(back));
+        let font = crate::theme::regular(14.0);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Aa", font, crate::theme::c32(ink));
+        ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, Tokens::get(ui.ctx()).border), egui::StrokeKind::Inside);
+    });
 }
 
 /// Font colour: Automatic, the colour grid, Recent Colors and More Colors… (#606).
@@ -472,6 +499,7 @@ fn font_color_menu(ui: &mut egui::Ui, app: &mut WordApp) {
         let target = crate::colors::Target::cmd("format.color").remember(crate::colors::Remember::FontColor);
         crate::colors::menu(ui, app, &theme, target);
     });
+    for_everyone_else(ui, app);
 }
 
 #[cfg(test)]
