@@ -145,9 +145,17 @@ fn bgra_pixmap(bgra: &[u8], w: u32, h: u32) -> Option<Pixmap> {
 }
 
 /// Draw a colour glyph. `at` maps font units (y down, pen at the origin) to device pixels; `fg` is
-/// the run's text colour for the font's "text colour" entries; `alpha` fades the whole glyph.
-pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64, fg: peniko::Color, alpha: f32) {
+/// the run's text colour for the font's "text colour" entries; `alpha` fades the whole glyph. With
+/// `key` (face id, glyph) the drawn picture is kept for that size and reused.
+pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64, fg: peniko::Color, alpha: f32, key: Option<(u32, u32)>) {
     if !usable(at) {
+        return;
+    }
+    if alpha >= 1.0
+        && let Drawable::Layers(ops) = d
+        && let Some(key) = key
+        && draw_picture(ctx, ops, at, upem, key)
+    {
         return;
     }
     let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
@@ -172,6 +180,83 @@ pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64,
     if faded {
         ctx.pop_layer();
     }
+}
+
+/// A glyph drawn once: its pixels, and where the pen is in them.
+struct Picture {
+    pixmap: Arc<Pixmap>,
+    pen: (f64, f64),
+}
+
+/// Bound on the kept pictures. Past it the cache starts over.
+const PICTURE_BYTES: usize = 16 * 1024 * 1024;
+/// Larger glyphs (device pixels per em) are drawn each time: there are few of them on a screen.
+const PICTURE_PPEM: f64 = 160.0;
+
+#[derive(Default)]
+struct Pictures {
+    map: HashMap<(u32, u32, u32), Option<Arc<Picture>>>,
+    bytes: usize,
+}
+
+fn pictures() -> &'static Mutex<Pictures> {
+    static P: std::sync::OnceLock<Mutex<Pictures>> = std::sync::OnceLock::new();
+    P.get_or_init(|| Mutex::new(Pictures::default()))
+}
+
+/// Draw upright COLR `ops` from the kept picture at this size, on the nearest whole pixel. False:
+/// not possible (turned, large, takes the text's colour); draw the ops.
+fn draw_picture(ctx: &mut RenderContext, ops: &[ColorOp], at: Affine, upem: f64, (face, gid): (u32, u32)) -> bool {
+    let [a, b, c, d, x, y] = at.as_coeffs();
+    let ppem = a * upem;
+    if b != 0.0 || c != 0.0 || (a - d).abs() > a.abs() * 1e-4 || !(2.0..=PICTURE_PPEM).contains(&ppem) {
+        return false;
+    }
+    let key = (face, gid, (ppem as f32).to_bits());
+    let kept = crate::lock(pictures()).map.get(&key).cloned();
+    let picture = kept.unwrap_or_else(|| {
+        let p = picture(ops, a, upem).map(Arc::new);
+        let size = p.as_ref().map_or(0, |p| p.pixmap.width() as usize * p.pixmap.height() as usize * 4) + 64;
+        let mut c = crate::lock(pictures());
+        if c.bytes + size > PICTURE_BYTES {
+            c.map.clear();
+            c.bytes = 0;
+        }
+        c.map.insert(key, p.clone());
+        c.bytes += size;
+        p
+    });
+    let Some(p) = picture else { return false };
+    ctx.set_transform(Affine::translate((x.round() - p.pen.0, y.round() - p.pen.1)));
+    ctx.set_paint(vello_cpu::Image {
+        image: vello_cpu::ImageSource::Pixmap(p.pixmap.clone()),
+        sampler: peniko::ImageSampler::default().with_quality(peniko::ImageQuality::Low),
+    });
+    ctx.fill_rect(&Rect::new(0.0, 0.0, p.pixmap.width() as f64, p.pixmap.height() as f64));
+    true
+}
+
+fn picture(ops: &[ColorOp], scale: f64, upem: f64) -> Option<Picture> {
+    let own = |c: &GlyphColor| matches!(c, GlyphColor::Rgba(_));
+    let plain = ops.iter().all(|op| match op {
+        ColorOp::Fill(ColorPaint::Solid(c)) => own(c),
+        ColorOp::Fill(ColorPaint::Linear { stops, .. } | ColorPaint::Radial { stops, .. } | ColorPaint::Sweep { stops, .. }) => stops.iter().all(|s| own(&s.color)),
+        _ => true,
+    });
+    if !plain {
+        return None;
+    }
+    let em = scale * upem;
+    let pen = ((em * 0.15).ceil() + 1.0, (em * 1.1).ceil() + 1.0);
+    let (w, h) = ((pen.0 + em * 1.4).ceil() as u16 + 1, (pen.1 + em * 0.4).ceil() as u16 + 1);
+    let mut ctx = RenderContext::new_with(w, h, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+    draw_ops(&mut ctx, ops, Affine::translate(pen) * Affine::scale(scale) * Affine::FLIP_Y, upem, peniko::Color::BLACK);
+    ctx.flush();
+    let mut px = vec![0u8; w as usize * h as usize * 4];
+    let mut res = vello_cpu::Resources::new();
+    ctx.render(vello_cpu::PixmapMut::new(w, h, &mut px)?, &mut res);
+    let data = px.as_chunks::<4>().0.iter().map(|p| vello_cpu::color::PremulRgba8 { r: p[0], g: p[1], b: p[2], a: p[3] }).collect();
+    Some(Picture { pixmap: Arc::new(Pixmap::from_parts(data, w, h)), pen })
 }
 
 /// Play COLR ops (font units, y up) under `root`. Fills cover a generous box around the em square,
@@ -350,7 +435,7 @@ mod tests {
         ctx.fill_rect(&Rect::new(0.0, 0.0, 40.0, 40.0));
         let d = Drawable::Layers(ops.to_vec());
         // 1000 upem → 20 px, pen at (10, 30).
-        draw(&mut ctx, &d, Affine::translate((10.0, 30.0)) * Affine::scale(0.02), 1000.0, peniko::Color::from_rgba8(0, 128, 0, 255), 1.0);
+        draw(&mut ctx, &d, Affine::translate((10.0, 30.0)) * Affine::scale(0.02), 1000.0, peniko::Color::from_rgba8(0, 128, 0, 255), 1.0, None);
         ctx.flush();
         let mut pixels = vec![0u8; 40 * 40 * 4];
         if let Some(pm) = vello_cpu::PixmapMut::new(40, 40, &mut pixels) {
