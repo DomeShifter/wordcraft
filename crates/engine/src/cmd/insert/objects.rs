@@ -160,7 +160,7 @@ fn place_picture(s: &mut Session, bytes: Vec<u8>, width: Option<f32>, alt: &str)
     if let Some(i) = crate::cmd::canvas::add_member(s, obj.clone())? {
         return Ok(json!({"media": key, "canvasMember": i}));
     }
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     let end = s.doc.insert_object(&at, obj, &props)?;
     s.sel = Selection::caret(end);
@@ -246,7 +246,7 @@ pub(super) fn shape(s: &mut Session, v: &Value) -> CmdResult {
     // Word draws a new shape beside what is selected and never deletes it: the shape just
     // inserted (which is selected) stays, and so does selected text (#2019). It goes after the
     // selection and becomes the selection. (A picture does replace the selection, as in Word.)
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let (_, at) = s.sel.ordered();
     let end = s.doc.insert_object(&at, obj, &props)?;
     s.sel = Selection { anchor: at, focus: end };
@@ -273,7 +273,7 @@ pub(super) fn text_box(s: &mut Session, v: &Value) -> CmdResult {
     };
     // A selected Drawing Canvas takes it in; otherwise it goes at the caret.
     if crate::cmd::canvas::add_member(s, obj.clone())?.is_none() {
-        let props = s.typing_props();
+        let props = crate::cmd::inserted_props(s);
         let at = delete_selection(s)?;
         s.doc.insert_object(&at, obj, &props)?;
     }

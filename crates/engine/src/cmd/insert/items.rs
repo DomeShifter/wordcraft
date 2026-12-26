@@ -78,7 +78,7 @@ pub(super) fn page_number(s: &mut Session, v: &Value) -> CmdResult {
     let x_of_y = p::str(v, "format").is_some_and(|f| f.contains("of"));
     let field = InlineObject::Field { instr: "PAGE".into(), result: "1".into(), locked: false, dirty: false, code: false, form: String::new() };
     if position == "current" {
-        let props = s.typing_props();
+        let props = crate::cmd::inserted_props(s);
         let at = delete_selection(s)?;
         let end = s.doc.insert_object(&at, field, &props)?;
         s.sel = Selection::caret(end);
@@ -166,6 +166,7 @@ pub(super) fn date_time(s: &mut Session, v: &Value) -> CmdResult {
     }
     let text = format_date_in(fmt, effective_language.as_deref());
     if p::bool(v, "update").unwrap_or(false) {
+        let props = crate::cmd::as_inserted(s, props);
         let at = delete_selection(s)?;
         let end = s.doc.insert_object(
             &at,
@@ -372,7 +373,7 @@ pub(super) fn field(s: &mut Session, v: &Value) -> CmdResult {
         return Err(CmdError::Params("bad field code".into()));
     }
     let result = p::str(v, "result").unwrap_or("").to_string();
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     let end =
         s.doc.insert_object(&at, InlineObject::Field { instr, result, locked: false, dirty: false, code: false, form: String::new() }, &props)?;

@@ -229,7 +229,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 fn insert_field(s: &mut Session, instr: &str, placeholder: &str) -> CmdResult {
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     let end = s.doc.insert_object(
         &at,

@@ -289,7 +289,7 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let h = p::f32(v, "height").unwrap_or(DEFAULT_H).clamp(36.0, 2000.0);
     let graphic = smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h);
     let out = json!({"smartArt": graphic.smart_art.as_deref(), "width": w, "height": h});
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     let obj = InlineObject::Graphic { w, h, alt: String::new(), float: Float::default(), graphic: Arc::new(graphic) };
     let end = s.doc.insert_object(&at, obj, &props)?;

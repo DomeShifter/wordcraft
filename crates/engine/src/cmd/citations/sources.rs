@@ -140,7 +140,7 @@ pub(super) fn citation(s: &mut Session, v: &Value) -> CmdResult {
     let pages = p::str(v, "pages").unwrap_or("").to_string();
     let st = style(&s.bib_style);
     let n = number_of(&s.doc, &bib_order(&s.doc, st, crate::cmd::default_lang(s)), &tag);
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     let instr = if pages.is_empty() { format!("CITATION {tag}") } else { format!("CITATION {tag} \\p {pages}") };
     let end = s.doc.insert_object(

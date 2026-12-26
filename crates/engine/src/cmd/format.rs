@@ -1021,6 +1021,7 @@ fn enclose(s: &mut Session, v: &Value) -> CmdResult {
     }
     s.sel = crate::Selection { anchor: t.from.clone(), focus: t.to.clone() };
     let at = super::delete_selection(s)?;
+    let props = super::as_inserted(s, t.props);
     let end = match shape {
         Some(shape) => {
             let style = style.or(t.current.as_ref().map(|e| e.style)).unwrap_or_default();
@@ -1033,9 +1034,9 @@ fn enclose(s: &mut Session, v: &Value) -> CmdResult {
                 code: false,
                 form: String::new(),
             };
-            s.doc.insert_object(&at, obj, &t.props)?
+            s.doc.insert_object(&at, obj, &props)?
         }
-        None => s.doc.insert_text(&at, &t.text, &t.props)?,
+        None => s.doc.insert_text(&at, &t.text, &props)?,
     };
     s.sel = crate::Selection { anchor: at, focus: end };
     sel_result(s)

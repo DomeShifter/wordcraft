@@ -313,7 +313,7 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
         effects: Default::default(),
         extra: wordcraft_doc::connector::ShapeExtra { warp, ..Default::default() },
     };
-    let typing = s.typing_props();
+    let typing = super::inserted_props(s);
     let at = super::delete_selection(s)?;
     s.doc.insert_object(&at, obj, &typing)?;
     s.sel = Selection { anchor: s.doc.start_of(StoryRef::Part(id)), focus: s.doc.end_of(StoryRef::Part(id)) };

@@ -181,7 +181,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "title" => "TITLE".to_string(),
                 other => format!("DOCPROPERTY {other}"),
             };
-            let props = s.typing_props();
+            let props = crate::cmd::inserted_props(s);
             let at = delete_selection(s)?;
             let end = s.doc.insert_object(&at, InlineObject::Field { instr, result: val, locked: false, dirty: false, code: false, form: String::new() }, &props)?;
             s.sel = Selection::caret(end);

@@ -56,7 +56,7 @@ pub(super) fn link(s: &mut Session, v: &Value) -> CmdResult {
     let style = Some("Hyperlink".to_string());
     if s.sel.is_collapsed() {
         let text = p::str(v, "text").unwrap_or(&label).to_string();
-        let mut props = s.typing_props();
+        let mut props = crate::cmd::inserted_props(s);
         props.link = Some(url.clone());
         props.style = style;
         let at = s.sel.focus.clone();

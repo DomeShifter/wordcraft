@@ -24,7 +24,7 @@ pub(super) fn cross_ref(s: &mut Session, v: &Value) -> CmdResult {
         _ if to == "bookmark" => crate::cmd::references::bookmark_text(&s.doc, &text).unwrap_or_default(),
         _ => text.clone(),
     };
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     // The field points at a bookmark: the named one, or a hidden `_Ref` bookmark on the target
     // paragraph (as Word does), so Update Field and Word can resolve it.

@@ -93,7 +93,7 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
         stroke: p::str(v, "outline").and_then(wordcraft_doc::props::Rgb::parse),
         stroke_width: 0.75,
     };
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = delete_selection(s)?;
     let obj = InlineObject::Group { w, h, float: Float::default(), ch_w: w, ch_h: h, children: Vec::new(), canvas: Some(style) };
     let end = s.doc.insert_object(&at, obj, &props)?;

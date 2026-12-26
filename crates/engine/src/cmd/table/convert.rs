@@ -210,7 +210,7 @@ pub(super) fn formula(s: &mut Session, v: &Value) -> CmdResult {
     let default_lang = crate::cmd::default_lang(s);
     let instr = auto_formula_instr(t, r, c, raw, default_lang.as_deref());
     let text = crate::cmd::table_formula::evaluate_field_with(t, Some(&s.doc), default_lang.as_deref(), r, c, &instr)?;
-    let props = s.typing_props();
+    let props = crate::cmd::inserted_props(s);
     let at = s.sel.focus.clone();
     let end = s.doc.insert_object(
         &at,

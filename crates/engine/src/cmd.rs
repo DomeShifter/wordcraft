@@ -221,6 +221,22 @@ pub fn new_revision(s: &mut Session, kind: RevisionKind) -> u32 {
     (s.doc.revisions.len() - 1) as u32
 }
 
+/// `props`, copied from the text beside it, for something new that goes in there (StarDocs 0078): never deleted, not
+/// a formatting change, and an insertion of this author's own while changes are tracked. Without this, accepting the
+/// deletion beside it took the new thing away too.
+pub(crate) fn as_inserted(s: &mut Session, mut props: CharProps) -> CharProps {
+    props.fmt_change = None;
+    props.del = None;
+    props.ins = s.doc.settings.track_changes.then(|| new_revision(s, RevisionKind::Insert));
+    props
+}
+
+/// The formatting of what a command puts in at the caret or over the selection: see [`as_inserted`].
+pub(crate) fn inserted_props(s: &mut Session) -> CharProps {
+    let props = s.typing_props();
+    as_inserted(s, props)
+}
+
 /// Whether the paragraph at `path` is followed by another paragraph in the same container (so
 /// its paragraph mark can be removed by joining the two).
 pub fn has_next_para(s: &Session, story: StoryRef, path: &wordcraft_doc::Path) -> bool {
@@ -398,18 +414,12 @@ fn insert_text(s: &mut Session, text: &str, enter: bool, language: Option<&str>)
         props.lang = Some(language.to_string());
     }
     let deletion = delete_selection_effect(s)?;
-    // Typed text is new: never deleted, and not a formatting change of the text around it.
-    props.fmt_change = None;
     // Its direction comes from its own letters, as on screen, not from the run it's typed into:
     // Latin typed into reopened Hebrew must not be saved as right-to-left (#1543). The DOCX
     // writer marks the right-to-left pieces itself.
     props.rtl = None;
-    if s.doc.settings.track_changes && !text.is_empty() {
-        props.ins = Some(new_revision(s, RevisionKind::Insert));
-        props.del = None;
-    } else {
-        props.ins = None;
-        props.del = None;
+    if !text.is_empty() {
+        props = as_inserted(s, props);
     }
     let mut at = s.sel.focus.clone();
     let mut first = true;
