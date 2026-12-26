@@ -22,6 +22,7 @@ mod lifecycle;
 mod query;
 mod run;
 mod snapshot;
+mod states;
 
 use crate::doc_state;
 use crate::ime as ime_state;
@@ -92,6 +93,9 @@ pub struct Session {
     pub author: String,
     /// Initials for comments (File › Options › General); empty = the name's initials.
     pub initials: String,
+    /// New comments get a random number instead of the next one (StarDocs card 495), for a host
+    /// where other people add comments to the same file at the same time.
+    pub random_comment_ids: bool,
     /// Format painter: copied formatting waiting to be applied (and whether it stays on).
     pub painter: Option<(CharProps, wordcraft_doc::props::ParaProps, bool)>,
     /// Last message for the status bar / agents.

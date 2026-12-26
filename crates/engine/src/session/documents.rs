@@ -252,6 +252,7 @@ impl Session {
             registry: _,
             author: _,
             initials: _,
+            random_comment_ids: _,
             painter: _,
             // What the drawn window knows of the others: its front end sets it as it draws.
             windows: _,

@@ -92,6 +92,7 @@ impl Session {
             registry: _,
             author: _,
             initials: _,
+            random_comment_ids: _,
             painter: _,
             status: _,
             // Headers just created to edit: closing checks they still exist and are empty.
