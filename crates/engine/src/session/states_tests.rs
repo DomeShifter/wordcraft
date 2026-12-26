@@ -4,7 +4,7 @@ use wordcraft_doc::{Document, Pos, StoryRef};
 
 use crate::{Selection, Session};
 
-/// "one", then steps "one two", "one two three", "one two three four"; the last undone.
+/// "one", then steps "one two", "one two three", "one two three four"; the last two undone.
 fn session() -> Session {
     let mut s = Session::new(Document::from_text("one"));
     for word in [" two", " three", " four"] {
@@ -12,7 +12,7 @@ fn session() -> Session {
         s.close_typing();
         s.run("text.insert", &json!({"text": word})).unwrap();
     }
-    assert!(s.undo());
+    assert!(s.undo() && s.undo());
     s
 }
 
@@ -59,8 +59,8 @@ fn every_undo_and_redo_step_gets_the_change_and_none_is_added() {
     );
     assert_eq!(ok, Ok(true));
     let words = ["one", "one two", "one two three", "one two three four"].map(String::from);
-    assert_eq!(seen.into_inner(), (words.to_vec(), 2), "in the order they were made, and which is shown");
-    assert_eq!((s.sel.focus.off, s.undo_depth(), s.can_redo()), (sel.focus.off + 1, 2, true));
+    assert_eq!(seen.into_inner(), (words.to_vec(), 1), "in the order they were made, and which is shown");
+    assert_eq!((s.sel.focus.off, s.undo_depth(), s.can_redo()), (sel.focus.off + 1, 1, true));
     assert_eq!(texts(&mut s), words.map(|t| format!("x{t}")));
     // The caret of a step moved with its text.
     assert!(s.undo());
