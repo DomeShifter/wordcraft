@@ -83,11 +83,11 @@ pub(super) fn read_changes(xml: &[u8]) -> (String, String, u32) {
     (by.trim().to_string(), date, cycles.trim().parse::<u32>().unwrap_or(0))
 }
 
+/// The properties of `meta.xml`. `dc:creator` isn't the author but who saved it last: [`read_changes`].
 pub(super) fn read_meta(xml: &[u8]) -> Meta {
     let mut m = Meta::default();
     let mut cur: Option<String> = None;
     let mut keywords: Vec<String> = Vec::new();
-    let mut creator = String::new();
     let mut mod_date = String::new();
     events(xml, |ev| match ev {
         Ev::Start(q, _) => cur = Some(q),
@@ -97,16 +97,12 @@ pub(super) fn read_meta(xml: &[u8]) -> Meta {
             Some("dc:subject") => m.subject.push_str(&t),
             Some("dc:description") => m.description.push_str(&t),
             Some("meta:initial-creator") => m.author.push_str(&t),
-            Some("dc:creator") => creator.push_str(&t),
             Some("meta:keyword") => keywords.push(t),
             Some("meta:creation-date") => m.created.push_str(&t),
             Some("dc:date") => mod_date.push_str(&t),
             _ => {}
         },
     });
-    if m.author.is_empty() {
-        m.author = creator;
-    }
     if m.created.is_empty() {
         m.created = mod_date;
     }
