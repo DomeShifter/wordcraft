@@ -33,7 +33,7 @@ fn struck(text: &str, struck: (usize, usize), suggesting: bool) -> Session {
     s.author = "Ada".into();
     run(&mut s, "review.trackChanges", json!({"value": true}));
     select(&mut s, struck.0, struck.1);
-    run(&mut s, "edit.delete", json!({}));
+    run(&mut s, "text.delete", json!({}));
     assert_eq!(first(&s.doc).text, text, "a suggested deletion is still there");
     s.author = "Bob".into();
     run(&mut s, "review.trackChanges", json!({"value": suggesting}));
@@ -84,14 +84,18 @@ fn added<'a>(before: &str, now: &'a str) -> (usize, &'a str) {
     (at, new)
 }
 
-/// Runs `id` at each place beside or on what Ada struck; `check` gets the document before, the one after, and where
-/// the new thing is.
-fn at_every_place(suggesting: bool, check: impl Fn(&str, &Document, Session, (usize, usize))) {
+/// Runs each command at each place beside or on what Ada struck; `right` gets the document before, the one after, and
+/// where the new thing is. All that are wrong are named together.
+fn at_every_place(suggesting: bool, right: impl Fn(&Document, Session, (usize, usize)) -> bool) {
+    let mut wrong = Vec::new();
     for (id, params) in commands() {
         // Behind the strike, before it at the start of the paragraph, and with the struck words selected.
         for (text, gone, sel) in [(TEXT, (5, 9), (9, 9)), ("gone end.", (0, 4), (0, 0)), (TEXT, (5, 9), (5, 9))] {
             if id == "insert.link" && sel.0 != sel.1 {
                 continue; // That links the words themselves.
+            }
+            if !suggesting && sel.0 != sel.1 {
+                continue; // Replacing the struck words is a real deletion in Editing.
             }
             let mut s = struck(text, gone, suggesting);
             if id == "insert.crossReference" {
@@ -105,9 +109,12 @@ fn at_every_place(suggesting: bool, check: impl Fn(&str, &Document, Session, (us
             let (at, new) = added(&first(&before).text, &first(&s.doc).text);
             let end = at + new.len();
             assert!(end > at, "{id}: something new");
-            check(&format!("{id} {params:.40} at {sel:?} of {text:?}"), &before, s, (at, end));
+            if !right(&before, s, (at, end)) {
+                wrong.push(format!("{id} {} at {}..{}", params.to_string().chars().take(30).collect::<String>(), sel.0, sel.1));
+            }
         }
     }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
 fn who(doc: &Document, rev: Option<u32>) -> Option<&str> {
@@ -126,59 +133,53 @@ fn runs(doc: &Document, from: usize, to: usize) -> Vec<CharProps> {
 
 #[test]
 fn what_a_command_puts_in_while_suggesting_is_this_persons_insertion() {
-    at_every_place(true, |what, before, s, (from, to)| {
-        for c in runs(&s.doc, from, to) {
-            assert_eq!((who(&s.doc, c.ins), who(&s.doc, c.del)), (Some("Bob"), None), "{what}");
-        }
-        assert_eq!(gone(&s.doc), gone(before), "{what}: Ada's strike is as it was");
+    at_every_place(true, |before, s, (from, to)| {
+        let mine = runs(&s.doc, from, to).iter().all(|c| (who(&s.doc, c.ins), c.del) == (Some("Bob"), None));
+        mine && gone(&s.doc) == gone(before)
     });
 }
 
 #[test]
 fn accepting_everything_keeps_what_was_put_in_beside_a_strike() {
-    at_every_place(true, |what, before, mut s, (from, to)| {
+    at_every_place(true, |before, mut s, (from, to)| {
         let new = first(&s.doc).text[from..to].to_string();
         run(&mut s, "review.acceptAll", json!({}));
-        assert_eq!(first(&s.doc).text, first(before).text.replace("gone", &new), "{what}");
+        first(&s.doc).text == first(before).text.replace("gone", &new)
     });
 }
 
 #[test]
 fn rejecting_everything_takes_out_what_was_put_in_and_nothing_else() {
-    at_every_place(true, |what, before, mut s, _| {
+    at_every_place(true, |before, mut s, _| {
         run(&mut s, "review.rejectAll", json!({}));
-        assert_eq!(first(&s.doc).text, first(before).text, "{what}");
-        assert!(first(&s.doc).run_ranges().all(|(_, c)| c.ins.is_none() && c.del.is_none()), "{what}");
+        first(&s.doc).text == first(before).text && first(&s.doc).run_ranges().all(|(_, c)| c.ins.is_none() && c.del.is_none())
     });
 }
 
 #[test]
 fn undo_takes_it_back_in_one_step() {
-    at_every_place(true, |what, before, mut s, _| {
+    at_every_place(true, |before, mut s, _| {
         run(&mut s, "edit.undo", json!({}));
-        assert!(s.doc.same_content(before), "{what}");
-        assert_eq!(runs(&s.doc, 0, 99), runs(before, 0, 99), "{what}: the strike too");
+        s.doc.same_content(before) && runs(&s.doc, 0, 99) == runs(before, 0, 99)
     });
 }
 
 #[test]
 fn in_editing_it_is_ordinary_text_beside_a_strike() {
-    at_every_place(false, |what, before, mut s, (from, to)| {
-        if what.contains("(5, 9) of") {
-            return; // Replacing the struck words is a real deletion in Editing.
-        }
-        assert!(runs(&s.doc, from, to).iter().all(|c| c.ins.is_none() && c.del.is_none()), "{what}");
+    at_every_place(false, |before, mut s, (from, to)| {
+        let plain = runs(&s.doc, from, to).iter().all(|c| c.ins.is_none() && c.del.is_none());
         let new = first(&s.doc).text[from..to].to_string();
         run(&mut s, "review.acceptAll", json!({}));
-        assert_eq!(first(&s.doc).text, first(before).text.replace("gone", &new), "{what}");
+        plain && first(&s.doc).text == first(before).text.replace("gone", &new)
     });
 }
 
 #[test]
 fn beside_somebody_elses_insertion_it_is_still_this_persons() {
+    let mut wrong = Vec::new();
     for (id, params) in commands() {
         if id == "insert.crossReference" {
-            continue; // Needs a bookmark; the two tests above have it.
+            continue; // Needs a bookmark; the tests above have it.
         }
         let mut s = Session::new(Document::from_text("Keep end."));
         s.author = "Ada".into();
@@ -189,10 +190,11 @@ fn beside_somebody_elses_insertion_it_is_still_this_persons() {
         let before = first(&s.doc).text.to_string();
         run(&mut s, id, params);
         let (from, new) = added(&before, &first(&s.doc).text);
-        for c in runs(&s.doc, from, from + new.len()) {
-            assert_eq!((who(&s.doc, c.ins), c.del), (Some("Bob"), None), "{id}");
+        if runs(&s.doc, from, from + new.len()).iter().any(|c| (who(&s.doc, c.ins), c.del) != (Some("Bob"), None)) {
+            wrong.push(id);
         }
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 #[test]
@@ -211,7 +213,7 @@ fn a_formula_in_a_table_cell_beside_a_strike_is_kept() {
     run(&mut s, "review.trackChanges", json!({"value": true}));
     s.author = "Ada".into();
     sel(&mut s, 0, 4);
-    run(&mut s, "edit.delete", json!({}));
+    run(&mut s, "text.delete", json!({}));
     s.author = "Bob".into();
     sel(&mut s, 4, 4);
     run(&mut s, "table.formula", json!({"formula": "=1+1"}));
@@ -225,6 +227,7 @@ fn a_formula_in_a_table_cell_beside_a_strike_is_kept() {
 
 #[test]
 fn it_is_still_a_suggestion_after_saving_and_opening() {
+    let mut wrong = Vec::new();
     for (id, params) in commands() {
         if matches!(id, "insert.crossReference") {
             continue;
@@ -238,9 +241,12 @@ fn it_is_still_a_suggestion_after_saving_and_opening() {
         run(&mut yes, "review.acceptAll", json!({}));
         run(&mut no, "review.rejectAll", json!({}));
         let kept = first(&yes.doc).text.to_string();
-        assert!(kept.starts_with("Keep ") && kept.ends_with(" end.") && kept.len() > "Keep  end.".len() && !kept.contains("gone"), "{id}: {kept:?}");
-        assert_eq!(first(&no.doc).text, TEXT, "{id}");
+        let right = kept.starts_with("Keep ") && kept.ends_with(" end.") && kept.len() > "Keep  end.".len() && !kept.contains("gone");
+        if !right || first(&no.doc).text != TEXT {
+            wrong.push(format!("{id}: accepted {kept:?}, rejected {:?}", first(&no.doc).text));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 fn links(s: &Session) -> Vec<(String, String)> {
