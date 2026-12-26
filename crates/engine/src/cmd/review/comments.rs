@@ -94,8 +94,26 @@ pub(super) fn reply(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"id": id}))
 }
 
+/// Random comment numbers stay well under 2^31, which other programs count up to, with room to go
+/// on counting from the largest.
+const RANDOM_IDS: std::ops::RangeInclusive<u32> = 1..=1_000_000_000;
+
 /// An id no comment has: one past the largest, or the lowest free one once a file used `u32::MAX`.
+/// With [`Session::random_comment_ids`] a random one of [`RANDOM_IDS`] that nothing Undo, Redo or
+/// Paste can bring back has either.
 fn comment_id(s: &Session) -> Result<u32, CmdError> {
+    if s.random_comment_ids {
+        let used = s.comment_ids_in_use();
+        let mut bytes = [0u8; 8];
+        for _ in 0..100 {
+            getrandom::fill(&mut bytes).map_err(|e| CmdError::Failed(format!("no random number for the comment: {e}")))?;
+            let id = u64::from_le_bytes(bytes) % u64::from(RANDOM_IDS.end() - RANDOM_IDS.start() + 1);
+            let id = RANDOM_IDS.start() + u32::try_from(id).unwrap_or(0);
+            if !used.contains(&id) {
+                return Ok(id);
+            }
+        }
+    }
     let ids = &s.doc.comments;
     wordcraft_doc::free_id(ids.keys().next_back().copied(), ids.keys().copied(), 0).ok_or_else(|| CmdError::Failed("no free comment id".into()))
 }
@@ -381,6 +399,12 @@ pub(crate) struct ClipComments {
     document_id: u64,
     fragment: wordcraft_doc::edit::Fragment,
     items: Vec<Dropped>,
+}
+
+impl ClipComments {
+    pub(crate) fn ids(&self) -> Vec<u32> {
+        self.items.iter().map(|d| d.id).collect()
+    }
 }
 
 /// The comment ids with a start mark, with an end mark, and the paragraphs of a clipboard copy.

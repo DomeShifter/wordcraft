@@ -108,6 +108,7 @@ impl Session {
             registry,
             author: "WordCraft User".into(),
             initials: String::new(),
+            random_comment_ids: false,
             painter: None,
             status: String::new(),
             new_header_parts,
