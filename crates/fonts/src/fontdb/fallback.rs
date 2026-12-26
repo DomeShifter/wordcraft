@@ -29,6 +29,26 @@ impl FontDb {
         Some(if styled.family.eq_ignore_ascii_case(&base.family) && styled.covers(c) && styled.id != exclude { styled } else { base })
     }
 
+    /// The colour emoji font, once one is there (card 625).
+    pub fn color_emoji(&self) -> Option<Arc<FontFace>> {
+        self.fallback_for('\u{1F600}', u32::MAX).filter(|f| f.has_color_glyphs())
+    }
+
+    /// [`Self::fallback_styled`] for text that is not an emoji: never the colour emoji font, which
+    /// also holds digits, arrows and pictographs in their text form. So the fallback for such text
+    /// is the same before and after that font arrives.
+    pub fn fallback_text(&self, c: char, exclude: u32, bold: bool, italic: bool) -> Option<Arc<FontFace>> {
+        let found = self.fallback_styled(c, exclude, bold, italic)?;
+        if !crate::script::is_color_emoji_family(&found.family) {
+            return Some(found);
+        }
+        let faces = self.read_faces();
+        let mut order: Vec<&Arc<FontFace>> =
+            faces.iter().filter(|f| f.id != exclude && !crate::script::is_color_emoji_family(&f.family) && f.covers(c)).collect();
+        order.sort_by_key(|f| (!f.family.eq_ignore_ascii_case(FALLBACK_FAMILY), f.italic, (f.weight - 400.0).abs() as i32));
+        order.first().map(|f| Arc::clone(f))
+    }
+
     /// The fallback search, cached per (character, excluded face) until more faces load.
     fn cached_fallback(&self, c: char, exclude: u32) -> Option<Arc<FontFace>> {
         let n = self.read_faces().len();
