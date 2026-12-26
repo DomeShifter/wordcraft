@@ -1,9 +1,11 @@
 //! The colours of a dark page (StarDocs 0074): fills stay dark, and every text is readable on what
 //! is really behind it. A light page passes through here unchanged.
-use super::{Affine, Document, Draw, RenderOptions, Rgb, ShapeKind, contrast, kurbo, media, shape_path};
+use super::{Affine, Arc, Document, Draw, HashMap, Mutex, Pixmap, RenderOptions, Rgb, ShapeKind, contrast, kurbo, media, shape_path};
 
 /// The contrast dark-page text gets at least, unless the author's own colours had less (WCAG AA).
 const READABLE: f32 = 4.5;
+/// A see-through picture whose visible parts have less contrast with the page than this is hard to see.
+const VISIBLE: f32 = 3.0;
 /// Steps from the turned colour to white or black.
 const STEPS: u32 = 64;
 /// From this opacity a picture is what the eye sees behind a text.
@@ -119,7 +121,7 @@ impl<'a> Behind<'a> {
             let q = moved(n.into, p);
             let hit = match n.draw {
                 Draw::Image { .. } => {
-                    if picture_covers(doc, n.draw, q) && self.shown(n.clip, p) {
+                    if picture_covers(doc, opts, n.draw, q) && self.shown(n.clip, p) {
                         return Back::Picture;
                     }
                     continue;
@@ -168,7 +170,7 @@ fn in_shape(rect: &wordcraft_geom::Rect, kind: ShapeKind, corner: Option<u32>, p
 }
 
 /// Whether `draw` (an image) is what the eye sees at `p`: not beside it, nor through its clear parts.
-fn picture_covers(doc: &Document, draw: &Draw, p: wordcraft_geom::Point) -> bool {
+fn picture_covers(doc: &Document, opts: &RenderOptions, draw: &Draw, p: wordcraft_geom::Point) -> bool {
     let Draw::Image { rect, media, crop, alpha, fx, .. } = draw else { return false };
     if !rect.contains(p) || *alpha < COVERS || rect.w <= 0.0 || rect.h <= 0.0 {
         return false;
@@ -177,10 +179,47 @@ fn picture_covers(doc: &Document, draw: &Draw, p: wordcraft_geom::Point) -> bool
         return true;
     }
     let Some(pm) = media::pixmap_for(doc, media, *fx) else { return false };
+    if on_white(doc, opts, media, *fx, &pm) {
+        return true;
+    }
     let [cl, ct, vis_w, vis_h] = wordcraft_metafile::crop_window(*crop);
     let (u, v) = (f64::from((p.x - rect.x) / rect.w) * vis_w + cl, f64::from((p.y - rect.y) / rect.h) * vis_h + ct);
     let (w, h) = (usize::from(pm.width()), usize::from(pm.height()));
     let at = |t: f64, n: usize| ((t * n as f64).max(0.0) as usize).min(n.saturating_sub(1));
     let a = pm.data().get(at(v, h) * w + at(u, w)).map_or(255, |c| c.a);
     f32::from(a) / 255.0 * *alpha >= COVERS
+}
+
+/// Whether a picture gets white behind it on a dark page: it is see-through and part of what shows
+/// would hardly be seen there (black lines and letters). Worked out once per picture.
+pub(crate) fn on_white(doc: &Document, opts: &RenderOptions, key: &str, fx: wordcraft_doc::picfx::PicFx, pm: &Arc<Pixmap>) -> bool {
+    static KNOWN: std::sync::OnceLock<Mutex<media::MediaCache<bool>>> = std::sync::OnceLock::new();
+    if !opts.dark {
+        return false;
+    }
+    let Some(bytes) = doc.media.get(key) else { return false };
+    let known = KNOWN.get_or_init(|| Mutex::new(media::MediaCache { map: HashMap::new(), bytes: 0 }));
+    let paper = opts.blank_paper();
+    let name = format!("{key}#{paper:?}{},{}", fx.bright, fx.contrast);
+    if let Some(v) = media::lock(known).get(&name, bytes) {
+        return v;
+    }
+    let v = hard_to_see(pm, paper);
+    media::lock(known).insert(&name, bytes, v, name.len());
+    v
+}
+
+fn hard_to_see(pm: &Pixmap, paper: Rgb) -> bool {
+    let (mut seen, mut clear, mut lost) = (0usize, 0usize, 0usize);
+    for p in pm.data() {
+        if p.a < 128 {
+            clear += 1;
+            continue;
+        }
+        seen += 1;
+        let f = |v: u8| (u32::from(v) * 255 / u32::from(p.a)).min(255) as u8;
+        lost += usize::from(contrast(Rgb(f(p.r), f(p.g), f(p.b)), paper) < VISIBLE);
+    }
+    // A few clear pixels are rounded corners; a few dark ones are a detail.
+    clear * 50 > pm.data().len() && lost * 10 > seen
 }

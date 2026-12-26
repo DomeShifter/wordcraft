@@ -918,6 +918,13 @@ fn draw_mark_text(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     }
 }
 
+/// White under a see-through picture on a dark page, as its author saw it.
+fn white_behind(ctx: &mut RenderContext, r: &kurbo::Rect, alpha: f32, view: Affine) {
+    ctx.set_transform(view);
+    ctx.set_paint(color(Rgb::WHITE, if alpha.is_finite() { alpha } else { 1.0 }));
+    ctx.fill_rect(r);
+}
+
 fn draw_image(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
     let Draw::Image { rect, media, crop, alpha, fx, .. } = it else { return };
     let (doc, view) = (fr.doc, fr.view);
@@ -926,6 +933,9 @@ fn draw_image(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         return;
     }
     if let Some(v) = vector_for(doc, media) {
+        if fr.opts.dark {
+            white_behind(ctx, &r, *alpha, view);
+        }
         draw_vector(ctx, &v, &r, crop, *alpha, view);
         return;
     }
@@ -935,6 +945,9 @@ fn draw_image(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         ctx.fill_rect(&r);
         return;
     };
+    if dark::on_white(doc, fr.opts, media, *fx, &pm) {
+        white_behind(ctx, &r, *alpha, view);
+    }
     let (pw, ph) = (pm.width().max(1) as f64, pm.height().max(1) as f64);
     let [cl, ct, vis_w, vis_h] = wordcraft_metafile::crop_window(*crop);
     let sx = r.width() / (pw * vis_w);

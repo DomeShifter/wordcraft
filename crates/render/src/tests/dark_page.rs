@@ -213,6 +213,34 @@ fn letters_over_a_photo_keep_their_colour() {
     assert_eq!(rgb(img.pixel(20, 350)), Rgb(240, 230, 200), "the photo keeps its colours");
 }
 
+/// A see-through graph of black lines gets white behind it; a bright see-through logo and a photo
+/// don't, and letters over the logo's clear part follow the page.
+#[test]
+fn a_black_see_through_picture_is_drawn_on_white() {
+    let page = |bytes: Vec<u8>, dark: bool| {
+        let mut d = Document::from_text("x");
+        let mut p = text("WWWWWWWW", None);
+        let o = picture(&mut d, bytes, (200.0, 200.0), at_page(Wrap::BehindText, 72.0, 60.0));
+        p.insert_object(0, o, &Default::default()).unwrap();
+        d.body = vec![para_block(p)];
+        shot(&d, 1.0, dark)
+    };
+    let paper = Rgb(DARK_PAPER, DARK_PAPER, DARK_PAPER);
+    let lines = |c: [u8; 4]| png(100, 100, move |x, _| if x % 10 < 2 { c } else { [0, 0, 0, 0] });
+    let below = (80, 150, 260, 250); // on the picture, under the text
+    let letters = (76, 74, 200, 100);
+    let black = page(lines([0, 0, 0, 255]), true);
+    assert!(count(&black, below, Rgb::WHITE) > 5000, "white behind the lines");
+    assert_eq!(count(&black, below, paper), 0);
+    assert!(count(&black, letters, paper) < 20, "only the soft edges of black letters");
+    let bright = page(lines([255, 220, 0, 255]), true);
+    assert!(count(&bright, below, paper) > 5000, "a bright one stands on the page");
+    assert!(count(&bright, letters, Rgb::WHITE) > 20, "letters over its clear part are white");
+    let photo = page(png(100, 100, |_, _| [20, 20, 20, 255]), true);
+    assert_eq!(count(&photo, below, Rgb(20, 20, 20)), 180 * 100, "a dark photo is left alone");
+    assert!(count(&page(lines([0, 0, 0, 255]), false), below, Rgb::WHITE) > 5000, "light page: as ever");
+}
+
 /// An equation's bar is drawn like its letters, not like a background.
 #[test]
 fn an_equations_bar_is_drawn_like_its_letters() {
