@@ -23,6 +23,7 @@ mod paste_hidden;
 mod paste_mso_list;
 mod revision_checks;
 mod stardocs;
+mod suggest_insert;
 mod typing;
 mod wordart;
 
