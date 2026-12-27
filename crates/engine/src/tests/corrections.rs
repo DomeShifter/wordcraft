@@ -411,10 +411,12 @@ fn while_suggesting_somebody_elses_insertion_is_left_alone() {
 /// While suggesting, "--" typed against words that were there: only the hyphens are his, and only they change.
 #[test]
 fn while_suggesting_hyphens_against_old_words_become_a_dash() {
-    let mut s = suggesting("Old");
-    typ(&mut s, "--new ");
-    assert_eq!(text(&s), "Old\u{2014}new ");
-    assert_eq!(refused(s)[0].0, "Old");
+    for (old, typed, want) in [("Old", "--new ", "Old\u{2014}new "), ("Old ", "-- new ", "Old \u{2013} new "), ("Old ", "- new ", "Old \u{2013} new ")] {
+        let mut s = suggesting(old);
+        typ(&mut s, typed);
+        assert_eq!(text(&s), want);
+        assert_eq!(refused(s)[0].0, old, "{typed:?} refused: the dash goes too");
+    }
     // The hyphens were there; the word behind them is his.
     let mut s = suggesting("Old--");
     typ(&mut s, "new ");
