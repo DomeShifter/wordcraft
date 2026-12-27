@@ -215,7 +215,8 @@ fn double_space_period(s: &mut Session) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// "word -- word" → en dash, "word--word" → em dash (on the space after).
+/// "word -- word" → en dash, "word--word" → em dash (on the space after). The dash is formatted, and
+/// marked as an insertion, like the hyphens and not like the text before them (StarDocs 0083).
 fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     let f = s.sel.focus.clone();
     let Some(para) = s.doc.para_at(&f) else { return Ok(false) };
@@ -227,7 +228,7 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     {
         // "word -- word" → "word – word" once the next word is typed.
         let p = s.doc.para_mut(f.story, &f.path)?;
-        let props = p.props_at(i + 1).clone().without_symbol();
+        let props = p.props_of_char(i + 1).clone().without_symbol();
         p.delete(i + 1, i + 3)?;
         p.insert_text(i + 1, "\u{2013}", &props)?;
         s.sel = Selection::caret(Pos { off: f.off + 1, ..f });
@@ -238,7 +239,7 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         && may_take_away(s, &f, i + 1, i + 2)
     {
         let p = s.doc.para_mut(f.story, &f.path)?;
-        let props = p.props_at(i + 1).clone().without_symbol();
+        let props = p.props_of_char(i + 1).clone().without_symbol();
         p.delete(i + 1, i + 2)?;
         p.insert_text(i + 1, "\u{2013}", &props)?;
         s.sel = Selection::caret(Pos { off: f.off + 2, ..f });
@@ -259,7 +260,7 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     }
     for &i in &at {
         let p = s.doc.para_mut(f.story, &f.path)?;
-        let props = p.props_at(i).clone().without_symbol();
+        let props = p.props_of_char(i).clone().without_symbol();
         p.delete(i, i + 2)?;
         p.insert_text(i, "\u{2014}", &props)?;
     }
