@@ -423,3 +423,183 @@ fn while_suggesting_hyphens_against_old_words_become_a_dash() {
     assert_eq!(text(&s), "Old--new ");
     assert_eq!(refused(s)[0].0, "Old--");
 }
+
+/// Every linked piece of the first paragraph: its text and where it goes.
+fn links(s: &Session) -> Vec<(String, String)> {
+    let p = s.doc.body[0].as_para().unwrap();
+    p.run_ranges().filter_map(|(r, c)| c.link.clone().map(|to| (p.text[r].to_string(), to))).collect()
+}
+
+fn link(text: &str, to: &str) -> (String, String) {
+    (text.to_string(), to.to_string())
+}
+
+/// A page with `text` on it, written by somebody else when `suggest`; whoever types now suggests, or doesn't.
+fn page_with(text: &str, suggest: bool) -> Session {
+    match suggest {
+        true => suggesting(text),
+        false => all_on(text),
+    }
+}
+
+/// Typing on behind a finished address must not build its link again from other letters.
+#[test]
+fn a_finished_address_keeps_its_target_when_typed_on() {
+    for suggest in [false, true] {
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "https://a.org/foo--bar ");
+        let whole = [link("https://a.org/foo--bar", "https://a.org/foo--bar")];
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/foo--bar ", whole.to_vec()), "suggesting: {suggest}");
+        typ(&mut s, "\u{8}. ");
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/foo--bar. ", whole.to_vec()), "suggesting: {suggest}");
+    }
+}
+
+/// With links switched off the letters are the only copy of the address.
+#[test]
+fn an_address_without_a_link_stays_as_typed() {
+    for suggest in [false, true] {
+        for word in [
+            "https://a.org/foo--bar",
+            "HTTP://a.org/foo--bar",
+            "Www.a.org/foo--bar",
+            "(https://a.org/foo--bar)",
+            "https://a.org/x:)",
+            "https://a.org/wait...",
+            "https://a.org/(_foo_",
+            "jane--doe@example.org",
+            "<jane--doe@example.org>,",
+            "jane@example.org...",
+        ] {
+            for key in [" ", "\n"] {
+                let mut s = page_with("See ", suggest);
+                run(&mut s, "tools.autocorrect", json!({"links": false}));
+                typ(&mut s, &format!("{word}{key}"));
+                assert_eq!(text(&s).trim_end(), format!("See {word}"), "{key:?}, suggesting: {suggest}");
+                assert_eq!(links(&s), []);
+            }
+        }
+        // Words that only look a little like one are corrected as ever.
+        for (word, want) in [("foo--@bar", "foo\u{2014}@bar"), ("me@home...", "me@home\u{2026}"), ("wwwa--b", "wwwa\u{2014}b")] {
+            let mut s = page_with("See ", suggest);
+            typ(&mut s, &format!("{word} "));
+            assert_eq!(text(&s), format!("See {want} "), "control, suggesting: {suggest}");
+        }
+    }
+}
+
+#[test]
+fn an_address_links_to_what_was_typed() {
+    for suggest in [false, true] {
+        for key in [" ", "\n"] {
+            let mut s = page_with("See ", suggest);
+            typ(&mut s, &format!("https://a.org/wait...{key}"));
+            assert_eq!(text(&s).trim_end(), "See https://a.org/wait...", "{key:?}, suggesting: {suggest}");
+            assert_eq!(links(&s), [link("https://a.org/wait", "https://a.org/wait")], "{key:?}, suggesting: {suggest}");
+        }
+        // One's own abbreviation is for words, not for an address that is the same.
+        let mut s = page_with("See ", suggest);
+        run(&mut s, "tools.autocorrect", json!({"add": {"from": "www.a.org", "to": "our page"}}));
+        typ(&mut s, "www.a.org ");
+        assert_eq!((text(&s).as_str(), links(&s)), ("See www.a.org ", vec![link("www.a.org", "http://www.a.org")]), "suggesting: {suggest}");
+    }
+}
+
+/// A link that is there already goes where its maker sent it, whatever its text says.
+#[test]
+fn a_word_that_holds_a_link_is_left_alone() {
+    for shown in ["https://a.org/one", "www.a.org/one", "teh", "a--b", "wait...", "*bold*", "monday"] {
+        for keys in [" ", ". ", "\n"] {
+            for suggest in [false, true] {
+                let mut s = all_on("See ");
+                run(&mut s, "insert.link", json!({"url": "https://b.org/two", "text": shown}));
+                if suggest {
+                    s.author = "Bob".into();
+                    run(&mut s, "review.trackChanges", json!({"value": true}));
+                }
+                run(&mut s, "caret.docEnd", json!({}));
+                let there = links(&s);
+                assert_eq!(there, [link(shown, "https://b.org/two")], "control");
+                typ(&mut s, keys);
+                assert_eq!(links(&s), there, "{shown:?} and {keys:?}, suggesting: {suggest}");
+                assert_eq!(text(&s).trim_end(), format!("See {shown}{}", keys.trim_end()), "{keys:?}, suggesting: {suggest}");
+            }
+        }
+        // His own link, made while he suggests.
+        let mut s = suggesting("See ");
+        run(&mut s, "insert.link", json!({"url": "https://b.org/two", "text": shown}));
+        run(&mut s, "caret.docEnd", json!({}));
+        typ(&mut s, " ");
+        assert_eq!((text(&s), links(&s)), (format!("See {shown} "), vec![link(shown, "https://b.org/two")]), "his own suggestion");
+    }
+    // The dash of a linked "red - blue" belongs to the link too.
+    for shown in ["red - blue", "red -- blue"] {
+        let mut s = all_on("See ");
+        run(&mut s, "insert.link", json!({"url": "https://b.org/two", "text": shown}));
+        run(&mut s, "caret.docEnd", json!({}));
+        typ(&mut s, " ");
+        assert_eq!(links(&s), [link(shown, "https://b.org/two")]);
+    }
+}
+
+/// After Undo a second space is no reason to make the dash again.
+#[test]
+fn an_undone_dash_stays_undone() {
+    for (typed, want) in [("red - blue ", "Red \u{2013} blue "), ("red -- blue ", "Red \u{2013} blue ")] {
+        for suggest in [false, true] {
+            let mut s = page_with("", suggest);
+            run(&mut s, "tools.autocorrect", json!({"doubleSpacePeriod": false}));
+            typ(&mut s, typed);
+            assert_eq!(text(&s), want, "control");
+            run(&mut s, "edit.undo", json!({}));
+            let back = text(&s);
+            assert!(back.contains('-'), "{back}");
+            typ(&mut s, " ");
+            assert_eq!(text(&s), format!("{back} "), "suggesting: {suggest}");
+        }
+    }
+}
+
+/// A dash made while suggesting: accepted it stays, and it goes with the words when each suggestion is refused by itself.
+#[test]
+fn a_suggested_dash_is_accepted_or_refused_with_its_words() {
+    for (old, typed, want) in [("Old", "--new ", "Old\u{2014}new "), ("Old ", "-- new ", "Old \u{2013} new "), ("Old ", "- new ", "Old \u{2013} new ")] {
+        let mut s = suggesting(old);
+        typ(&mut s, typed);
+        run(&mut s, "review.acceptAll", json!({}));
+        assert_eq!(refused(s)[0].0, want, "accepted, nothing is left to refuse");
+
+        let mut s = suggesting(old);
+        typ(&mut s, typed);
+        for _ in 0..5 {
+            run(&mut s, "caret.docStart", json!({}));
+            // Nothing left to go to is an answer too.
+            if s.run("review.nextChange", &json!({})).is_err() || s.run("review.reject", &json!({})).is_err() {
+                break;
+            }
+        }
+        assert_eq!(text(&s), old, "{typed:?}: refused one by one");
+        assert_eq!(refused(s)[0].0, old);
+    }
+}
+
+/// Bob's hyphens directly against Alice's suggestion: his become a dash, hers stays, and each goes by itself.
+#[test]
+fn a_suggested_dash_against_somebody_elses_suggestion() {
+    let mut s = suggesting("Old ");
+    s.author = "Alice".into();
+    typ(&mut s, "hers");
+    s.author = "Bob".into();
+    typ(&mut s, "--his ");
+    assert_eq!(text(&s), "Old hers\u{2014}his ");
+    let p = s.doc.body[0].as_para().unwrap();
+    let who = |t: &str| p.props_of_char(p.text.find(t).unwrap()).ins.map(|i| s.doc.revisions[i as usize].author.clone());
+    assert_eq!((who("hers").as_deref(), who("\u{2014}").as_deref(), who("his").as_deref()), (Some("Alice"), Some("Bob"), Some("Bob")));
+    // Her hyphens and his word: hers to change, not his.
+    let mut s = suggesting("Old ");
+    s.author = "Alice".into();
+    typ(&mut s, "hers--");
+    s.author = "Bob".into();
+    typ(&mut s, "his ");
+    assert_eq!(text(&s), "Old hers--his ");
+}
