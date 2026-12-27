@@ -1,0 +1,287 @@
+//! StarDocs 0083: what is corrected while typing. One Undo right after a correction gives back exactly what was
+//! typed, Enter included; while Suggesting no correction takes away text that was there already; the built-in words
+//! and the person's own list are two choices.
+
+use serde_json::{Value, json};
+use wordcraft_doc::{Document, Pos, StoryRef};
+
+use crate::Session;
+
+fn run(s: &mut Session, id: &str, v: Value) {
+    s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"));
+}
+
+/// `\n` is Enter, everything else is typed.
+fn typ(s: &mut Session, keys: &str) {
+    for c in keys.chars() {
+        match c {
+            '\n' => run(s, "text.newParagraph", json!({})),
+            c => run(s, "text.insert", json!({"text": c.to_string()})),
+        }
+    }
+}
+
+fn text(s: &Session) -> String {
+    s.doc.plain_text(StoryRef::Body)
+}
+
+/// Text, formatting and paragraph settings of the whole page, and how many blocks it has.
+fn page(s: &Session) -> (usize, Vec<String>) {
+    let paras = s.doc.body.iter().filter_map(|b| b.as_para());
+    let one = |p: &wordcraft_doc::Paragraph| {
+        let runs: Vec<_> = p.run_ranges().map(|(r, c)| (r, c.clone())).collect();
+        format!("{:?} {runs:?} {:?} {:?}", p.text, p.props, p.mark)
+    };
+    (s.doc.body.len(), paras.map(one).collect())
+}
+
+const OFF_AT_FIRST: [&str; 2] = ["boldItalic", "doubleSpacePeriod"];
+
+/// A session with every correction this file tries switched on.
+fn all_on(text: &str) -> Session {
+    let mut s = Session::new(Document::from_text(text));
+    for k in OFF_AT_FIRST {
+        run(&mut s, "tools.autocorrect", json!({k: true}));
+    }
+    run(&mut s, "tools.autocorrect", json!({"add": {"from": "brb", "to": "be right back"}}));
+    run(&mut s, "caret.docEnd", json!({}));
+    s
+}
+
+/// What stands before the caret, and the keys that each end it with a correction.
+const CASES: &[(&str, &str)] = &[
+    ("A teh", " .\n"),
+    ("A brb", " .\n"),
+    ("A (c)", " .\n"),
+    ("A 1/2", " .\n"),
+    ("A wait...", " \n"),
+    ("A ok:)", " .\n"),
+    ("A WOrd", " .\n"),
+    ("A wORD", " .\n"),
+    ("A monday", " .\n"),
+    ("A 1st", " .\n"),
+    ("A end. next", " .\n"),
+    ("next", " .\n"),
+    ("A www.example.org", " .\n"),
+    ("A *bold*", " .\n"),
+    ("A _teh_", " .\n"),
+    ("A -- b", " "),
+    ("A - b", " "),
+    ("A a--b", " "),
+    ("A b ", " "),
+    ("*", " "),
+    ("1.", " "),
+    ("---", "\n"),
+    ("+--+--+", "\n"),
+];
+
+#[test]
+fn one_undo_gives_back_what_was_typed_and_redo_the_correction() {
+    for (before, keys) in CASES {
+        for key in keys.chars() {
+            let key = key.to_string();
+            let mut plain = all_on(before);
+            run(&mut plain, "tools.autocorrect", json!({"enabled": false}));
+            typ(&mut plain, &key);
+            let mut s = all_on(before);
+            typ(&mut s, &key);
+            let what = format!("{before:?} and {key:?}");
+            assert_ne!(page(&s), page(&plain), "{what}: control, it is corrected");
+            let corrected = (page(&s), s.sel.clone());
+            run(&mut s, "edit.undo", json!({}));
+            assert_eq!((page(&s), &s.sel), (page(&plain), &plain.sel), "{what}: Undo");
+            run(&mut s, "edit.redo", json!({}));
+            assert_eq!((page(&s), s.sel.clone()), corrected, "{what}: Redo");
+            run(&mut s, "edit.undo", json!({}));
+            run(&mut s, "edit.undo", json!({}));
+            assert_eq!(text(&s), *before, "{what}: the second Undo takes the key itself");
+        }
+    }
+}
+
+#[test]
+fn undo_right_after_a_quote_gives_the_straight_one() {
+    for (before, key, curly) in [
+        ("", '"', '\u{201C}'),
+        ("", '\'', '\u{2018}'),
+        ("Say ", '"', '\u{201C}'),
+        ("Say \u{201C}hi", '"', '\u{201D}'),
+        ("don", '\'', '\u{2019}'),
+        ("\u{00E9}", '\'', '\u{2019}'),
+    ] {
+        let mut s = all_on(before);
+        typ(&mut s, &key.to_string());
+        assert_eq!(text(&s), format!("{before}{curly}"));
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(text(&s), format!("{before}{key}"));
+        assert_eq!(s.sel.focus, Pos::body(0, before.len() + 1), "the caret stays behind it");
+        run(&mut s, "edit.redo", json!({}));
+        assert_eq!(text(&s), format!("{before}{curly}"));
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(text(&s), before);
+        // What is typed after the straight quote joins it.
+        let mut s = all_on(before);
+        typ(&mut s, &key.to_string());
+        run(&mut s, "edit.undo", json!({}));
+        typ(&mut s, "x");
+        assert_eq!(text(&s), format!("{before}{key}x"));
+    }
+}
+
+#[test]
+fn a_quote_over_a_selection_comes_back_in_two_steps() {
+    let mut s = all_on("Say it now");
+    run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": 4}, "focus": {"block": 0, "off": 6}}));
+    typ(&mut s, "\"");
+    assert_eq!(text(&s), "Say \u{201C} now");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), "Say \" now");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), "Say it now");
+}
+
+/// Quotes stay part of the piece of typing they stand in: only Undo as the very next thing is about the quote.
+#[test]
+fn quotes_make_no_undo_steps() {
+    let mut s = all_on("");
+    typ(&mut s, "x \"don't\" y");
+    assert_eq!(text(&s), "X \u{201C}don\u{2019}t\u{201D} y");
+    let steps = s.undo_depth();
+    typ(&mut s, "\"a\" 'b' \"c\"");
+    assert_eq!(s.undo_depth(), steps, "no step for a quote");
+    let mut s = all_on("");
+    typ(&mut s, "Don't");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), "", "letters came after the quote");
+    // The caret went away and came back: the quote is no longer the last thing done.
+    let mut s = all_on("");
+    typ(&mut s, "Don'");
+    run(&mut s, "caret.left", json!({}));
+    run(&mut s, "caret.right", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), "");
+    // A step picked in the list of Undo is the whole step.
+    let mut s = all_on("");
+    typ(&mut s, "Don'");
+    run(&mut s, "edit.undoTo", json!({"count": 1}));
+    assert_eq!(text(&s), "");
+    // One typed as it is, without a correction, has none to take back.
+    let mut s = all_on("");
+    typ(&mut s, "a");
+    run(&mut s, "text.insert", json!({"text": "\u{2019}"}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), "");
+}
+
+/// Undo takes the straight quote's own place, also when 500 steps are kept already: the oldest one stays.
+#[test]
+fn a_quote_pushes_no_step_out() {
+    let mut s = all_on("");
+    for _ in 0..crate::doc_state::MAX_UNDO + 20 {
+        typ(&mut s, "a\n");
+    }
+    typ(&mut s, "\"");
+    let steps = s.undo_depth();
+    run(&mut s, "edit.undo", json!({}));
+    assert!(text(&s).ends_with('"'));
+    assert_eq!(s.undo_depth(), steps);
+}
+
+fn suggesting(text: &str) -> Session {
+    let mut s = all_on(text);
+    s.author = "Bob".into();
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    s
+}
+
+/// The page as it is when every suggestion is refused.
+fn refused(mut s: Session) -> Vec<(String, bool)> {
+    run(&mut s, "review.rejectAll", json!({}));
+    s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| (p.text.clone(), p.props.numbering.is_some() || p.props.borders.is_some())).collect()
+}
+
+/// Bob, who suggests, ends a word that was there already.
+#[test]
+fn while_suggesting_a_correction_leaves_the_text_that_was_there() {
+    for (before, keys) in CASES {
+        for key in keys.chars() {
+            let mut s = suggesting(before);
+            typ(&mut s, &key.to_string());
+            let what = format!("{before:?} and {key:?}");
+            if key != '\n' {
+                assert_eq!(text(&s), format!("{before}{key}"), "{what}");
+            }
+            let left = refused(s);
+            assert_eq!(left[0], (before.to_string(), false), "{what}: every suggestion refused");
+        }
+    }
+    // Half of the word is his own: it is not his to correct.
+    let mut s = suggesting("A te");
+    typ(&mut s, "h ");
+    assert_eq!(text(&s), "A teh ");
+    assert_eq!(refused(s)[0].0, "A te");
+}
+
+#[test]
+fn while_suggesting_ones_own_words_are_corrected_as_suggestions() {
+    for (typed, want) in [
+        ("teh ", "The ".to_string()),
+        ("a (c) ", "A © ".into()),
+        ("a WOrd ", "A Word ".into()),
+        ("a monday.", "A Monday.".into()),
+        ("a -- b ", "A – b ".into()),
+        ("a b  ", "A b. ".into()),
+        ("a \"b\"", "A “b”".into()),
+        ("* x", "x".into()),
+        ("1. x", "x".into()),
+    ] {
+        let mut s = suggesting("");
+        typ(&mut s, typed);
+        assert_eq!(text(&s), want, "{typed:?}");
+        assert_eq!(refused(s), [(String::new(), false)], "{typed:?}: every suggestion refused");
+    }
+}
+
+/// "Words and signs" are the words from Docs only: the person's own list and the fractions have their own switches.
+#[test]
+fn the_built_in_words_have_a_switch_of_their_own() {
+    let typed = "A brb teh (c) wait... ok:) 1/2 --> ";
+    let with = |v: Value| {
+        let mut s = all_on("");
+        run(&mut s, "tools.autocorrect", v);
+        typ(&mut s, typed);
+        text(&s)
+    };
+    assert_eq!(with(json!({})), "A be right back the © wait… ok☺ ½ → ");
+    assert_eq!(with(json!({"builtInWords": false})), "A be right back teh (c) wait... ok:) ½ --> ");
+    assert_eq!(with(json!({"builtInWords": false, "fractions": false})), "A be right back teh (c) wait... ok:) 1/2 --> ");
+    assert_eq!(with(json!({"replaceText": false})), typed);
+    let old: crate::cmd::tools::AutoCorrectPrefs = serde_json::from_value(json!({"replaceText": true})).unwrap();
+    assert_eq!(old, Default::default(), "preferences from before have the words on");
+}
+
+/// One switch for a line of --- and a table of +--+--+.
+#[test]
+fn the_switch_for_lines_is_for_tables_too() {
+    for (line, blocks) in [("---", 1), ("+--+--+", 2)] {
+        let mut s = all_on("");
+        typ(&mut s, &format!("{line}\n"));
+        assert!(!text(&s).contains(line), "{line}: control");
+        assert!(s.doc.body.len() >= blocks);
+        let mut s = all_on("");
+        run(&mut s, "tools.autocorrect", json!({"borderLines": false}));
+        typ(&mut s, &format!("{line}\n"));
+        assert_eq!(text(&s), format!("{line}\n"));
+        assert!(s.doc.body.iter().all(|b| b.as_para().is_some_and(|p| p.props.borders.is_none())), "{line}");
+    }
+}
+
+#[test]
+fn no_sentence_begins_after_the_abbreviations_of_a_paper() {
+    for typed in ["Smith et al. found it", "See Brown, ed. for more", "Brown and Hill, eds. have it", "We asked prof. smith to come"] {
+        let mut s = all_on("");
+        typ(&mut s, typed);
+        assert_eq!(text(&s), typed);
+    }
+}

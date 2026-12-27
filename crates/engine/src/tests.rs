@@ -12,6 +12,7 @@ use crate::{Session, cmd};
 
 mod bidi;
 mod check_boxes;
+mod corrections;
 mod documents;
 mod find_apostrophes;
 mod font_sizes;
