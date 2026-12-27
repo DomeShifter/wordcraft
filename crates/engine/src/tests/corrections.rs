@@ -603,3 +603,286 @@ fn a_suggested_dash_against_somebody_elses_suggestion() {
     typ(&mut s, "his ");
     assert_eq!(text(&s), "Old hers--his ");
 }
+
+/// Every link on the page goes where its words say, and there are `n` of them.
+fn honest(s: &Session, n: usize, what: &str) {
+    let all = links(s);
+    assert_eq!(all.len(), n, "{what}: {all:?}");
+    for (says, goes) in &all {
+        let want = if says.starts_with("www.") { format!("http://{says}") } else { says.clone() };
+        assert_eq!(goes, &want, "{what}");
+    }
+}
+
+fn own(says: &str) -> (String, String) {
+    link(says, says)
+}
+
+/// The caret goes `off` bytes into the first paragraph; with `to` that far is selected.
+fn go(s: &mut Session, off: usize, to: usize) {
+    run(s, "select.range", json!({"anchor": {"block": 0, "off": off}, "focus": {"block": 0, "off": to}}));
+}
+
+/// An address that is put right after it became a link: the link goes where it now says.
+#[test]
+fn a_link_follows_the_letters_of_its_address() {
+    for suggest in [false, true] {
+        for (keys, want, linked) in [
+            ("https://a.org/morx \u{8}\u{8}e ", "https://a.org/more ", "https://a.org/more"),
+            ("https://a.org/one/two \u{8}\u{8}\u{8}\u{8} ", "https://a.org/one/ ", "https://a.org/one/"),
+            ("https://a.org \u{8}/more ", "https://a.org/more ", "https://a.org/more"),
+            ("https://a.org/morx \u{8}\u{8}", "https://a.org/mor", "https://a.org/mor"),
+            ("https://a.org/morx \u{8}\u{8}e, ", "https://a.org/more, ", "https://a.org/more"),
+            ("https://a.org/morx \u{8}\u{8}e\n", "https://a.org/more\n", "https://a.org/more"),
+        ] {
+            let mut s = page_with("See ", suggest);
+            typ(&mut s, keys);
+            assert_eq!(text(&s), format!("See {want}"), "{keys:?}, suggesting: {suggest}");
+            assert_eq!(links(&s), [own(linked)], "{keys:?}, suggesting: {suggest}");
+        }
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "www.a.org/morx \u{8}\u{8}e ");
+        assert_eq!(links(&s), [link("www.a.org/more", "http://www.a.org/more")]);
+        // Nothing left that is an address: no link either.
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "https://a.org \u{8}\u{8}\u{8}\u{8}\u{8}\u{8}");
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://", vec![]), "suggesting: {suggest}");
+    }
+}
+
+/// Every way to change the middle of an address, from "See https://a.org/one/two now".
+#[test]
+fn a_link_follows_a_change_in_the_middle() {
+    type Edit = (&'static str, usize, usize, &'static str, serde_json::Value, &'static str, usize);
+    let edits: &[Edit] = &[
+        ("Backspace", 20, 20, "text.backspace", json!({}), "See https://a.org/oe/two now", 1),
+        ("Delete", 19, 19, "text.delete", json!({}), "See https://a.org/oe/two now", 1),
+        ("a letter", 19, 19, "text.insert", json!({"text": "X"}), "See https://a.org/oXne/two now", 1),
+        ("a letter over letters", 19, 21, "text.insert", json!({"text": "X"}), "See https://a.org/oX/two now", 1),
+        ("Cut", 22, 25, "edit.cut", json!({}), "See https://a.org/one/ now", 1),
+        ("a paste", 19, 19, "edit.paste", json!({"text": "XY"}), "See https://a.org/oXYne/two now", 1),
+        ("Replace", 0, 0, "edit.replaceAll", json!({"text": "one", "with": "three"}), "See https://a.org/three/two now", 1),
+        ("a space", 19, 19, "text.insert", json!({"text": " "}), "See https://a.org/o ne/two now", 1),
+        ("Enter", 19, 19, "text.newParagraph", json!({}), "See https://a.org/o\nne/two now", 1),
+        ("the beginning gone", 4, 12, "text.delete", json!({}), "See a.org/one/two now", 0),
+    ];
+    for (what, from, to, id, v, want, n) in edits {
+        for suggest in [false, true] {
+            let mut s = page_with("", suggest);
+            typ(&mut s, "See https://a.org/one/two now");
+            assert_eq!(links(&s), [own("https://a.org/one/two")], "control");
+            go(&mut s, *from, *to);
+            run(&mut s, id, v.clone());
+            assert_eq!(text(&s), *want, "{what}, suggesting: {suggest}");
+            honest(&s, *n, what);
+            let rest = s.doc.body.get(1).and_then(|b| b.as_para());
+            assert!(rest.is_none_or(|p| p.run_ranges().all(|(_, c)| c.link.is_none())), "{what}: what went to a new line is no address");
+            run(&mut s, "edit.undo", json!({}));
+            assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/one/two now", vec![own("https://a.org/one/two")]), "{what}: one Undo");
+            run(&mut s, "edit.redo", json!({}));
+            assert_eq!(text(&s), *want, "{what}: Redo");
+            honest(&s, *n, what);
+        }
+    }
+}
+
+/// Undo step by step: at no moment does a link go elsewhere than it says.
+#[test]
+fn undo_of_a_repaired_address_is_true_at_every_step() {
+    for suggest in [false, true] {
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "https://a.org/morx \u{8}\u{8}e ");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/more ", vec![own("https://a.org/mor")]), "the link only");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/mor", vec![own("https://a.org/mor")]), "then what was typed");
+        while s.undo_depth() > 0 {
+            run(&mut s, "edit.undo", json!({}));
+            honest(&s, links(&s).len(), "Undo");
+        }
+        while run_ok(&mut s, "edit.redo") {
+            honest(&s, links(&s).len(), "Redo");
+        }
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/more ", vec![own("https://a.org/more")]));
+    }
+}
+
+/// Did the command run and change something?
+fn run_ok(s: &mut Session, id: &str) -> bool {
+    let before = page(s);
+    s.run(id, &json!({})).is_ok() && page(s) != before
+}
+
+/// A link that goes elsewhere than its words say was made so by somebody: no edit changes where it goes.
+#[test]
+fn a_link_to_another_page_never_gets_another_target() {
+    for (says, goes) in [
+        ("https://a.org/one", "https://b.org/two"),
+        ("https://a.org/one", "https://a.org/one/two"),
+        ("https://a.org/one/two", "https://a.org/one"),
+        ("www.a.org/one", "https://www.a.org/one"),
+        ("our page", "https://a.org/one"),
+    ] {
+        for suggest in [false, true] {
+            let made = || {
+                let mut s = page_with("See ", suggest);
+                run(&mut s, "insert.link", json!({"url": goes, "text": says}));
+                run(&mut s, "caret.docEnd", json!({}));
+                s
+            };
+            let end = 4 + says.len();
+            for (keys, off) in [("\u{8}", end), ("\u{8}e ", end), ("/more ", end), (" ", end), ("X", end - 2), ("\u{8}", end - 2)] {
+                let mut s = made();
+                go(&mut s, off, off);
+                typ(&mut s, keys);
+                assert!(links(&s).iter().all(|(_, to)| to == goes) && !links(&s).is_empty(), "{says} and {keys:?}, suggesting: {suggest}: {:?}", links(&s));
+            }
+        }
+    }
+    // A new text for a link in the Link window is a choice too, not a repair of the address.
+    let mut s = all_on("See ");
+    typ(&mut s, "https://a.org/one ");
+    go(&mut s, 4, 21);
+    run(&mut s, "insert.link", json!({"url": "https://a.org/one", "text": "our page"}));
+    assert_eq!(links(&s), [link("our page", "https://a.org/one")]);
+}
+
+/// Links switched off: a link that is there follows its letters, but no new letters become part of it.
+#[test]
+fn with_links_off_a_link_still_says_where_it_goes() {
+    for suggest in [false, true] {
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "https://a.org/morx ");
+        run(&mut s, "tools.autocorrect", json!({"links": false}));
+        typ(&mut s, "\u{8}\u{8}e ");
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/more ", vec![own("https://a.org/mor")]), "suggesting: {suggest}");
+    }
+}
+
+/// Bob suggests in an address that isn't his: it goes where it went until his suggestion is decided on.
+#[test]
+fn a_suggestion_in_somebody_elses_address_moves_its_link_when_accepted() {
+    let address = "https://a.org/one/two";
+    for hers_is_a_suggestion in [false, true] {
+        for (from, to, id, v, accepted) in [
+            (22, 25, "text.delete", json!({}), "https://a.org/one/"),
+            (19, 19, "text.insert", json!({"text": "X"}), "https://a.org/oXne/two"),
+            (19, 21, "text.insert", json!({"text": "X"}), "https://a.org/oX/two"),
+        ] {
+            let made = || {
+                let mut s = if hers_is_a_suggestion { suggesting("See ") } else { all_on("See ") };
+                s.author = "Alice".into();
+                typ(&mut s, &format!("{address} "));
+                run(&mut s, "review.trackChanges", json!({"value": true}));
+                s.author = "Bob".into();
+                go(&mut s, from, to);
+                run(&mut s, id, v.clone());
+                assert!(links(&s).iter().all(|(_, goes)| goes == address), "not decided yet: {:?}", links(&s));
+                s
+            };
+            let mut s = made();
+            run(&mut s, "review.acceptAll", json!({}));
+            assert_eq!((text(&s), links(&s)), (format!("See {accepted} "), vec![own(accepted)]), "accepted, hers a suggestion: {hers_is_a_suggestion}");
+            if !hers_is_a_suggestion {
+                let mut s = made();
+                run(&mut s, "review.rejectAll", json!({}));
+                assert_eq!((text(&s), links(&s)), (format!("See {address} "), vec![own(address)]), "refused");
+            }
+        }
+        // Typed right behind it: plain text, and her link stays as it is.
+        let mut s = if hers_is_a_suggestion { suggesting("See ") } else { all_on("See ") };
+        s.author = "Alice".into();
+        typ(&mut s, address);
+        run(&mut s, "text.newParagraph", json!({}));
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        s.author = "Bob".into();
+        go(&mut s, 25, 25);
+        typ(&mut s, "/more ");
+        assert_eq!(links(&s), [own(address)]);
+    }
+}
+
+/// Opening a document or typing elsewhere in it changes no link, also not in the same paragraph.
+#[test]
+fn links_of_a_document_change_only_by_an_edit_of_their_own_letters() {
+    let mut made = all_on("");
+    for (says, goes) in [("https://a.org/one", "https://a.org/one"), ("https://a.org/x", "https://b.org/y"), ("https://a.org/one", "https://a.org/old")] {
+        run(&mut made, "insert.link", json!({"url": goes, "text": says}));
+        typ(&mut made, " and ");
+    }
+    let mut s = Session::new(made.doc.clone());
+    let there = links(&s);
+    assert_eq!(there.len(), 3, "{there:?}");
+    run(&mut s, "caret.docEnd", json!({}));
+    typ(&mut s, "more teh a--b \u{8}\u{8}\n");
+    go(&mut s, 0, 0);
+    typ(&mut s, "First ");
+    assert_eq!(links(&s), there);
+    // One letter of the first address: that link alone.
+    go(&mut s, 23, 23);
+    typ(&mut s, "\u{8}");
+    let mut want = there;
+    want[0] = own("https://a.org/on");
+    assert_eq!(links(&s), want);
+}
+
+/// An address in a table cell and in a header follows its letters too.
+#[test]
+fn a_link_in_a_table_follows_its_letters() {
+    let mut s = all_on("");
+    run(&mut s, "insert.table", json!({"rows": 1, "cols": 1}));
+    typ(&mut s, "https://a.org/morx \u{8}\u{8}");
+    let mut found = Vec::new();
+    for path in s.doc.para_paths(StoryRef::Body) {
+        let p = s.doc.para(StoryRef::Body, &path).unwrap();
+        found.extend(p.run_ranges().filter_map(|(r, c)| c.link.clone().map(|to| (p.text[r].to_string(), to))));
+    }
+    assert_eq!(found, [own("https://a.org/mor")]);
+}
+
+/// "www." and "https:" end a word before the address is whole: at the start of a sentence they get no capital.
+#[test]
+fn an_address_at_the_start_of_a_sentence_gets_no_capital() {
+    for address in ["www.a.org", "https://a.org", "http://a.org/x"] {
+        for before in ["", "One. "] {
+            let mut s = all_on(before);
+            typ(&mut s, &format!("{address} "));
+            assert_eq!(text(&s), format!("{before}{address} "));
+            assert_eq!(links(&s).len(), 1);
+        }
+    }
+    let mut s = all_on("");
+    typ(&mut s, "so. www https ");
+    assert_eq!(text(&s), "So. Www https ", "control: words without the rest of an address");
+}
+
+/// The apostrophe of an address stays straight, typed at once or later; the quotes around it are curly.
+#[test]
+fn an_apostrophe_in_an_address_stays_straight() {
+    for suggest in [false, true] {
+        for on in [true, false] {
+            for word in ["https://a.org/it's", "o'brien@a.org", "https://a.org/it's/bob's"] {
+                let mut s = page_with("See ", suggest);
+                run(&mut s, "tools.autocorrect", json!({"links": on}));
+                typ(&mut s, &format!("{word} "));
+                assert_eq!(text(&s), format!("See {word} "), "links: {on}, suggesting: {suggest}");
+                honest(&s, usize::from(on && !word.contains('@')), word);
+            }
+        }
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "'https://a.org/one' \"www.a.org\" it's ");
+        assert_eq!(text(&s), "See \u{2018}https://a.org/one\u{2019} \u{201C}www.a.org\u{201D} it\u{2019}s ");
+        // Typed into the link later.
+        let mut s = page_with("See ", suggest);
+        typ(&mut s, "https://a.org/its ");
+        go(&mut s, 20, 20);
+        typ(&mut s, "'");
+        assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/it's ", vec![own("https://a.org/it's")]));
+    }
+    // Curly quotes switched off: a curly one was typed on purpose.
+    let mut s = all_on("See ");
+    run(&mut s, "tools.autocorrect", json!({"smartQuotes": false}));
+    run(&mut s, "text.insert", json!({"text": "https://a.org/it\u{2019}s"}));
+    typ(&mut s, " ");
+    assert_eq!(text(&s), "See https://a.org/it\u{2019}s ");
+}
