@@ -852,7 +852,11 @@ fn a_shorter_address_as_a_title_keeps_the_chosen_page() {
             // A letter typed in the title that isn't decided yet, with Suggesting off again.
             let mut s = titled(title, hers);
             run(&mut s, "review.trackChanges", json!({"value": false}));
-            let at = text(&s).rfind(&format!("{title} now")).unwrap() + title.len() - 1;
+            // The title stands in front of the address that is struck out.
+            let para = s.doc.body[0].as_para().unwrap();
+            let there = para.run_ranges().find(|(_, c)| c.link.is_some() && c.del.is_none()).map(|(r, _)| r).unwrap();
+            assert_eq!(&para.text[there.clone()], title, "control");
+            let at = there.end - 1;
             go(&mut s, at, at);
             typ(&mut s, "x");
             leads_on(&s, &format!("a letter in the title, {what}"));
