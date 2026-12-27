@@ -794,6 +794,102 @@ fn a_titled_link_pasted_over_its_address_keeps_its_link() {
     }
 }
 
+/// A title that is an address itself, only shorter, or a part of one.
+const SHORT: [&str; 3] = ["https://a.org", "www.a.org/one", "a.org/one"];
+const LONG: &str = "https://a.org/one?id=5";
+
+/// Somebody types [`LONG`], as a suggestion or not, and then a title for it is suggested in the Link window.
+fn titled(title: &str, hers_is_a_suggestion: bool) -> Session {
+    let mut s = page_with("", hers_is_a_suggestion);
+    s.author = "Alice".into();
+    typ(&mut s, &format!("See {LONG} now"));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    s.author = "Bob".into();
+    go(&mut s, 4, 4 + LONG.len());
+    run(&mut s, "insert.link", json!({"url": LONG, "text": title}));
+    s
+}
+
+/// Every link still leads to [`LONG`], and there is one.
+fn leads_on(s: &Session, what: &str) {
+    assert!(!links(s).is_empty() && links(s).iter().all(|(_, to)| to == LONG), "{what}: {:?}", links(s));
+}
+
+/// A shorter address suggested as the title of a longer one keeps the page that was chosen, however it is decided.
+#[test]
+fn a_shorter_address_as_a_title_keeps_the_chosen_page() {
+    for title in SHORT {
+        for hers in [false, true] {
+            let what = format!("{title}, hers a suggestion: {hers}");
+            let mut s = titled(title, hers);
+            leads_on(&s, &what);
+            run(&mut s, "review.acceptAll", json!({}));
+            assert_eq!((text(&s), links(&s)), (format!("See {title} now"), vec![link(title, LONG)]), "accepted, {what}");
+            if !hers {
+                let mut s = titled(title, hers);
+                run(&mut s, "review.rejectAll", json!({}));
+                assert_eq!((text(&s), links(&s)), (format!("See {LONG} now"), vec![own(LONG)]), "refused, {what}");
+            }
+            // One by one, the first or the second suggestion first.
+            for second_first in [false, true] {
+                for (one, two) in [("accept", "accept"), ("reject", "reject"), ("accept", "reject"), ("reject", "accept")] {
+                    if hers {
+                        continue;
+                    }
+                    let mut s = titled(title, hers);
+                    for (decide, skip) in [(one, second_first), (two, false)] {
+                        run(&mut s, "caret.docStart", json!({}));
+                        for _ in 0..=usize::from(skip) {
+                            run(&mut s, "review.nextChange", json!({}));
+                        }
+                        run(&mut s, &format!("review.{decide}"), json!({}));
+                        // Both refused or accepted crosswise can leave no text at all, and then no link.
+                        assert!(links(&s).iter().all(|(_, to)| to == LONG), "{one} {two}, second first: {second_first}, {what}: {:?}", links(&s));
+                    }
+                    let want = match (one, two) {
+                        ("accept", "accept") => title,
+                        ("reject", "reject") => LONG,
+                        _ => continue,
+                    };
+                    assert_eq!((text(&s), links(&s)), (format!("See {want} now"), vec![link(want, LONG)]), "{one} {two}, second first: {second_first}, {what}");
+                }
+            }
+            // A letter typed in the title that isn't decided yet, with Suggesting off again.
+            let mut s = titled(title, hers);
+            run(&mut s, "review.trackChanges", json!({"value": false}));
+            let at = text(&s).rfind(&format!("{title} now")).unwrap() + title.len() - 1;
+            go(&mut s, at, at);
+            typ(&mut s, "x");
+            leads_on(&s, &format!("a letter in the title, {what}"));
+        }
+    }
+}
+
+/// A link with a shorter address as its title, pasted over the bare address, keeps the page that was chosen.
+#[test]
+fn a_shorter_address_pasted_as_a_title_keeps_the_chosen_page() {
+    for title in SHORT {
+        for suggest in [false, true] {
+            let html = json!({"html": format!("<a href=\"{LONG}\">{title}</a>")});
+            let mut s = page_with("", suggest);
+            typ(&mut s, &format!("See {LONG} now"));
+            go(&mut s, 4, 4 + LONG.len());
+            run(&mut s, "edit.paste", html.clone());
+            assert_eq!((text(&s), links(&s)), (format!("See {title} now"), vec![link(title, LONG)]), "suggesting: {suggest}");
+        }
+        // Over somebody else's address, while Suggesting.
+        let mut s = all_on("");
+        typ(&mut s, &format!("See {LONG} now"));
+        s.author = "Bob".into();
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        go(&mut s, 4, 4 + LONG.len());
+        run(&mut s, "edit.paste", json!({"html": format!("<a href=\"{LONG}\">{title}</a>")}));
+        leads_on(&s, title);
+        run(&mut s, "review.acceptAll", json!({}));
+        assert_eq!((text(&s), links(&s)), (format!("See {title} now"), vec![link(title, LONG)]), "accepted");
+    }
+}
+
 /// Capitals change how an address looks, not where it goes.
 #[test]
 fn capitals_leave_the_target_of_an_address() {
