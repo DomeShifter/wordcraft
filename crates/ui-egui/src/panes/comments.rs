@@ -135,6 +135,17 @@ pub(crate) fn has_comment_drafts(app: &WordApp) -> bool {
     d.document == app.session.document_id() && !(d.edits.is_empty() && d.replies.is_empty())
 }
 
+impl WordApp {
+    /// The comments of the open document whose reply box has words that aren't posted yet. A host page
+    /// that changes the document itself (Starbase's Docs, when somebody else saved comments) must not
+    /// take these comments away: the box, and the words, would go with them.
+    pub fn replies_typed(&self) -> Vec<u32> {
+        let d = &self.comment_drafts;
+        let typed = d.replies.iter().filter(|(_, text)| !text.trim().is_empty()).map(|(id, _)| *id);
+        if d.document == self.session.document_id() { typed.collect() } else { Vec::new() }
+    }
+}
+
 fn drafts(app: &mut WordApp) -> &mut CommentDrafts {
     let document = app.session.document_id();
     app.comment_drafts.of(document)
