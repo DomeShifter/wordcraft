@@ -11,11 +11,12 @@ fn run(s: &mut Session, id: &str, v: Value) {
     s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"));
 }
 
-/// `\n` is Enter, everything else is typed.
+/// `\n` is Enter, `\u{8}` is Backspace, everything else is typed.
 fn typ(s: &mut Session, keys: &str) {
     for c in keys.chars() {
         match c {
             '\n' => run(s, "text.newParagraph", json!({})),
+            '\u{8}' => run(s, "text.backspace", json!({})),
             c => run(s, "text.insert", json!({"text": c.to_string()})),
         }
     }
@@ -302,4 +303,121 @@ fn no_sentence_begins_after_the_abbreviations_of_a_paper() {
         typ(&mut s, typed);
         assert_eq!(text(&s), typed);
     }
+}
+
+/// Somebody takes the capital away with Backspace and types the word small: that is what they want, also when
+/// nothing is learned from it.
+#[test]
+fn a_word_made_small_again_stays_small() {
+    for learns in [true, false] {
+        for (before, word) in [("", "hello"), ("There. ", "world"), ("Really! ", "yes"), ("One\n", "two")] {
+            for end in [" ", ".", "\n"] {
+                let mut s = all_on("");
+                run(&mut s, "tools.autocorrect", json!({"autoAddFirstLetter": learns}));
+                typ(&mut s, before);
+                let mut capital = word.to_string();
+                capital[..1].make_ascii_uppercase();
+                typ(&mut s, &format!("{word}{end}"));
+                let what = format!("{before:?} {word:?} {end:?}, learns {learns}");
+                assert_eq!(text(&s), format!("{before}{capital}{end}"), "{what}: control");
+                // Twice: it isn't corrected the second time either.
+                for _ in 0..2 {
+                    typ(&mut s, &"\u{8}".repeat(word.len() + 1));
+                    typ(&mut s, &format!("{word}{end}"));
+                    assert_eq!(text(&s), format!("{before}{word}{end}"), "{what}");
+                }
+                // Another key after it is no new word.
+                typ(&mut s, "\u{8},");
+                assert_eq!(text(&s), format!("{before}{word},"), "{what}: a comma instead");
+            }
+        }
+    }
+    // Another word in its place, and the next sentence, begin with a capital as ever.
+    let mut s = all_on("");
+    run(&mut s, "tools.autocorrect", json!({"autoAddFirstLetter": false}));
+    typ(&mut s, "hello \u{8}\u{8}\u{8}\u{8}\u{8}\u{8}good day. now ");
+    assert_eq!(text(&s), "Good day. Now ");
+    // Only the end of the word was taken away: its capital was left there.
+    let mut s = all_on("");
+    typ(&mut s, "helo \u{8}\u{8}lo ");
+    assert_eq!(text(&s), "Hello ");
+}
+
+#[test]
+fn degrees_keep_their_two_capitals() {
+    for degree in [
+        "MSc", "BSc", "DSc", "MSci", "PhD", "DPhil", "MPhil", "MPhys", "MChem", "MMath", "MBiol", "MGeol", "MEng", "BEng", "DEng", "MEd", "BEd", "MRes",
+        "MArch", "BArch", "MPharm", "BPharm", "DPharm", "MPsych", "DPsych", "MMus", "BMus", "DMus", "MLitt", "BLitt", "DLitt", "MStat", "MComp", "MTh",
+        "BTh", "DTh", "MTheol", "MSt", "MCh", "BCh", "MAs", "BAs", "LLB", "LLM", "LLD", "MBA", "MBChB", "EdD", "DClinPsy", "MSW", "PGCE",
+    ] {
+        for end in [" ", ".", ",", "\n"] {
+            let mut s = all_on("");
+            typ(&mut s, &format!("A {degree}{end}"));
+            assert_eq!(text(&s), format!("A {degree}{end}"));
+        }
+    }
+    let mut s = all_on("");
+    typ(&mut s, "THe WOrd ");
+    assert_eq!(text(&s), "The Word ", "control");
+}
+
+/// Only the word just typed: two hyphens further back stay as they are, whoever left them there.
+#[test]
+fn two_hyphens_further_back_are_left_alone() {
+    let mut s = all_on("The old foo--bar here");
+    typ(&mut s, " and new ");
+    assert_eq!(text(&s), "The old foo--bar here and new ");
+    let mut s = all_on("");
+    typ(&mut s, "a--b ");
+    assert_eq!(text(&s), "A\u{2014}b ");
+    run(&mut s, "edit.undo", json!({}));
+    let back = text(&s);
+    assert!(back.contains("--"), "{back}");
+    typ(&mut s, "c ");
+    assert_eq!(text(&s), format!("{back}c "), "after Undo it stays");
+    let mut s = all_on("Red a--b");
+    run(&mut s, "tools.autocorrect", json!({"doubleSpacePeriod": false}));
+    typ(&mut s, " ");
+    run(&mut s, "edit.undo", json!({}));
+    typ(&mut s, " c ");
+    assert_eq!(text(&s), "Red a--b  c ", "nor by a second space");
+    // All of the word just typed, and hyphens with nothing after them yet.
+    for (typed, want) in [("the dog--big--ran ", "The dog\u{2014}big\u{2014}ran "), ("wait-- what ", "Wait\u{2014} what "), ("git --all ", "Git --all ")] {
+        let mut s = all_on("");
+        typ(&mut s, typed);
+        assert_eq!(text(&s), want);
+    }
+}
+
+/// Alice suggested a word; Bob, who suggests too, types behind it. It is hers, so it isn't corrected.
+#[test]
+fn while_suggesting_somebody_elses_insertion_is_left_alone() {
+    for (word, own) in [("teh", "the "), ("(c)", "© "), ("a--b", "a\u{2014}b "), ("1st", "1st "), ("x *bold*", "x bold ")] {
+        let mut s = suggesting("Old ");
+        s.author = "Alice".into();
+        typ(&mut s, word);
+        let hers = page(&s);
+        s.author = "Bob".into();
+        typ(&mut s, " ");
+        assert_eq!(text(&s), format!("Old {word} "), "{word}");
+        run(&mut s, "text.backspace", json!({}));
+        assert_eq!(page(&s), hers, "{word}: nothing of hers changed");
+        let mut s = suggesting("Old ");
+        typ(&mut s, &format!("{word} "));
+        assert_eq!(text(&s), format!("Old {own}"), "{word}: control, his own is corrected");
+    }
+}
+
+/// While suggesting, "--" typed against words that were there: only the hyphens are his, and only they change.
+#[test]
+fn while_suggesting_hyphens_against_old_words_become_a_dash() {
+    let mut s = suggesting("Old");
+    typ(&mut s, "--new ");
+    assert_eq!(text(&s), "Old\u{2014}new ");
+    assert_eq!(refused(s)[0].0, "Old");
+    // The hyphens were there; the word behind them is his.
+    let mut s = suggesting("Old--");
+    typ(&mut s, "new ");
+    assert_eq!(text(&s), "Old--new ");
+    assert_eq!(refused(s)[0].0, "Old--");
 }
