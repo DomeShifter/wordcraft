@@ -755,6 +755,55 @@ fn a_link_to_another_page_never_gets_another_target() {
     assert!(links(&s).iter().all(|(_, to)| to == "https://a.org/one"), "{:?}", links(&s));
 }
 
+/// Suggesting: the Link window gives an address a title. Accepted, the title keeps the link; refused, the address does.
+#[test]
+fn a_title_suggested_for_an_address_keeps_its_link() {
+    for title in ["our page", "a.org/one", "one"] {
+        for (decide, want) in [("review.acceptAll", title), ("review.rejectAll", "https://a.org/one")] {
+            let mut s = all_on("");
+            typ(&mut s, "See https://a.org/one now");
+            run(&mut s, "review.trackChanges", json!({"value": true}));
+            go(&mut s, 4, 21);
+            run(&mut s, "insert.link", json!({"url": "https://a.org/one", "text": title}));
+            run(&mut s, decide, json!({}));
+            assert_eq!((text(&s), links(&s)), (format!("See {want} now"), vec![link(want, "https://a.org/one")]), "{decide}");
+        }
+    }
+    // Letters suggested away are another matter: what is left is no address, and no link.
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one now");
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    s.author = "Bob".into();
+    go(&mut s, 4, 12);
+    run(&mut s, "text.delete", json!({}));
+    run(&mut s, "review.acceptAll", json!({}));
+    assert_eq!((text(&s).as_str(), links(&s)), ("See a.org/one now", vec![]));
+}
+
+/// A titled link pasted over the bare address of the same page keeps its link.
+#[test]
+fn a_titled_link_pasted_over_its_address_keeps_its_link() {
+    for title in ["our page", "a.org/one", "https://a.org/one in full"] {
+        for suggest in [false, true] {
+            let mut s = page_with("", suggest);
+            typ(&mut s, "See https://a.org/one now");
+            go(&mut s, 4, 21);
+            run(&mut s, "edit.paste", json!({"html": format!("<a href=\"https://a.org/one\">{title}</a>")}));
+            assert_eq!((text(&s), links(&s)), (format!("See {title} now"), vec![link(title, "https://a.org/one")]), "suggesting: {suggest}");
+        }
+    }
+}
+
+/// Capitals change how an address looks, not where it goes.
+#[test]
+fn capitals_leave_the_target_of_an_address() {
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one now");
+    go(&mut s, 4, 21);
+    run(&mut s, "format.changeCase", json!({"mode": "upper"}));
+    assert_eq!(links(&s), [link("HTTPS://A.ORG/ONE", "https://a.org/one")]);
+}
+
 /// Behind a link, letters join it only when a space or Enter has ended the address.
 #[test]
 fn a_link_grows_only_when_the_address_is_finished() {
