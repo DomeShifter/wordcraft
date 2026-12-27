@@ -305,7 +305,7 @@ impl Session {
             if let Some((before, ..)) = before_doc {
                 crate::cmd::fmt_revisions::record(self, id, before);
                 // A link made from an address goes where the address says now (StarDocs 0083).
-                crate::cmd::tools::links_follow(self, id, before);
+                crate::cmd::tools::links_follow(self, id, before, sel_before);
             }
             self.doc.ensure_nonempty();
             self.doc.prune_text_boxes();

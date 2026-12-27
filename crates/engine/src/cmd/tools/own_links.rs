@@ -14,7 +14,7 @@ use wordcraft_doc::para::OBJ;
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, StoryRef};
 
 use super::may_take_away;
-use crate::Session;
+use crate::{Selection, Session};
 
 /// Tables nested deeper than this aren't compared (hostile documents).
 const MAX_DEPTH: usize = 16;
@@ -45,15 +45,17 @@ struct Linked {
     /// The text without the letters marked as deleted.
     shown: String,
     /// The text without anybody's insertions, then with those of one author at a time: who made the link
-    /// may have suggested it, and somebody else a change in it.
-    by_author: Vec<(Option<String>, String)>,
+    /// may have suggested it, and somebody else a change in it. The last says whether any of these letters
+    /// is still there, not marked as deleted.
+    by_author: Vec<(Option<String>, String, bool)>,
 }
 
 impl Linked {
-    /// Does the link go where its words say, now or before a suggestion in it?
+    /// Does the link go where its words say, now or before a suggestion in it? An address that is struck out
+    /// whole says nothing any more: what stands beside it is a title that somebody chose.
     fn own(&self) -> bool {
         let says = |t: &String| target_of(t).is_some_and(|(to, _)| to == self.target);
-        says(&self.shown) || self.by_author.iter().any(|(_, t)| says(t))
+        says(&self.shown) || self.by_author.iter().any(|(_, t, there)| *there && says(t))
     }
 
     /// Is this what stayed of `old`, an address, when letters were taken out? Anything else was written by
@@ -70,7 +72,7 @@ fn linked(doc: &Document, para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
     for (r, c) in para.run_ranges() {
         let (Some(target), Some(text)) = (&c.link, para.text.get(r.clone())) else { continue };
         if !out.last().is_some_and(|(before, l)| before.end == r.start && l.target == *target) {
-            let by_author = vec![(None, String::new())];
+            let by_author = vec![(None, String::new(), false)];
             out.push((r.start..r.start, Linked { target: target.clone(), text: String::new(), shown: String::new(), by_author }));
         }
         let Some((range, l)) = out.last_mut() else { continue };
@@ -80,13 +82,14 @@ fn linked(doc: &Document, para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
             l.shown.push_str(text);
         }
         let author = c.ins.map(|i| doc.revisions.get(i as usize).map(|r| r.author.clone()).unwrap_or_default());
-        if author.is_some() && !l.by_author.iter().any(|(a, _)| *a == author) {
-            let plain = l.by_author.first().map(|(_, t)| t.clone()).unwrap_or_default();
-            l.by_author.push((author.clone(), plain));
+        if author.is_some() && !l.by_author.iter().any(|(a, ..)| *a == author) {
+            let (plain, there) = l.by_author.first().map(|(_, t, there)| (t.clone(), *there)).unwrap_or_default();
+            l.by_author.push((author.clone(), plain, there));
         }
-        for (a, t) in &mut l.by_author {
+        for (a, t, there) in &mut l.by_author {
             if author.is_none() || *a == author {
                 t.push_str(text);
+                *there |= c.del.is_none();
             }
         }
     }
@@ -161,7 +164,7 @@ fn chooses(id: &str) -> bool {
 
 /// After the command `id` edited `before` into the session's document: a link of the program whose words it
 /// changed goes where they say now, or is no link any more when they are no address.
-pub(crate) fn follow(s: &mut Session, id: &str, before: &Document) {
+pub(crate) fn follow(s: &mut Session, id: &str, before: &Document, sel_before: &Selection) {
     if chooses(id) {
         return;
     }
@@ -177,6 +180,12 @@ pub(crate) fn follow(s: &mut Session, id: &str, before: &Document) {
             Some(i) => drop(gone.swap_remove(i)),
             None => new.push(found),
         }
+    }
+    // A link that was selected whole was replaced by the paste: a pasted link keeps the target it came with.
+    if id.starts_with("edit.paste") {
+        let (from, to) = sel_before.ordered();
+        let end = |off: usize, story: &StoryRef, path: &Path| Pos { story: *story, path: path.clone(), off };
+        gone.retain(|(story, path, r, _)| end(r.start, story, path) < from || end(r.end, story, path) > to);
     }
     // Deciding on a suggestion settles it; suggesting itself leaves other people's text as it is.
     let decides = id.starts_with("review.accept") || id.starts_with("review.reject");
@@ -195,7 +204,7 @@ pub(crate) fn follow(s: &mut Session, id: &str, before: &Document) {
         // No other address in it: letters were taken out of the old one, or this is the text of a link that
         // somebody chose (a title, also one that was pasted) and stays as it is.
         let same = target.as_ref().is_none_or(|to| *to == link.target);
-        if same && (id.starts_with("edit.paste") || !from.iter().any(|g| link.rest_of(g))) {
+        if same && !from.iter().any(|g| link.rest_of(g)) {
             continue;
         }
         let Ok(para) = s.doc.para_mut(*story, path) else { continue };
