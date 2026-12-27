@@ -480,7 +480,7 @@ fn an_address_without_a_link_stays_as_typed() {
             }
         }
         // Words that only look a little like one are corrected as ever.
-        for (word, want) in [("foo--@bar", "foo\u{2014}@bar"), ("me@home...", "me@home\u{2026}"), ("wwwa--b", "wwwa\u{2014}b")] {
+        for (word, want) in [("foo--@bar", "foo\u{2014}@bar"), ("me@home...", "me@home\u{2026}"), ("me@home..so--on", "me@home..so\u{2014}on"), ("wwwa--b", "wwwa\u{2014}b")] {
             let mut s = page_with("See ", suggest);
             typ(&mut s, &format!("{word} "));
             assert_eq!(text(&s), format!("See {want} "), "control, suggesting: {suggest}");
