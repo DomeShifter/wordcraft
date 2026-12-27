@@ -773,6 +773,11 @@ fn a_footnote_in_an_address_and_an_address_in_a_footnote() {
     go(&mut s, 19, 19);
     run(&mut s, "references.footnote", json!({}));
     assert_eq!(links(&s), [own("https://a.org/o")], "{:?}", text(&s));
+    let mut with_field = all_on("");
+    typ(&mut with_field, "See https://a.org/one now");
+    go(&mut with_field, 19, 19);
+    run(&mut with_field, "insert.field", json!({"instr": "AUTHOR", "result": "Alice"}));
+    assert_eq!(links(&with_field), [own("https://a.org/o")], "a field: {:?}", text(&with_field));
     let StoryRef::Part(note) = s.sel.focus.story else { panic!("the caret is in the note") };
     typ(&mut s, "https://a.org/morx \u{8}\u{8}");
     let p = s.doc.parts[&note].blocks[0].as_para().unwrap();
@@ -789,6 +794,23 @@ fn a_new_word_over_a_whole_address_is_no_link() {
     typ(&mut s, "https");
     let first = s.doc.body[0].as_para().unwrap().props_of_char(4).link.clone();
     assert_eq!((text(&s).as_str(), first), ("See https now", None));
+    // Suggested over somebody else's address: hers stays as it was, and the new word is plain.
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one now");
+    s.author = "Bob".into();
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    go(&mut s, 4, 21);
+    typ(&mut s, "x");
+    assert_eq!(links(&s), [own("https://a.org/one")], "{:?}", text(&s));
+    // Over the end of an address: at each letter the link goes where its words say, and the space takes in the rest.
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one/two");
+    typ(&mut s, " \u{8}");
+    go(&mut s, 22, 25);
+    typ(&mut s, "three");
+    assert_eq!(links(&s), [own("https://a.org/one/")]);
+    typ(&mut s, " ");
+    assert_eq!(links(&s), [own("https://a.org/one/three")]);
 }
 
 /// Two suggestions in one address, decided one after the other: at the end it goes where it says.

@@ -44,7 +44,7 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     }
     let end = start + word.len();
     // A linked word is left alone, but an address that is typed on after it became a link stays one link.
-    let goes_on = ac.links && (on_enter || last.is_whitespace()) && goes_on(s, &f, start, end);
+    let goes_on = goes_on(s, &f, start, end);
     if (has_link(s, &f, start, end) && !goes_on) || !may_take_away(s, &f, start, end) {
         return Ok(());
     }
