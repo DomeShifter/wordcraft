@@ -31,10 +31,17 @@ pub(crate) fn target_of(word: &str) -> Option<(String, usize)> {
     Some((if www { format!("http://{url}") } else { url.to_string() }, url.len()))
 }
 
+/// Does `c` end an address: a space, or an object such as a field?
+fn ends(c: char) -> bool {
+    c.is_whitespace() || c == OBJ
+}
+
 /// Neighbouring text of one paragraph with the same target.
 #[derive(Clone, PartialEq)]
 struct Linked {
     target: String,
+    /// Every letter, also those marked as deleted.
+    text: String,
     /// The text without the letters marked as deleted.
     shown: String,
     /// The text without anybody's insertions, then with those of one author at a time: who made the link
@@ -48,6 +55,14 @@ impl Linked {
         let says = |t: &String| target_of(t).is_some_and(|(to, _)| to == self.target);
         says(&self.shown) || self.by_author.iter().any(|(_, t)| says(t))
     }
+
+    /// Is this what stayed of `old`, an address, when letters were taken out? Anything else was written by
+    /// somebody, such as a title for the address, and keeps its link.
+    fn rest_of(&self, old: &Linked) -> bool {
+        let mut letters = old.text.chars();
+        target_of(&old.text).is_some_and(|(to, _)| to == old.target)
+            && self.shown.chars().filter(|c| !ends(*c)).all(|c| letters.any(|o| o == c))
+    }
 }
 
 fn linked(doc: &Document, para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
@@ -56,10 +71,11 @@ fn linked(doc: &Document, para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
         let (Some(target), Some(text)) = (&c.link, para.text.get(r.clone())) else { continue };
         if !out.last().is_some_and(|(before, l)| before.end == r.start && l.target == *target) {
             let by_author = vec![(None, String::new())];
-            out.push((r.start..r.start, Linked { target: target.clone(), shown: String::new(), by_author }));
+            out.push((r.start..r.start, Linked { target: target.clone(), text: String::new(), shown: String::new(), by_author }));
         }
         let Some((range, l)) = out.last_mut() else { continue };
         range.end = r.end;
+        l.text.push_str(text);
         if c.del.is_none() {
             l.shown.push_str(text);
         }
@@ -98,8 +114,10 @@ fn collect(doc: &Document, story: StoryRef, blocks: &[Arc<Block>], other: &[Arc<
     if same == blocks.len() || at.len() > MAX_DEPTH * 3 {
         return;
     }
-    let kept: HashSet<*const Block> = other.iter().skip(same).map(Arc::as_ptr).collect();
-    for (i, block) in blocks.iter().enumerate().skip(same).filter(|(_, b)| !kept.contains(&Arc::as_ptr(b))) {
+    // Most commands change one paragraph: what is the same at the end is skipped too.
+    let tail = blocks.iter().skip(same).rev().zip(other.iter().skip(same).rev()).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
+    let kept: HashSet<*const Block> = other.iter().take(other.len() - tail).skip(same).map(Arc::as_ptr).collect();
+    for (i, block) in blocks.iter().enumerate().take(blocks.len() - tail).skip(same).filter(|(_, b)| !kept.contains(&Arc::as_ptr(b))) {
         at.push(i as u32);
         match &**block {
             Block::Para(p) => out.extend(linked(doc, p).into_iter().map(|(r, l)| (story, Path(at.clone()), r, l))),
@@ -134,7 +152,8 @@ fn changed(doc: &Document, other: &Document) -> Vec<Found> {
 
 /// Commands that choose a target themselves, or bring back or bring in a whole document.
 fn chooses(id: &str) -> bool {
-    matches!(id, "insert.link" | "insert.removeLink" | "fields.unlink" | "review.compare" | "review.combine")
+    // Capitals change how an address looks, not where it goes.
+    matches!(id, "insert.link" | "insert.removeLink" | "fields.unlink" | "format.changeCase" | "review.compare" | "review.combine")
         || matches!(id, "edit.undo" | "edit.undoTo" | "edit.redo")
         || id.starts_with("file.")
         || id.starts_with("mailings.")
@@ -163,8 +182,8 @@ pub(crate) fn follow(s: &mut Session, id: &str, before: &Document) {
     let decides = id.starts_with("review.accept") || id.starts_with("review.reject");
     for (story, path, range, link) in &new {
         // The links with this target that the command changed: all of them must be the program's.
-        let mut from = gone.iter().map(|(.., g)| g).filter(|g| g.target == link.target).peekable();
-        if from.peek().is_none() || !from.all(Linked::own) {
+        let from: Vec<&Linked> = gone.iter().map(|(.., g)| g).filter(|g| g.target == link.target).collect();
+        if from.is_empty() || !from.iter().all(|g| g.own()) {
             continue;
         }
         let at = Pos { story: *story, path: path.clone(), off: range.start };
@@ -172,8 +191,13 @@ pub(crate) fn follow(s: &mut Session, id: &str, before: &Document) {
             continue;
         }
         // Up to the first space or object; what comes behind it is no part of the address.
-        let ends = |c: char| c.is_whitespace() || c == OBJ;
         let target = link.shown.split(ends).next().and_then(target_of).map(|(to, _)| to);
+        // No other address in it: letters were taken out of the old one, or this is the text of a link that
+        // somebody chose (a title, also one that was pasted) and stays as it is.
+        let same = target.as_ref().is_none_or(|to| *to == link.target);
+        if same && (id.starts_with("edit.paste") || !from.iter().any(|g| link.rest_of(g))) {
+            continue;
+        }
         let Ok(para) = s.doc.para_mut(*story, path) else { continue };
         let stop = para
             .run_ranges()
