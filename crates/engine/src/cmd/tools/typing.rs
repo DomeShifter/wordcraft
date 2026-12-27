@@ -1,4 +1,5 @@
 use super::autocorrect::{AUTOCORRECT, AutoCap, AutoCorrectPrefs, SMILEYS};
+use super::own_links::{goes_on, target_of};
 use super::{CmdError, Pos, Selection, Session};
 
 /// Apply AutoCorrect to the word just before the caret (called after typing a space/punctuation):
@@ -41,7 +42,10 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         word = rest.to_string();
         opened = true;
     }
-    if has_link(s, &f, start, start + word.len()) || !may_take_away(s, &f, start, start + word.len()) {
+    let end = start + word.len();
+    // A linked word is left alone, but an address that is typed on after it became a link stays one link.
+    let goes_on = ac.links && (on_enter || last.is_whitespace()) && goes_on(s, &f, start, end);
+    if (has_link(s, &f, start, end) && !goes_on) || !may_take_away(s, &f, start, end) {
         return Ok(());
     }
     // The word's language (run, paragraph style, document default) picks the replacement list
@@ -85,6 +89,27 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         s.sel = Selection::caret(f.clone());
         word = format!("{}{fixed}{}", word.get(..at).unwrap_or(""), word.get(at + letters.len()..).unwrap_or(""));
     }
+    // The apostrophe of an address is a straight one; the letter behind it tells it from a closing quote.
+    if ac.smart_quotes && is_address(&word) {
+        let mut curly = Vec::new();
+        let mut behind = ' ';
+        for (i, c) in word.char_indices().rev() {
+            if c == '’' && behind.is_alphanumeric() {
+                curly.push(i);
+            }
+            behind = c;
+        }
+        for i in curly {
+            let (from, len) = (start + i, '’'.len_utf8());
+            let para = s.doc.para_mut(f.story, &f.path)?;
+            let props = para.props_of_char(from).clone();
+            para.delete(from, from + len)?;
+            para.insert_text(from, "'", &props)?;
+            word.replace_range(i..i + len, "'");
+            f.off -= len - 1;
+            s.sel = Selection::caret(f.clone());
+        }
+    }
     // A whole-word replacement, else "wait..." → "wait…". Proofing decides what is English the
     // same way (#835); every English (en-GB, en-CA…) counts (#1281).
     let english = s.doc.para_at(&f).is_none_or(|_| wordcraft_proof::ProofLang::from_tag(lang.as_deref()).is_english());
@@ -124,15 +149,13 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     // Web addresses become links (trailing punctuation stays outside), when a space or Enter ends
     // them: a full stop or colon may stand in the address, and half of it would be a link that Undo
     // brings back.
-    let lower = word.to_ascii_lowercase();
-    if ac.links && (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")) && word.len() > 8 {
+    if ac.links
+        && let Some((href, len)) = target_of(&word)
+    {
         if !on_enter && !last.is_whitespace() {
             return Ok(());
         }
-        let url = word.trim_end_matches(|c: char| ".,;:!?)]\"'”’".contains(c));
-        let href = if lower.starts_with("www.") { format!("http://{url}") } else { url.to_string() };
-        let url_end = start + url.len();
-        s.doc.format_range(&at(start), &at(url_end), &|c| {
+        s.doc.format_range(&at(start), &at(start + len), &|c| {
             c.link = Some(href.clone());
             c.style = Some("Hyperlink".into());
         })?;
@@ -441,6 +464,10 @@ fn starts_sentence(before: &str, exceptions: &[String]) -> bool {
 fn should_capitalize(word: &str, next: char) -> bool {
     // A single letter before a full stop is a list label or an initial ("a.", "j.").
     if (next == '.' || word.ends_with('.')) && word.trim_end_matches('.').chars().count() < 2 {
+        return false;
+    }
+    // The beginning of an address: its full stop or colon isn't the end of a word.
+    if (next == '.' && word == "www") || (next == ':' && (word == "http" || word == "https")) {
         return false;
     }
     if word == "e.g." || word == "i.e." {

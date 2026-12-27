@@ -826,7 +826,17 @@ fn links_of_a_document_change_only_by_an_edit_of_their_own_letters() {
     assert_eq!(links(&s), want);
 }
 
-/// An address in a table cell and in a header follows its letters too.
+/// The same address twice: only the one that is edited changes.
+#[test]
+fn of_two_equal_addresses_only_the_edited_one_changes() {
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one or https://a.org/one ");
+    go(&mut s, 21, 21);
+    typ(&mut s, "\u{8}");
+    assert_eq!(links(&s), [own("https://a.org/on"), own("https://a.org/one")]);
+}
+
+/// An address in a table cell follows its letters too.
 #[test]
 fn a_link_in_a_table_follows_its_letters() {
     let mut s = all_on("");

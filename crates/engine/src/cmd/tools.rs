@@ -16,6 +16,7 @@ mod actions;
 mod autocorrect;
 mod compare;
 mod inspect;
+mod own_links;
 mod specs;
 mod typing;
 
@@ -24,6 +25,7 @@ pub use autocorrect::{AUTOCORRECT, AutoCap, AutoCorrectPrefs, lenient_autocorrec
 use compare::{Op, collapse_noise_matches, lcs_ops};
 pub use specs::specs;
 pub use typing::{INITIAL_CAPS_EXCEPTIONS, autocorrect, autocorrect_word, emphasis_autoformat, has_emphasis, has_link, is_address, may_take_away};
+pub(crate) use own_links::{follow as links_follow, own_link};
 pub(crate) use typing::{is_turkic, lower_char, upper_char};
 
 #[cfg(test)]

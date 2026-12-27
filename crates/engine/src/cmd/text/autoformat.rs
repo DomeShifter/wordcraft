@@ -1,5 +1,5 @@
 use super::enter_tab::insert_paragraphs;
-use crate::cmd::tools::{has_link, is_address, may_take_away};
+use crate::cmd::tools::{has_link, is_address, may_take_away, own_link};
 use super::{
     Block, Border, BorderStyle, CmdError, CmdResult, ListKind, NumRef, OBJ, Path, Pos, Selection, Session, StoryRef, Table, Value, delete_selection,
     p, sel_result, split_para, type_text_effect,
@@ -20,6 +20,10 @@ fn autoformat(s: &mut Session, text: &str) -> Option<String> {
     let para = s.doc.para_at(f)?;
     let before = para.text.get(..f.off)?;
     let prev = before.chars().next_back();
+    // An apostrophe typed into an address that is a link already.
+    if c == '\'' && own_link(s, f, |r| r.start < f.off && f.off < r.end).is_some() {
+        return None;
+    }
     let opening = prev.is_none_or(|p| {
         p.is_whitespace()
             || "([{<\u{2014}\u{2013}\u{00AB}\u{2039}\u{201E}\u{201A}".contains(p)
