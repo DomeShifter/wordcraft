@@ -1,5 +1,5 @@
 use super::enter_tab::insert_paragraphs;
-use crate::cmd::tools::may_take_away;
+use crate::cmd::tools::{has_link, is_address, may_take_away};
 use super::{
     Block, Border, BorderStyle, CmdError, CmdResult, ListKind, NumRef, OBJ, Path, Pos, Selection, Session, StoryRef, Table, Value, delete_selection,
     p, sel_result, split_para, type_text_effect,
@@ -221,9 +221,11 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     let f = s.sel.focus.clone();
     let Some(para) = s.doc.para_at(&f) else { return Ok(false) };
     let Some(before) = para.text.get(..f.off) else { return Ok(false) };
-    if before.ends_with(' ')
-        && let Some(i) = before.trim_end().rfind(" -- ")
-        && before.trim_end().get(i + 4..).is_some_and(|w| !w.is_empty() && !w.contains(' '))
+    // The space just typed; one more before it ended the word already (after Undo the hyphens stay).
+    let Some(typed) = before.strip_suffix(' ') else { return Ok(false) };
+    if let Some(i) = typed.rfind(" -- ")
+        && typed.get(i + 4..).is_some_and(|w| !w.is_empty() && !w.contains(' '))
+        && !has_link(s, &f, i + 1, i + 3)
         && may_take_away(s, &f, i + 1, i + 3)
     {
         // "word -- word" → "word – word" once the next word is typed.
@@ -233,9 +235,9 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         p.insert_text(i + 1, "\u{2013}", &props)?;
         s.sel = Selection::caret(Pos { off: f.off + 1, ..f });
         return Ok(true);
-    } else if before.ends_with(' ')
-        && let Some(i) = before.trim_end().rfind(" - ")
-        && !before.trim_end()[i + 3..].contains(' ')
+    } else if let Some(i) = typed.rfind(" - ")
+        && typed.get(i + 3..).is_some_and(|w| !w.is_empty() && !w.contains(' '))
+        && !has_link(s, &f, i + 1, i + 2)
         && may_take_away(s, &f, i + 1, i + 2)
     {
         let p = s.doc.para_mut(f.story, &f.path)?;
@@ -245,9 +247,12 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         s.sel = Selection::caret(Pos { off: f.off + 2, ..f });
         return Ok(true);
     }
-    // Every "--" of the word just typed, the last one first; those further back stay (StarDocs 0083).
-    let Some(typed) = before.strip_suffix(' ') else { return Ok(false) };
+    // Every "--" of the word just typed, the last one first; those further back stay, and so do those of an
+    // address or a link (StarDocs 0083).
     let word = typed.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+    if typed.get(word..).is_some_and(is_address) || has_link(s, &f, word, typed.len()) {
+        return Ok(false);
+    }
     let mut at = Vec::new();
     let mut end = typed.len();
     while let Some(i) = typed.get(word..end).and_then(|w| w.rfind("--")).map(|i| word + i)

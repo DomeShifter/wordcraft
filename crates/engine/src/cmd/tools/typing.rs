@@ -41,7 +41,7 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         word = rest.to_string();
         opened = true;
     }
-    if !may_take_away(s, &f, start, start + word.len()) {
+    if has_link(s, &f, start, start + word.len()) || !may_take_away(s, &f, start, start + word.len()) {
         return Ok(());
     }
     // The word's language (run, paragraph style, document default) picks the replacement list
@@ -88,11 +88,13 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     // A whole-word replacement, else "wait..." → "wait…". Proofing decides what is English the
     // same way (#835); every English (en-GB, en-CA…) counts (#1281).
     let english = s.doc.para_at(&f).is_none_or(|_| wordcraft_proof::ProofLang::from_tag(lang.as_deref()).is_english());
-    let found = if ac.replace_text { ac.replacement_in(&word, english) } else { None };
+    // An address stays as typed: other letters lead somewhere else (StarDocs 0083).
+    let replaces = ac.replace_text && !is_address(&word);
+    let found = if replaces { ac.replacement_in(&word, english) } else { None };
     let (from, rep) = match found {
         Some(r) => (start, Some(r)),
-        None if ac.replace_text && ac.built_in_words && word.len() > 3 && word.ends_with("...") => (start + word.len() - 3, Some("…".to_string())),
-        None if ac.replace_text && ac.built_in_words => match SMILEYS.iter().find(|m| word.len() > m.len() && word.ends_with(**m)) {
+        None if replaces && ac.built_in_words && word.len() > 3 && word.ends_with("...") => (start + word.len() - 3, Some("…".to_string())),
+        None if replaces && ac.built_in_words => match SMILEYS.iter().find(|m| word.len() > m.len() && word.ends_with(**m)) {
             // "ok:)" → "ok☺": only the smiley at the end of the word is replaced.
             Some(m) => (start + word.len() - m.len(), AUTOCORRECT.iter().find(|(a, _)| a == m).map(|(_, b)| b.to_string())),
             None => (start, None),
@@ -330,8 +332,28 @@ fn emphasis_at_caret(s: &Session, on_enter: bool) -> Option<(usize, usize, bool)
         Some(c) if c == ' ' || ",.;:!?".contains(c) => c.len_utf8(),
         _ => return None,
     };
-    let span = before.get(..before.len() - trigger).and_then(emphasis_span)?;
-    Some(span).filter(|(open, close, _)| may_take_away(s, f, *open, *close + 1))
+    let (open, close, bold) = before.get(..before.len() - trigger).and_then(emphasis_span)?;
+    // The marks of an address or of a link's text stay (StarDocs 0083).
+    let in_address = before.get(..open).and_then(|b| b.rsplit(char::is_whitespace).next()).is_some_and(is_address);
+    let in_link = has_link(s, f, open, open + 1) || has_link(s, f, close, close + 1);
+    (!in_address && !in_link && may_take_away(s, f, open, close + 1)).then_some((open, close, bold))
+}
+
+/// Is `word` a web address (it begins with http://, https:// or www.) or an e-mail address, also behind an opening
+/// bracket, quote or mark? No correction changes its letters (StarDocs 0083).
+pub fn is_address(word: &str) -> bool {
+    let word = word.trim_start_matches(|c: char| "([{<*_\"'“‘".contains(c));
+    let begins = |with: &str| word.get(..with.len()).is_some_and(|w| w.eq_ignore_ascii_case(with));
+    let mail = word.trim_end_matches(|c: char| !c.is_alphanumeric()).rsplit_once('@');
+    begins("http://")
+        || begins("https://")
+        || begins("www.")
+        || mail.is_some_and(|(name, host)| !name.is_empty() && host.contains('.') && host.split('.').all(|part| !part.is_empty()))
+}
+
+/// Is any of the bytes `from..to` of the paragraph at `at` part of a link?
+pub fn has_link(s: &Session, at: &Pos, from: usize, to: usize) -> bool {
+    s.doc.para_at(at).is_some_and(|para| para.run_ranges().any(|(r, p)| r.start < to && r.end > from && p.link.is_some()))
 }
 
 /// May an automatic change take the bytes `from..to` of the paragraph at `at` away without marking
