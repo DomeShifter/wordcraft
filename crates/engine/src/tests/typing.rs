@@ -2576,8 +2576,11 @@ fn automatic_exceptions_can_be_turned_off() {
     let mut s = typed("");
     run(&mut s, "tools.autocorrect", json!({"autoAddFirstLetter": false}));
     typ(&mut s, "hello there. world \u{8}\u{8}\u{8}\u{8}\u{8}\u{8}world ");
-    assert_eq!(s.doc.plain_text(StoryRef::Body), "Hello there. World ");
+    // StarDocs 0083: made small by hand it stays small; the next sentence after "there." has its capital.
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "Hello there. world ");
     assert!(first_letter_list(&s).is_empty());
+    typ(&mut s, "is there. so ");
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "Hello there. world is there. So ");
 }
 
 #[test]
