@@ -7,6 +7,7 @@ use super::{
     BezPath, Border, BorderStyle, ChangeBar, Document, Draw, HashMap, InlineObject, LineEnd, Page, Placed, Rect, Rgb, Spin, StoryRef, TextDirection,
     Underline,
 };
+use wordcraft_fonts::FaceRef;
 
 /// Colour of moved text (both ends of a tracked move).
 pub const MOVE_COLOR: Rgb = Rgb(0x1A, 0x7F, 0x37);
@@ -308,6 +309,25 @@ fn warped_boxes(doc: &Document, items: &[Placed]) -> Vec<(u32, Rect, wordcraft_d
         .collect()
 }
 
+/// The outlines of a run of emoji (`None`: other text). A colour font has none, and a grey disc is no
+/// letter, so each is the black and white sign of its first character, in the middle of its place.
+fn emoji_outlines(face: &FaceRef, size: f32, glyphs: &[(u32, f32, f32)], text: &str, ranges: &[std::ops::Range<usize>]) -> Option<BezPath> {
+    let mut path = BezPath::new();
+    let mut last = None;
+    for (&(gid, x, y), r) in glyphs.iter().zip(ranges) {
+        let s = text.get(r.clone()).filter(|s| wordcraft_fonts::emoji::is_emoji_cluster(s))?;
+        if last.replace(r) == Some(r) {
+            continue;
+        }
+        let sign = s.chars().next().and_then(|c| Some((c, wordcraft_fonts::FontDb::global().fallback_text(c, u32::MAX, false, false)?)));
+        let Some((c, f)) = sign.map(|(c, f)| (c, FaceRef::of(&f))) else { continue };
+        let wide = |f: &FaceRef, gid: u32| (f.advance(gid) / f.upem.max(1.0)) as f32 * size;
+        let own = f.glyph_for(c);
+        path.extend(crate::wordart::glyph_path(&f, size, &[(own, x + (wide(face, gid) - wide(&f, own)) / 2.0, y)], false).elements().iter().copied());
+    }
+    Some(path)
+}
+
 /// The text of a warped text box at `rect`: its lines' letters as outlines bent by `warp`, the
 /// box's text stretched over the frame inside its margins (as WordArt is). Underlines, marks and
 /// other decorations are left out; a warp that is drawn flat leaves the text as it is.
@@ -338,9 +358,11 @@ fn warped_text(input: WarpedText<'_, '_, '_, '_, '_, '_>, out: &mut Vec<Draw>) {
                 let path = super::check_box_path(r, super::check_box_stroke(r.width()), *checked);
                 arts.push((path, Box::default(), *color, *alpha));
             }
-            Draw::Glyphs { face, size, glyphs, color, alpha, synth_italic, .. } => {
+            Draw::Glyphs { face, size, glyphs, color, alpha, synth_italic, text, ranges, .. } => {
                 if *alpha > 0.0 {
-                    arts.push((crate::wordart::glyph_path(face, *size, glyphs, *synth_italic), Box::default(), *color, *alpha));
+                    let path = emoji_outlines(face, *size, glyphs, text, ranges)
+                        .unwrap_or_else(|| crate::wordart::glyph_path(face, *size, glyphs, *synth_italic));
+                    arts.push((path, Box::default(), *color, *alpha));
                 }
                 let mut g = d.clone();
                 if let Draw::Glyphs { alpha, .. } = &mut g {

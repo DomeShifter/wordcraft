@@ -145,9 +145,17 @@ fn bgra_pixmap(bgra: &[u8], w: u32, h: u32) -> Option<Pixmap> {
 }
 
 /// Draw a colour glyph. `at` maps font units (y down, pen at the origin) to device pixels; `fg` is
-/// the run's text colour for the font's "text colour" entries; `alpha` fades the whole glyph.
-pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64, fg: peniko::Color, alpha: f32) {
+/// the run's text colour for the font's "text colour" entries; `alpha` fades the whole glyph. With
+/// `key` (face id, glyph) the drawn picture is kept for that size and reused.
+pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64, fg: peniko::Color, alpha: f32, key: Option<(u32, u32)>) {
     if !usable(at) {
+        return;
+    }
+    if alpha >= 1.0
+        && let Drawable::Layers(ops) = d
+        && let Some(key) = key
+        && draw_picture(ctx, ops, at, upem, key)
+    {
         return;
     }
     let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
@@ -172,6 +180,158 @@ pub(crate) fn draw(ctx: &mut RenderContext, d: &Drawable, at: Affine, upem: f64,
     if faded {
         ctx.pop_layer();
     }
+}
+
+/// A glyph drawn once: its pixels, and where the pen is in them.
+struct Picture {
+    pixmap: Arc<Pixmap>,
+    pen: (f64, f64),
+}
+
+/// Bound on the kept pictures. Past it the cache starts over.
+const PICTURE_BYTES: usize = 16 * 1024 * 1024;
+/// Larger glyphs (device pixels per em) are drawn each time: there are few of them on a screen.
+const PICTURE_PPEM: f64 = 160.0;
+/// The widest and highest picture of one glyph, in pixels.
+const PICTURE_SIDE: f64 = 1024.0;
+
+#[derive(Default)]
+struct Pictures {
+    map: HashMap<(u32, u32, u32), Option<Arc<Picture>>>,
+    bytes: usize,
+}
+
+fn pictures() -> &'static Mutex<Pictures> {
+    static P: std::sync::OnceLock<Mutex<Pictures>> = std::sync::OnceLock::new();
+    P.get_or_init(|| Mutex::new(Pictures::default()))
+}
+
+/// Draw upright COLR `ops` from the kept picture at this size, on the nearest whole pixel. False:
+/// not possible (turned, large, takes the text's colour); draw the ops.
+fn draw_picture(ctx: &mut RenderContext, ops: &[ColorOp], at: Affine, upem: f64, (face, gid): (u32, u32)) -> bool {
+    let [a, b, c, d, x, y] = at.as_coeffs();
+    let ppem = a * upem;
+    if b != 0.0 || c != 0.0 || (a - d).abs() > a.abs() * 1e-4 || !(2.0..=PICTURE_PPEM).contains(&ppem) {
+        return false;
+    }
+    let key = (face, gid, (ppem as f32).to_bits());
+    let kept = crate::lock(pictures()).map.get(&key).cloned();
+    let picture = kept.unwrap_or_else(|| {
+        let p = picture(ops, a, upem).map(Arc::new);
+        let size = p.as_ref().map_or(0, |p| p.pixmap.width() as usize * p.pixmap.height() as usize * 4) + 64;
+        let mut c = crate::lock(pictures());
+        if c.bytes + size > PICTURE_BYTES {
+            c.map.clear();
+            c.bytes = 0;
+        }
+        c.map.insert(key, p.clone());
+        c.bytes += size;
+        p
+    });
+    let Some(p) = picture else { return false };
+    ctx.set_transform(Affine::translate((x.round() - p.pen.0, y.round() - p.pen.1)));
+    ctx.set_paint(vello_cpu::Image {
+        image: vello_cpu::ImageSource::Pixmap(p.pixmap.clone()),
+        sampler: peniko::ImageSampler::default().with_quality(peniko::ImageQuality::Low),
+    });
+    ctx.fill_rect(&Rect::new(0.0, 0.0, p.pixmap.width() as f64, p.pixmap.height() as f64));
+    true
+}
+
+/// The picture of `ops` at `scale` pixels per font unit, as large as the glyph itself. None when it
+/// takes the text's colour, draws nothing or is too large to keep.
+fn picture(ops: &[ColorOp], scale: f64, upem: f64) -> Option<Picture> {
+    let own = |c: &GlyphColor| matches!(c, GlyphColor::Rgba(_));
+    let plain = ops.iter().all(|op| match op {
+        ColorOp::Fill(ColorPaint::Solid(c)) => own(c),
+        ColorOp::Fill(ColorPaint::Linear { stops, .. } | ColorPaint::Radial { stops, .. } | ColorPaint::Sweep { stops, .. }) => {
+            stops.iter().all(|s| own(&s.color))
+        }
+        _ => true,
+    });
+    if !plain {
+        return None;
+    }
+    // A pixel more on each side for the soft edges.
+    let b = ops_bounds(ops, upem)?;
+    let (left, top) = ((b.x0 * scale).floor() - 1.0, (-b.y1 * scale).floor() - 1.0);
+    let (w, h) = ((b.x1 * scale).ceil() + 1.0 - left, (-b.y0 * scale).ceil() + 1.0 - top);
+    if !(1.0..=PICTURE_SIDE).contains(&w) || !(1.0..=PICTURE_SIDE).contains(&h) {
+        return None;
+    }
+    let pen = (-left, -top);
+    let (w, h) = (w as u16, h as u16);
+    let mut ctx = RenderContext::new_with(w, h, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+    draw_ops(&mut ctx, ops, Affine::translate(pen) * Affine::scale(scale) * Affine::FLIP_Y, upem, peniko::Color::BLACK);
+    ctx.flush();
+    let mut px = vec![0u8; w as usize * h as usize * 4];
+    let mut res = vello_cpu::Resources::new();
+    ctx.render(vello_cpu::PixmapMut::new(w, h, &mut px)?, &mut res);
+    let data = px.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| vello_cpu::color::PremulRgba8 { r, g, b, a }).collect();
+    Some(Picture { pixmap: Arc::new(Pixmap::from_parts(data, w, h)), pen })
+}
+
+/// Everything `ops` can paint, in font units with y up: each fill reaches as far as the clips
+/// around it and the box [`draw_ops`] fills. None: nothing, or a transform that can't be drawn.
+fn ops_bounds(ops: &[ColorOp], upem: f64) -> Option<Rect> {
+    let area = Rect::new(-upem, -upem, upem * 2.0, upem * 2.0);
+    let mut transforms = vec![Affine::IDENTITY];
+    let mut clips: Vec<Option<Rect>> = Vec::new();
+    let mut all: Option<Rect> = None;
+    for op in ops {
+        let cur = transforms.last().copied().unwrap_or(Affine::IDENTITY);
+        match op {
+            ColorOp::PushTransform(t) => transforms.push(cur * *t),
+            ColorOp::PopTransform => {
+                if transforms.len() > 1 {
+                    transforms.pop();
+                }
+            }
+            ColorOp::PushClip(path) => {
+                if !usable(cur) {
+                    return None;
+                }
+                let outer = clips.last().copied().flatten().unwrap_or(area);
+                clips.push(Some((cur * path.clone()).bounding_box().intersect(outer)));
+            }
+            ColorOp::PushLayer(_) => clips.push(clips.last().copied().flatten()),
+            ColorOp::PopClip | ColorOp::PopLayer => {
+                clips.pop();
+            }
+            ColorOp::Fill(_) => {
+                let r = clips.last().copied().flatten().unwrap_or(area);
+                if r.width() > 0.0 && r.height() > 0.0 {
+                    all = Some(all.map_or(r, |a| a.union(r)));
+                }
+            }
+        }
+    }
+    all.filter(|r| r.is_finite())
+}
+
+/// A colour glyph drawn once, for a writer that wants a picture (the PDF export of a glyph whose
+/// drawing would be heavy).
+pub struct GlyphPng {
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Where the pen is in it, in pixels from its left and top edge.
+    pub pen: (i32, i32),
+}
+
+/// Glyph `gid` of `face` at `ppem` pixels per em on a clear ground. None when it has no colour drawing
+/// of its own colours (see [`picture`]).
+pub fn glyph_png(face: &FontFace, gid: u32, ppem: f64) -> Option<GlyphPng> {
+    let Some(ColorGlyph::Layers(ops)) = face.color_glyph(gid, ppem as f32) else { return None };
+    let upem = face.units_per_em();
+    let p = picture(&ops, ppem / upem, upem)?;
+    let (width, height) = (u32::from(p.pixmap.width()), u32::from(p.pixmap.height()));
+    // PNG keeps colours apart from their opacity.
+    let straight = |c: u8, a: u8| if a == 0 { 0 } else { ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8 };
+    let rgba = p.pixmap.data().iter().flat_map(|p| [straight(p.r, p.a), straight(p.g, p.a), straight(p.b, p.a), p.a]).collect();
+    let mut png = Vec::new();
+    image::RgbaImage::from_raw(width, height, rgba)?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(GlyphPng { png, width, height, pen: (p.pen.0 as i32, p.pen.1 as i32) })
 }
 
 /// Play COLR ops (font units, y up) under `root`. Fills cover a generous box around the em square,
@@ -350,7 +510,7 @@ mod tests {
         ctx.fill_rect(&Rect::new(0.0, 0.0, 40.0, 40.0));
         let d = Drawable::Layers(ops.to_vec());
         // 1000 upem → 20 px, pen at (10, 30).
-        draw(&mut ctx, &d, Affine::translate((10.0, 30.0)) * Affine::scale(0.02), 1000.0, peniko::Color::from_rgba8(0, 128, 0, 255), 1.0);
+        draw(&mut ctx, &d, Affine::translate((10.0, 30.0)) * Affine::scale(0.02), 1000.0, peniko::Color::from_rgba8(0, 128, 0, 255), 1.0, None);
         ctx.flush();
         let mut pixels = vec![0u8; 40 * 40 * 4];
         if let Some(pm) = vello_cpu::PixmapMut::new(40, 40, &mut pixels) {
@@ -411,6 +571,67 @@ mod tests {
             ColorOp::PushClip(square()),
         ];
         let _ = render(&hostile);
+    }
+
+    /// The kept picture is as large as the glyph's own drawing, also outside the em box (card 625).
+    #[test]
+    fn a_kept_picture_holds_all_of_the_glyph() {
+        let blue = || ColorOp::Fill(ColorPaint::Solid(GlyphColor::Rgba([0, 0, 255, 255])));
+        let wide = Rect::new(-500.0, -700.0, 1900.0, 1500.0).to_path(0.1);
+        let ops = [ColorOp::PushClip(wide), blue(), ColorOp::PopClip];
+        assert_eq!(ops_bounds(&ops, 1000.0), Some(Rect::new(-500.0, -700.0, 1900.0, 1500.0)));
+        let p = picture(&ops, 0.02, 1000.0).unwrap();
+        assert_eq!((p.pixmap.width(), p.pixmap.height(), p.pen), (50, 46, (11.0, 31.0)), "48 by 44 pixels and one on each side");
+        let blue_px = p.pixmap.data().iter().filter(|p| p.b == 255 && p.a == 255).count();
+        assert_eq!(blue_px, 48 * 44, "nothing is cut off");
+    }
+
+    #[test]
+    fn bounds_follow_transforms_and_nested_clips() {
+        let fill = || ColorOp::Fill(ColorPaint::Solid(GlyphColor::Rgba([0, 0, 0, 255])));
+        let ops = [
+            ColorOp::PushTransform(Affine::translate((100.0, 0.0))),
+            ColorOp::PushClip(square()),
+            ColorOp::PushLayer(CompositeMode::Multiply),
+            ColorOp::PushClip(Rect::new(500.0, 500.0, 5000.0, 600.0).to_path(0.1)),
+            fill(),
+            ColorOp::PopClip,
+            ColorOp::PopLayer,
+            ColorOp::PopClip,
+            ColorOp::PopTransform,
+        ];
+        assert_eq!(ops_bounds(&ops, 1000.0), Some(Rect::new(600.0, 500.0, 1100.0, 600.0)));
+        assert_eq!(ops_bounds(&[ColorOp::PushClip(square()), ColorOp::PopClip], 1000.0), None, "nothing is painted");
+        assert_eq!(ops_bounds(&[ColorOp::PushTransform(Affine::scale(0.0)), ColorOp::PushClip(square()), fill()], 1000.0), None);
+    }
+
+    /// The text's own colour is not known to a kept picture: such a glyph is drawn each time.
+    #[test]
+    fn a_glyph_in_the_texts_colour_is_not_kept() {
+        let ops = [ColorOp::PushClip(square()), ColorOp::Fill(ColorPaint::Solid(GlyphColor::Foreground(1.0))), ColorOp::PopClip];
+        assert!(picture(&ops, 0.02, 1000.0).is_none());
+    }
+
+    /// Kept or drawn anew, a glyph on whole pixels looks the same.
+    #[test]
+    fn the_kept_picture_is_the_drawing() {
+        let red = GlyphColor::Rgba([255, 0, 0, 255]);
+        let ops = [ColorOp::PushClip(square()), ColorOp::Fill(ColorPaint::Solid(red)), ColorOp::PopClip];
+        let shot = |key: Option<(u32, u32)>| {
+            let mut ctx = RenderContext::new(40, 40);
+            ctx.set_paint(peniko::Color::WHITE);
+            ctx.fill_rect(&Rect::new(0.0, 0.0, 40.0, 40.0));
+            let at = Affine::translate((10.0, 30.0)) * Affine::scale(0.02);
+            draw(&mut ctx, &Drawable::Layers(ops.to_vec()), at, 1000.0, peniko::Color::BLACK, 1.0, key);
+            ctx.flush();
+            let mut pixels = vec![0u8; 40 * 40 * 4];
+            ctx.render(vello_cpu::PixmapMut::new(40, 40, &mut pixels).unwrap(), &mut vello_cpu::Resources::new());
+            pixels
+        };
+        let key = (u32::MAX, 7);
+        assert!(shot(None) == shot(Some(key)), "drawn once, then placed");
+        assert!(crate::lock(pictures()).map.keys().any(|k| (k.0, k.1) == key), "the picture was kept");
+        assert!(shot(None) == shot(Some(key)), "placed again");
     }
 
     #[test]

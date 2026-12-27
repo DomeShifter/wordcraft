@@ -195,7 +195,7 @@ impl Ctx {
             let face = if self.face.covers(ch) || ch.is_whitespace() {
                 None
             } else {
-                FontDb::global().fallback_for(ch, self.face.id()).map(|f| FaceRef::of(&f))
+                FontDb::global().fallback_text(ch, self.face.id(), false, false).map(|f| FaceRef::of(&f))
             };
             let cls = if r.lit { Cls::Ord } else { class_of(ch) };
             if ch == ' ' || ch == '\u{2061}' || ch == '\u{2062}' || ch == '\u{2063}' || ch == '\u{200B}' {

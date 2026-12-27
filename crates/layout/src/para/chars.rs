@@ -9,11 +9,27 @@ pub(super) struct SegKey {
     pub(super) complex: bool,
     /// Odd bidi level: shaped right to left.
     pub(super) rtl: bool,
+    /// An emoji, and how it is drawn (`face` is then the font it is drawn in).
+    pub(super) emoji: Option<EmojiAs>,
+}
+
+/// How an emoji is drawn (card 625): in the colour font; while that isn't there in the black and
+/// white one if it has the emoji as one picture; else as a grey disc. It takes the same room each time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EmojiAs {
+    Color,
+    Mono,
+    /// The sign drawn as the disc.
+    Disc(char),
 }
 
 impl SegKey {
     pub(super) fn same(&self, o: &SegKey) -> bool {
-        self.face.map(|f| f.id()) == o.face.map(|f| f.id()) && self.small == o.small && self.complex == o.complex && self.rtl == o.rtl
+        self.face.map(|f| f.id()) == o.face.map(|f| f.id())
+            && self.small == o.small
+            && self.complex == o.complex
+            && self.rtl == o.rtl
+            && self.emoji == o.emoji
     }
 }
 

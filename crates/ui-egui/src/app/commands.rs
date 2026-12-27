@@ -33,6 +33,9 @@ impl WordApp {
             self.proofing_asked = true;
             return Ok(json!({"pending": "proofing"}));
         }
+        if makes_pdf(id, &params) && self.holds_pdf(id, &params) {
+            return Ok(json!({"pending": "pdf"}));
+        }
         // Comment text still being typed is written first, so a save or export has it and a
         // close, New or Open counts it as a change (#1348). A draft the document refuses is not
         // part of it: saving and exporting go on without it (the refusal stays on the status
@@ -139,6 +142,24 @@ impl WordApp {
         {
             self.dialog = Some(d);
         }
+        r
+    }
+
+    /// Whether the host keeps this PDF for later ([`crate::Services::hold_pdf`]).
+    pub(crate) fn holds_pdf(&mut self, id: &str, params: &Value) -> bool {
+        let Some(hold) = self.services.hold_pdf.as_ref().filter(|_| !self.pdf_released) else { return false };
+        let markup = params.get("markup").and_then(Value::as_bool).unwrap_or(self.session.prefs.print_markup);
+        let emoji = wordcraft_layout::emoji::document_has_emoji(&self.session.doc, markup);
+        hold(crate::PdfAsk { id, params, document: self.session.document_id(), emoji })
+    }
+
+    /// Makes the PDF the host held back, as the button would have. A refusal goes to the host too.
+    pub fn run_held_pdf(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        self.pdf_released = true;
+        // Print's own PDF follows the choices of its page.
+        let r = if id == "file.printPdf" { crate::printing::with_choices(self, |app| app.run(id, params)) } else { self.run(id, params) };
+        self.pdf_released = false;
+        self.note_copy(&r);
         r
     }
 
@@ -1199,4 +1220,10 @@ fn flushes_comment_drafts(id: &str, params: &Value) -> bool {
 /// replace only an untouched blank document, which has nothing to lose).
 pub(crate) fn discards_document(id: &str, _params: &Value) -> bool {
     id == "file.close"
+}
+
+/// Commands that make a PDF of the whole document or its pages.
+fn makes_pdf(id: &str, params: &Value) -> bool {
+    matches!(id, "ui.print" | "ui.printSubmit" | "file.exportPdf" | "file.printPdf")
+        || (id == "file.saveAs" && params.get("format").and_then(Value::as_str) == Some("pdf"))
 }

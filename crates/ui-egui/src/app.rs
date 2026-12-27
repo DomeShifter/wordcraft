@@ -162,6 +162,7 @@ impl WordApp {
             comments_hosted: false,
             proofing_hosted: false,
             proofing_asked: false,
+            pdf_released: false,
             person_colour: None,
             host_menu_paste: None,
             host_find_stepper: None,

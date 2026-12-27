@@ -124,7 +124,7 @@ impl Ctx {
         let face = if self.face.covers(c) {
             self.face
         } else {
-            FontDb::global().fallback_for(c, self.face.id()).map(|f| FaceRef::of(&f)).unwrap_or(self.face)
+            FontDb::global().fallback_text(c, self.face.id(), false, false).map(|f| FaceRef::of(&f)).unwrap_or(self.face)
         };
         self.glyphs(face, &c.to_string(), size, level, self.color, (false, false))
     }

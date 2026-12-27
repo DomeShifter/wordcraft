@@ -298,7 +298,9 @@ fn draw_glyph_runs(ctx: &LineContext<'_, '_, '_>, out: &mut Vec<Draw>) {
         // its `#` already.
         if let Some(checked) = drawn_box(pl, run_start).filter(|_| del_mark != Some(DeleteMark::Hash)) {
             let symbol = if checked { '\u{2611}' } else { '\u{2610}' };
-            if let Some(face) = wordcraft_fonts::FontDb::global().fallback_for(symbol, u32::MAX).map(|f| wordcraft_fonts::FaceRef::of(&f)) {
+            if let Some(face) =
+                wordcraft_fonts::FontDb::global().fallback_text(symbol, u32::MAX, false, false).map(|f| wordcraft_fonts::FaceRef::of(&f))
+            {
                 let gid = face.glyph_for(symbol);
                 glyphs.iter_mut().for_each(|g| g.0 = gid);
                 let (link, x_scale) = (rc.link.clone(), rc.scale / 100.0);

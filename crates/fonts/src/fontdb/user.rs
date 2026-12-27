@@ -535,6 +535,14 @@ impl FontDb {
         Ok(font)
     }
 
+    /// Says whether the colour emoji font can't be had (card 625). While it is on its way an emoji may
+    /// be a grey disc; when it isn't coming, black and white signs say more. Text is laid out again.
+    pub fn set_color_emoji_missing(&self, missing: bool) {
+        if crate::emoji::note_missing(missing) != missing {
+            self.fonts_changed();
+        }
+    }
+
     /// Forget cached fallback choices and tell watchers ([`FontDb::generation`]).
     fn fonts_changed(&self) {
         self.fallbacks.write().unwrap_or_else(|e| e.into_inner()).map.clear();
