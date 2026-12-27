@@ -148,7 +148,10 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
         let marks = crate::cmd::tools::has_emphasis(s, true);
         let typed = (undo_step || marks).then(|| (s.doc.clone(), s.sel.clone()));
         crate::cmd::tools::autocorrect_word(s, true)?;
-        s.autocap.take_if(|c| c.depth == u64::MAX);
+        // No Undo makes an exception of it (no step has this number); Backspace still finds it.
+        if let Some(c) = s.autocap.as_mut().filter(|c| c.depth == u64::MAX) {
+            c.depth = u64::MAX - 1;
+        }
         if let Some((doc, sel)) = typed.filter(|(doc, _)| doc.para_at(&at) != s.doc.para_at(&at)) {
             let (done_doc, done_sel) = (std::mem::replace(&mut s.doc, doc), std::mem::replace(&mut s.sel, sel));
             let new = split_para(s, &at)?;

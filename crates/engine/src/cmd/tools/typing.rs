@@ -73,6 +73,7 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
             path: f.path.clone(),
             start,
             prev: String::new(),
+            word: String::new(),
             two_caps: (ac.two_initial_caps
                 && letters.chars().nth(1).is_some_and(char::is_uppercase)
                 && letters.chars().next().is_some_and(char::is_uppercase))
@@ -157,15 +158,17 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     };
     let mut sentence = sentence_on && starts_sentence(before_word, &exceptions) && should_capitalize(first, next);
     let prev = if sentence { prev_token(before_word) } else { String::new() };
-    // Typing the word again after backspacing an automatic capital: the user doesn't want it
-    // (Word's "Automatically add words to list"); an exception, so no capital this time either.
+    // Typing the word again after backspacing an automatic capital: the user doesn't want it, so no
+    // capital this time either, nor when the same word is ended once more (StarDocs 0083). Also an
+    // exception for Word's "Automatically add words to list", whatever word is typed then.
     if sentence
-        && !prev.is_empty()
-        && s.autocap.take_if(|c| c.backspaced && c.story == f.story && c.path == f.path && c.start == start && c.prev == prev).is_some()
-        && ac.auto_add_first_letter
+        && let Some(c) = s.autocap.as_ref().filter(|c| c.backspaced && c.story == f.story && c.path == f.path && c.start == start && c.prev == prev)
     {
-        s.prefs.autocorrect.add_exception(prev.clone());
-        sentence = false;
+        let learns = ac.auto_add_first_letter && !prev.is_empty();
+        sentence = !(learns || c.word == word);
+        if learns {
+            s.prefs.autocorrect.add_exception(prev.clone());
+        }
     }
     let day = ac.cap_days && DAYS.contains(&first);
     if sentence || day {
@@ -177,11 +180,12 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
             para.insert_text(start, &up, &props)?;
             let off = (caret + up.len()).saturating_sub(c.len_utf8());
             s.sel = Selection::caret(Pos { off, ..f.clone() });
-            if sentence && !prev.is_empty() && !replaced {
+            if sentence && !replaced {
                 match s.autocap.as_mut().filter(|c| c.depth == u64::MAX) {
-                    Some(c) => c.prev = prev,
+                    Some(c) => (c.prev, c.word) = (prev, word),
                     None => {
-                        s.autocap = Some(AutoCap { depth: u64::MAX, story: f.story, path: f.path, start, prev, two_caps: None, backspaced: false })
+                        s.autocap =
+                            Some(AutoCap { depth: u64::MAX, story: f.story, path: f.path, start, prev, word, two_caps: None, backspaced: false })
                     }
                 }
             }
@@ -229,8 +233,15 @@ pub(crate) fn lower_char(c: char, turkic: bool) -> String {
     }
 }
 
-/// Built-in words that keep their two initial capitals (plurals of two-letter abbreviations).
-pub const INITIAL_CAPS_EXCEPTIONS: &[&str] = &["CDs", "IDs", "PCs", "TVs", "DJs", "GBs", "KBs", "MBs", "TBs", "VMs"];
+/// Built-in words that keep their two initial capitals: plurals of two-letter abbreviations, and
+/// university degrees (StarDocs 0083).
+#[rustfmt::skip]
+pub const INITIAL_CAPS_EXCEPTIONS: &[&str] = &[
+    "CDs", "IDs", "PCs", "TVs", "DJs", "GBs", "KBs", "MBs", "TBs", "VMs",
+    "BAs", "MAs", "BSc", "MSc", "DSc", "BSci", "MSci", "BArch", "MArch", "BCh", "MCh", "BEd", "MEd", "BEng", "MEng", "DEng",
+    "BLitt", "MLitt", "DLitt", "BMus", "MMus", "DMus", "BPharm", "MPharm", "DPharm", "BPhil", "MPhil", "DPhil", "MPsych", "DPsych",
+    "BTh", "MTh", "DTh", "MTheol", "MBiol", "MChem", "MComp", "MGeol", "MMath", "MPhys", "MRes", "MSt", "MStat",
+];
 
 /// Words with a lowercase first letter and the rest in capitals that aren't cAPS LOCK slips.
 const CAPS_LOCK_EXCEPTIONS: &[&str] = &["iOS", "mRNA", "tRNA", "rRNA", "cDNA", "eSIM", "eSATA", "iSCSI", "vCPU"];

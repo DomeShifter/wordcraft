@@ -285,6 +285,8 @@ pub struct AutoCap {
     /// The token before a sentence capital's word, lowercase ("there."); empty when none or when
     /// the capital wasn't a sentence one.
     pub(super) prev: String,
+    /// The word before it got its sentence capital ("world"); empty when it got none.
+    pub(super) word: String,
     /// The TWo INitial CApitals word as typed ("TWo").
     pub(super) two_caps: Option<String>,
     /// The user backspaced into the word after the change.
