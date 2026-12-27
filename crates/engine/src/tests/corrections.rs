@@ -19,6 +19,17 @@ fn typ(s: &mut Session, keys: &str) {
             '\u{8}' => run(s, "text.backspace", json!({})),
             c => run(s, "text.insert", json!({"text": c.to_string()})),
         }
+        seconds_pass(s);
+    }
+}
+
+/// Nobody types a whole address in one second. A suggestion made in another second is a revision of its own,
+/// so while changes are tracked every key here gets one, as with a slow typist (and never by chance).
+fn seconds_pass(s: &mut Session) {
+    if s.doc.settings.track_changes {
+        for (i, r) in s.doc.revisions.iter_mut().enumerate() {
+            r.date = format!("2020-01-01T{:02}:{:02}:{:02}Z", i / 3600 % 24, i / 60 % 60, i % 60);
+        }
     }
 }
 
