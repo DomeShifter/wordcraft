@@ -118,9 +118,14 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         s.doc.format_range(&at(end - n), &at(end), &|c| c.vert_align = Some(wordcraft_doc::props::VertAlign::Superscript))?;
         return Ok(());
     }
-    // Web addresses become links (trailing punctuation stays outside).
+    // Web addresses become links (trailing punctuation stays outside), when a space or Enter ends
+    // them: a full stop or colon may stand in the address, and half of it would be a link that Undo
+    // brings back.
     let lower = word.to_ascii_lowercase();
     if ac.links && (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")) && word.len() > 8 {
+        if !on_enter && !last.is_whitespace() {
+            return Ok(());
+        }
         let url = word.trim_end_matches(|c: char| ".,;:!?)]\"'”’".contains(c));
         let href = if lower.starts_with("www.") { format!("http://{url}") } else { url.to_string() };
         let url_end = start + url.len();

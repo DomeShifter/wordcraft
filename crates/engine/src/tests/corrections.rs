@@ -62,7 +62,7 @@ const CASES: &[(&str, &str)] = &[
     ("A 1st", " .\n"),
     ("A end. next", " .\n"),
     ("next", " .\n"),
-    ("A www.example.org", " .\n"),
+    ("A www.example.org", " \n"),
     ("A *bold*", " .\n"),
     ("A _teh_", " .\n"),
     ("A -- b", " "),
@@ -139,6 +139,24 @@ fn a_quote_over_a_selection_comes_back_in_two_steps() {
     assert_eq!(text(&s), "Say \" now");
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(text(&s), "Say it now");
+}
+
+/// An address is typed with full stops and colons in it: it becomes a link once, whole.
+#[test]
+fn an_address_becomes_a_link_in_one_step() {
+    for address in ["www.example.org", "https://example.org:8080/a.b,c?d"] {
+        let mut s = all_on("See ");
+        typ(&mut s, address);
+        let plain = page(&s);
+        assert!(s.doc.body[0].as_para().unwrap().run_ranges().all(|(_, c)| c.link.is_none()), "{address}: not before it is whole");
+        typ(&mut s, ". ");
+        let links: Vec<_> = s.doc.body[0].as_para().unwrap().run_ranges().filter(|(_, c)| c.link.is_some()).map(|(r, _)| r).collect();
+        assert_eq!(links, [4..4 + address.len()], "{address}: without the full stop after it");
+        run(&mut s, "edit.undo", json!({}));
+        assert!(s.doc.body[0].as_para().unwrap().run_ranges().all(|(_, c)| c.link.is_none()), "{address}: one Undo");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(page(&s).1.len(), plain.1.len());
+    }
 }
 
 /// Quotes stay part of the piece of typing they stand in: only Undo as the very next thing is about the quote.
