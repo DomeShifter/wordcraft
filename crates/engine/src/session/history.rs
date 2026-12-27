@@ -1,5 +1,5 @@
 use super::doc_state::{MAX_UNDO, Selection, UNDO_LIST_MAX, Undo, next_math_session};
-use super::{Arc, Document, Session};
+use super::{Arc, Document, Pos, Session};
 
 impl Session {
     /// Snapshot for undo before a change. Returns whether it took a step: typing that is
@@ -165,6 +165,8 @@ impl Session {
     /// More than the undo depth undoes everything; a step that would take the document's
     /// protection away stops it (only Stop Protection lifts it). Returns the steps undone.
     pub fn undo_steps(&mut self, count: usize) -> usize {
+        // The list shows whole steps; a quote just curled isn't one of them.
+        self.curled = None;
         let mut done = 0;
         while done < count && !self.step_lifts_protection(false) && self.undo() {
             done += 1;
@@ -176,6 +178,7 @@ impl Session {
     /// was its automatic capital, swaps the document, selection, pending formatting and column with
     /// the redo snapshot, replaces the body identity, refreshes equation editing and touches layout.
     pub fn undo(&mut self) -> bool {
+        let straight = self.straight_quote();
         self.typing_open = false;
         // Undoing the automatic capitalisation's own step makes its word an exception; any
         // other Undo forgets the capital.
@@ -183,7 +186,7 @@ impl Session {
         if let Some(c) = self.autocap.take().filter(|c| c.depth == steps) {
             c.add_exceptions(&mut self.prefs.autocorrect);
         }
-        let Some(u) = self.history.pop().map(Arc::unwrap_or_clone) else { return false };
+        let Some(u) = straight.or_else(|| self.history.pop().map(Arc::unwrap_or_clone)) else { return false };
         let cur = Undo {
             label: u.label.clone(),
             doc: std::mem::replace(&mut self.doc, u.doc),
@@ -197,6 +200,30 @@ impl Session {
         self.refresh_math_session();
         self.touch();
         true
+    }
+
+    /// The page with the straight quote that was typed, when the curly one was the very last thing
+    /// done: the step Undo then takes, before the piece of typing the quote belongs to.
+    fn straight_quote(&mut self) -> Option<Undo> {
+        let (at, straight) = self.curled.take()?;
+        let sel = Selection::caret(at.clone());
+        if !self.typing_open || self.sel != sel {
+            return None;
+        }
+        let mut doc = self.doc.clone();
+        let para = doc.para_mut(at.story, &at.path).ok()?;
+        let curly = para.text.get(..at.off)?.chars().next_back()?;
+        let quotes = if straight == '"' { ['\u{201C}', '\u{201D}'] } else { ['\u{2018}', '\u{2019}'] };
+        if !quotes.contains(&curly) {
+            return None;
+        }
+        let from = at.off - curly.len_utf8();
+        let props = para.props_of_char(from).clone();
+        para.delete(from, at.off).ok()?;
+        para.insert_text(from, straight.encode_utf8(&mut [0; 4]), &props).ok()?;
+        para.touch();
+        let sel = Selection::caret(Pos { off: from + straight.len_utf8(), ..at });
+        Some(Undo { label: "AutoFormat".into(), doc, sel, pending: self.pending.clone(), column: None })
     }
 
     /// Would Undo (or Redo) take the document's protection away? Only Stop Protection lifts it.
@@ -244,6 +271,7 @@ impl Session {
     /// Drop history (after open / new).
     pub fn reset_history(&mut self) {
         self.autocap = None;
+        self.curled = None;
         self.history.clear();
         self.redo.clear();
         self.typing_open = false;

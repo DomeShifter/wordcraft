@@ -130,6 +130,10 @@ pub struct Session {
     join_anchor: bool,
     /// The newest automatic capitalisation, for Word's "Automatically add words to list" (#1857).
     pub(crate) autocap: Option<crate::cmd::tools::AutoCap>,
+    /// The quote just typed and curled: the caret right after it, and the straight one that was
+    /// typed. Undo as the very next thing gives that back (StarDocs 0083). Kept here and not as an
+    /// undo step: "don't" would be three steps.
+    pub(crate) curled: Option<(Pos, char)>,
     rev: u64,
     /// Which document this is, unique in the process: changes when [`Session::set_document`]
     /// replaces it (an open into an untouched blank document, recover), never on an edit or when

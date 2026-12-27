@@ -14,6 +14,9 @@ pub struct HostLook {
     pub dialog: Option<DialogLook>,
     /// The Comments pane: a header with its own close and add buttons, and comment cards.
     pub comments: Option<CommentsLook>,
+    /// AutoCorrect's dialog shows the list of replacements only, without tabs, switches and
+    /// exceptions: the host has its own switches (StarDocs 0083).
+    pub autocorrect_list: bool,
 }
 
 /// A dialog's frame, title, text sizes and buttons.

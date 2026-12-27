@@ -234,6 +234,7 @@ impl Session {
                 self.ime_edit_outcome = ImeEditOutcome::default();
                 self.pending_ime_application_change = pending_application_change_before;
                 self.autocap = None;
+                self.curled = None;
                 self.prefs.default_language = default_language_before;
                 if let Some(epoch) = ime_epoch_before {
                     self.ime_body_epoch = epoch;
@@ -433,6 +434,7 @@ impl Session {
             Err(e) => {
                 self.pending_ime_application_change = pending_application_change_before;
                 self.autocap = None;
+                self.curled = None;
                 self.prefs.default_language = default_language_before;
                 if self.is_open(home) {
                     let _ = self.switch_to(home);

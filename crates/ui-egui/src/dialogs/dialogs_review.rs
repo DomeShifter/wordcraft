@@ -396,6 +396,14 @@ fn list_change(app: &mut WordApp, f: &mut AutoCorrectForm, params: Value) -> boo
 }
 
 fn autocorrect_ui(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) -> bool {
+    if app.host_look.autocorrect_list {
+        // Every change of the list applies at once, so there is nothing to confirm.
+        replacements(app, ui, f);
+        error(ui, &f.message);
+        ui.add_space(8.0);
+        let close = ui.with_layout(crate::rtl::far_side(ui, egui::Align::Center), |ui| ui.add(crate::widgets::primary_button(ui, tl!("Close"))));
+        return close.inner.clicked() || crate::dialogs::cancel_key_pressed(ui);
+    }
     let names = [tl!("AutoCorrect").to_string(), tl!("AutoFormat As You Type").to_string(), tl!("Math AutoCorrect").to_string()];
     if let Some(k) = crate::widgets::dialog_tabs(ui, &names, f.tab as usize) {
         f.tab = k as u8;
@@ -435,8 +443,8 @@ fn autocorrect_ui(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) -> bo
     cancel
 }
 
-/// Draws AutoCorrect's capitalization and replacement checkboxes, the replace list with its
-/// filter and add, replace and delete actions, and the exceptions editor.
+/// Draws AutoCorrect's capitalization and replacement checkboxes, the exceptions editor and the
+/// replace list with its filter and add, replace and delete actions.
 fn autocorrect_tab(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) {
     let o = &mut f.options;
     ui.checkbox(&mut o.two_initial_caps, tl!("Correct TWo INitial CApitals"));
@@ -455,6 +463,11 @@ fn autocorrect_tab(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) {
     ui.checkbox(&mut o.cap_days, tl!("Capitalize names of days"));
     ui.checkbox(&mut o.caps_lock, tl!("Correct accidental usage of cAPS LOCK key"));
     ui.checkbox(&mut o.replace_text, tl!("Replace text as you type"));
+    replacements(app, ui, f);
+}
+
+/// The boxes for one replacement, the list and its buttons.
+fn replacements(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) {
     crate::rtl::Table::new("ac_boxes").columns(2).spacing(vec2(8.0, 2.0)).show(ui, |t| {
         let (replace_label, with_label) = t.row(|r| (r.cell(|ui| ui.label(tl!("Replace:"))), r.cell(|ui| ui.label(tl!("With:")))));
         t.row(|r| {

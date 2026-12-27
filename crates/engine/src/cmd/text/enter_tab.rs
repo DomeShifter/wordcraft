@@ -143,13 +143,13 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
     }
     // Enter finishes a word like a space does ("teh" → "the", sentence capitals, links).
     if s.sel.is_collapsed() && at.off > 0 {
-        // A `*bold*` or `_italic_` word: like the border lines above, Undo right after brings
-        // the marks back and the Enter stays.
-        let plain = crate::cmd::tools::has_emphasis(s, true).then(|| (s.doc.clone(), s.sel.clone()));
-        if let Some((doc, sel)) = plain {
-            // Removes the marks, then AutoCorrects the word as without them.
-            crate::cmd::tools::autocorrect_word(s, true)?;
-            s.autocap.take_if(|c| c.depth == u64::MAX);
+        // Like the border lines above, Undo right after a correction brings back what was typed
+        // and the Enter stays (StarDocs 0083: every correction, not only `*bold*`).
+        let marks = crate::cmd::tools::has_emphasis(s, true);
+        let typed = (undo_step || marks).then(|| (s.doc.clone(), s.sel.clone()));
+        crate::cmd::tools::autocorrect_word(s, true)?;
+        s.autocap.take_if(|c| c.depth == u64::MAX);
+        if let Some((doc, sel)) = typed.filter(|(doc, _)| doc.para_at(&at) != s.doc.para_at(&at)) {
             let (done_doc, done_sel) = (std::mem::replace(&mut s.doc, doc), std::mem::replace(&mut s.sel, sel));
             let new = split_para(s, &at)?;
             let c = s.doc.para_at(&new).map(|p| p.mark.clone()).unwrap_or_default();
@@ -157,19 +157,19 @@ fn enter(s: &mut Session, undo_step: bool) -> Result<(), CmdError> {
             let plain_doc = std::mem::replace(&mut s.doc, done_doc);
             let plain_sel = std::mem::replace(&mut s.sel, done_sel);
             let new = split_para(s, &s.sel.focus.clone())?;
-            let p = s.doc.para_mut(new.story, &new.path)?;
-            // The new paragraph is formatted as after a plain Enter (the closing mark's
-            // formatting, or none when the next style starts afresh); its mark keeps its revisions.
-            let (ins, del, fmt_change) = (p.mark.ins, p.mark.del, p.mark.fmt_change.take());
-            p.mark = wordcraft_doc::props::CharProps { ins, del, fmt_change, ..c };
-            p.touch();
+            if marks {
+                let p = s.doc.para_mut(new.story, &new.path)?;
+                // The new paragraph is formatted as after a plain Enter (the closing mark's
+                // formatting, or none when the next style starts afresh); its mark keeps its revisions.
+                let (ins, del, fmt_change) = (p.mark.ins, p.mark.del, p.mark.fmt_change.take());
+                p.mark = wordcraft_doc::props::CharProps { ins, del, fmt_change, ..c };
+                p.touch();
+            }
             s.sel = Selection::caret(new);
             s.goal_x = None;
             s.push_undo("AutoFormat", plain_doc, plain_sel);
             return Ok(());
         }
-        crate::cmd::tools::autocorrect_word(s, true)?;
-        s.autocap.take_if(|c| c.depth == u64::MAX);
         at = s.sel.focus.clone();
     }
     let new = split_para(s, &at)?;
