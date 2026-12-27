@@ -435,10 +435,22 @@ fn while_suggesting_hyphens_against_old_words_become_a_dash() {
     assert_eq!(refused(s)[0].0, "Old--");
 }
 
-/// Every linked piece of the first paragraph: its text and where it goes.
+/// Every link of the first paragraph: its text and where it goes. Touching pieces with one target are one link,
+/// as for the program (`own_links.rs`) and for whoever clicks it: a suggested address is a piece for each second.
 fn links(s: &Session) -> Vec<(String, String)> {
     let p = s.doc.body[0].as_para().unwrap();
-    p.run_ranges().filter_map(|(r, c)| c.link.clone().map(|to| (p.text[r].to_string(), to))).collect()
+    let mut out: Vec<(usize, (String, String))> = Vec::new();
+    for (r, c) in p.run_ranges() {
+        let Some(to) = &c.link else { continue };
+        match out.last_mut() {
+            Some((end, (text, goes))) if *end == r.start && goes == to => {
+                text.push_str(&p.text[r.clone()]);
+                *end = r.end;
+            }
+            _ => out.push((r.end, (p.text[r].to_string(), to.clone()))),
+        }
+    }
+    out.into_iter().map(|(_, l)| l).collect()
 }
 
 fn link(text: &str, to: &str) -> (String, String) {
