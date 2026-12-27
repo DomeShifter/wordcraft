@@ -243,20 +243,28 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         p.insert_text(i + 1, "\u{2013}", &props)?;
         s.sel = Selection::caret(Pos { off: f.off + 2, ..f });
         return Ok(true);
-    } else if before.ends_with(' ')
-        && let Some(i) = before.trim_end().rfind("--")
-        && i > 0
-        && before.trim_end()[..i].chars().next_back().is_some_and(|c| c != ' ')
-        && may_take_away(s, &f, i, i + 2)
+    }
+    // Every "--" of the word just typed, the last one first; those further back stay (StarDocs 0083).
+    let Some(typed) = before.strip_suffix(' ') else { return Ok(false) };
+    let word = typed.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+    let mut at = Vec::new();
+    let mut end = typed.len();
+    while let Some(i) = typed.get(word..end).and_then(|w| w.rfind("--")).map(|i| word + i)
+        && i > word
     {
+        if may_take_away(s, &f, i, i + 2) {
+            at.push(i);
+        }
+        end = i;
+    }
+    for &i in &at {
         let p = s.doc.para_mut(f.story, &f.path)?;
         let props = p.props_at(i).clone().without_symbol();
         p.delete(i, i + 2)?;
         p.insert_text(i, "\u{2014}", &props)?;
-        s.sel = Selection::caret(Pos { off: f.off + 1, ..f });
-        return Ok(true);
     }
-    Ok(false)
+    s.sel = Selection::caret(Pos { off: f.off + at.len(), ..f });
+    Ok(!at.is_empty())
 }
 
 /// An AutoFormat that Enter applies to the paragraph just finished.
