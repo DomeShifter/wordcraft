@@ -1530,7 +1530,8 @@ fn a_link_covers_only_its_own_text() {
     typ(&mut s, "above");
     assert_eq!(texts(&s), ["hi", "above", "hello", "next"]);
     let unlinked = (String::new(), false);
-    assert_eq!(links(&s), [unlinked.clone(), unlinked.clone(), ("Hello".into(), false), unlinked]);
+    // Enter behind it gives a linked word no capital (StarDocs 0083: a word that holds a link is left alone).
+    assert_eq!(links(&s), [unlinked.clone(), unlinked.clone(), ("hello".into(), false), unlinked]);
 }
 
 #[test]
