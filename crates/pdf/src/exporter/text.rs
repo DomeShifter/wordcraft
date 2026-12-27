@@ -1,6 +1,6 @@
 use super::{
-    Exporter, FaceRef, Fill, FillRule, KrillaGlyph, Point, Rgb, Stroke, Surface, Transform, baseline, cluster_ends, fill, glyph_id, glyph_outlines,
-    left_to_right, norm, ok, paint_of, rgb, split_clusters, visual_order,
+    Exporter, FaceRef, Fill, FillRule, Font, KrillaGlyph, Point, Rgb, Stroke, Surface, Transform, baseline, cluster_ends, fill, glyph_id,
+    glyph_outlines, left_to_right, norm, ok, paint_of, rgb, split_clusters, visual_order,
 };
 
 /// How a run of glyphs is painted: its colour, opacity and synthetic bold and italic.
@@ -142,8 +142,27 @@ impl Exporter<'_> {
             None
         });
         match font {
-            Some(font) => {
+            Some(font) if !face.has_color_glyphs() => {
                 s.draw_glyphs(Point::from_xy(x0, y0), &kg, font, &txt, size, false);
+            }
+            // Heavy emoji go in as pictures, each by itself; the glyphs between them stay one run.
+            Some(font) => {
+                let pictures: Vec<Option<Font>> = placed.iter().map(|(g, ..)| self.glyph_picture(face, *g, size)).collect();
+                let mut at = 0;
+                for part in pictures.chunk_by(|a, b| a.is_none() && b.is_none()) {
+                    let here = at..at + part.len();
+                    at = here.end;
+                    let (Some(glyphs), Some((_, x, ..))) = (kg.get(here.clone()), placed.get(here.start)) else { break };
+                    let start = Point::from_xy(*x, y0);
+                    match part {
+                        [Some(picture)] => {
+                            let glyphs: Vec<KrillaGlyph> =
+                                glyphs.iter().map(|g| KrillaGlyph { glyph_id: glyph_id(super::super::emoji::PICTURE_GLYPH), ..g.clone() }).collect();
+                            s.draw_glyphs(start, &glyphs, picture.clone(), &txt, size, false);
+                        }
+                        _ => s.draw_glyphs(start, glyphs, font.clone(), &txt, size, false),
+                    }
+                }
             }
             None => {
                 if let Some(path) = glyph_outlines(face, size, glyphs) {
