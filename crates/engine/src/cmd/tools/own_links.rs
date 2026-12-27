@@ -35,34 +35,42 @@ pub(crate) fn target_of(word: &str) -> Option<(String, usize)> {
 #[derive(Clone, PartialEq)]
 struct Linked {
     target: String,
-    text: String,
-    /// `text` without the letters marked as deleted, and without those marked as inserted.
+    /// The text without the letters marked as deleted.
     shown: String,
-    original: String,
+    /// The text without anybody's insertions, then with those of one author at a time: who made the link
+    /// may have suggested it, and somebody else a change in it.
+    by_author: Vec<(Option<String>, String)>,
 }
 
 impl Linked {
     /// Does the link go where its words say, now or before a suggestion in it?
     fn own(&self) -> bool {
-        [&self.text, &self.shown, &self.original].into_iter().any(|t| target_of(t).is_some_and(|(to, _)| to == self.target))
+        let says = |t: &String| target_of(t).is_some_and(|(to, _)| to == self.target);
+        says(&self.shown) || self.by_author.iter().any(|(_, t)| says(t))
     }
 }
 
-fn linked(para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
+fn linked(doc: &Document, para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
     let mut out: Vec<(Range<usize>, Linked)> = Vec::new();
     for (r, c) in para.run_ranges() {
         let (Some(target), Some(text)) = (&c.link, para.text.get(r.clone())) else { continue };
         if !out.last().is_some_and(|(before, l)| before.end == r.start && l.target == *target) {
-            out.push((r.start..r.start, Linked { target: target.clone(), text: String::new(), shown: String::new(), original: String::new() }));
+            let by_author = vec![(None, String::new())];
+            out.push((r.start..r.start, Linked { target: target.clone(), shown: String::new(), by_author }));
         }
-        if let Some((range, l)) = out.last_mut() {
-            range.end = r.end;
-            l.text.push_str(text);
-            if c.del.is_none() {
-                l.shown.push_str(text);
-            }
-            if c.ins.is_none() {
-                l.original.push_str(text);
+        let Some((range, l)) = out.last_mut() else { continue };
+        range.end = r.end;
+        if c.del.is_none() {
+            l.shown.push_str(text);
+        }
+        let author = c.ins.map(|i| doc.revisions.get(i as usize).map(|r| r.author.clone()).unwrap_or_default());
+        if author.is_some() && !l.by_author.iter().any(|(a, _)| *a == author) {
+            let plain = l.by_author.first().map(|(_, t)| t.clone()).unwrap_or_default();
+            l.by_author.push((author.clone(), plain));
+        }
+        for (a, t) in &mut l.by_author {
+            if author.is_none() || *a == author {
+                t.push_str(text);
             }
         }
     }
@@ -71,7 +79,7 @@ fn linked(para: &Paragraph) -> Vec<(Range<usize>, Linked)> {
 
 /// The program's own link whose bytes in the paragraph at `at` are the ones `wanted`.
 pub(crate) fn own_link(s: &Session, at: &Pos, wanted: impl Fn(&Range<usize>) -> bool) -> Option<Range<usize>> {
-    linked(s.doc.para_at(at)?).into_iter().find(|(r, l)| wanted(r) && l.own()).map(|(r, _)| r)
+    linked(&s.doc, s.doc.para_at(at)?).into_iter().find(|(r, l)| wanted(r) && l.own()).map(|(r, _)| r)
 }
 
 /// Is the word at `start..end`, which holds a link, the program's own link with plain letters typed right
@@ -85,7 +93,7 @@ pub(crate) fn goes_on(s: &Session, at: &Pos, start: usize, end: usize) -> bool {
 type Found = (StoryRef, Path, Range<usize>, Linked);
 
 /// The links in the blocks of `blocks` that aren't also in `other`.
-fn collect(story: StoryRef, blocks: &[Arc<Block>], other: &[Arc<Block>], at: &mut Vec<u32>, out: &mut Vec<Found>) {
+fn collect(doc: &Document, story: StoryRef, blocks: &[Arc<Block>], other: &[Arc<Block>], at: &mut Vec<u32>, out: &mut Vec<Found>) {
     let same = blocks.iter().zip(other).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
     if same == blocks.len() || at.len() > MAX_DEPTH * 3 {
         return;
@@ -94,7 +102,7 @@ fn collect(story: StoryRef, blocks: &[Arc<Block>], other: &[Arc<Block>], at: &mu
     for (i, block) in blocks.iter().enumerate().skip(same).filter(|(_, b)| !kept.contains(&Arc::as_ptr(b))) {
         at.push(i as u32);
         match &**block {
-            Block::Para(p) => out.extend(linked(p).into_iter().map(|(r, l)| (story, Path(at.clone()), r, l))),
+            Block::Para(p) => out.extend(linked(doc, p).into_iter().map(|(r, l)| (story, Path(at.clone()), r, l))),
             Block::Table(t) => {
                 let there = other.get(i).and_then(|b| match &**b {
                     Block::Table(t) => Some(t),
@@ -104,7 +112,7 @@ fn collect(story: StoryRef, blocks: &[Arc<Block>], other: &[Arc<Block>], at: &mu
                     for (c, cell) in row.cells.iter().enumerate() {
                         at.extend([r as u32, c as u32]);
                         let cell_there = there.and_then(|t| t.rows.get(r)?.cells.get(c)).map_or(&[][..], |c| &c.blocks[..]);
-                        collect(story, &cell.blocks, cell_there, at, out);
+                        collect(doc, story, &cell.blocks, cell_there, at, out);
                         at.truncate(at.len() - 2);
                     }
                 }
@@ -116,10 +124,10 @@ fn collect(story: StoryRef, blocks: &[Arc<Block>], other: &[Arc<Block>], at: &mu
 
 fn changed(doc: &Document, other: &Document) -> Vec<Found> {
     let mut out = Vec::new();
-    collect(StoryRef::Body, &doc.body, &other.body, &mut Vec::new(), &mut out);
+    collect(doc, StoryRef::Body, &doc.body, &other.body, &mut Vec::new(), &mut out);
     for (k, part) in &doc.parts {
         let there = other.parts.get(k).map_or(&[][..], |p| &p.blocks[..]);
-        collect(StoryRef::Part(*k), &part.blocks, there, &mut Vec::new(), &mut out);
+        collect(doc, StoryRef::Part(*k), &part.blocks, there, &mut Vec::new(), &mut out);
     }
     out
 }

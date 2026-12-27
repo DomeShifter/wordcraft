@@ -744,6 +744,73 @@ fn a_link_to_another_page_never_gets_another_target() {
     go(&mut s, 4, 21);
     run(&mut s, "insert.link", json!({"url": "https://a.org/one", "text": "our page"}));
     assert_eq!(links(&s), [link("our page", "https://a.org/one")]);
+    // Also when the choice comes back with Undo and Redo.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(links(&s), [own("https://a.org/one")]);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(links(&s), [link("our page", "https://a.org/one")]);
+    // One command that changes both kinds of link to the same page: it isn't clear which is which, so both stay.
+    typ(&mut s, " https://a.org/one ");
+    run(&mut s, "edit.replaceAll", json!({"text": "o", "with": "0"}));
+    assert!(links(&s).iter().all(|(_, to)| to == "https://a.org/one"), "{:?}", links(&s));
+}
+
+/// Behind a link, letters join it only when a space or Enter has ended the address.
+#[test]
+fn a_link_grows_only_when_the_address_is_finished() {
+    let mut s = all_on("See ");
+    typ(&mut s, "https://a.org/one \u{8}/x,");
+    assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/one/x,", vec![own("https://a.org/one")]));
+    typ(&mut s, "y ");
+    assert_eq!(links(&s), [own("https://a.org/one/x,y")]);
+}
+
+/// A note or a picture put into an address ends it, and an address in a footnote follows its letters too.
+#[test]
+fn a_footnote_in_an_address_and_an_address_in_a_footnote() {
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one now");
+    go(&mut s, 19, 19);
+    run(&mut s, "references.footnote", json!({}));
+    assert_eq!(links(&s), [own("https://a.org/o")], "{:?}", text(&s));
+    let StoryRef::Part(note) = s.sel.focus.story else { panic!("the caret is in the note") };
+    typ(&mut s, "https://a.org/morx \u{8}\u{8}");
+    let p = s.doc.parts[&note].blocks[0].as_para().unwrap();
+    let found: Vec<_> = p.run_ranges().filter_map(|(r, c)| c.link.clone().map(|to| (p.text[r].to_string(), to))).collect();
+    assert_eq!(found, [own("https://a.org/mor")]);
+}
+
+/// Something else typed over a whole address is no address, and no link.
+#[test]
+fn a_new_word_over_a_whole_address_is_no_link() {
+    let mut s = all_on("");
+    typ(&mut s, "See https://a.org/one now");
+    go(&mut s, 4, 21);
+    typ(&mut s, "https");
+    let first = s.doc.body[0].as_para().unwrap().props_of_char(4).link.clone();
+    assert_eq!((text(&s).as_str(), first), ("See https now", None));
+}
+
+/// Two suggestions in one address, decided one after the other: at the end it goes where it says.
+#[test]
+fn suggestions_in_one_address_are_decided_one_by_one() {
+    for (decide, want) in [("review.accept", "https://a.org/oXne/"), ("review.reject", "https://a.org/oXne/two")] {
+        let mut s = all_on("See ");
+        s.author = "Alice".into();
+        typ(&mut s, "https://a.org/one/two ");
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        s.author = "Bob".into();
+        go(&mut s, 22, 25);
+        run(&mut s, "text.delete", json!({}));
+        go(&mut s, 19, 19);
+        typ(&mut s, "X");
+        for command in ["review.accept", decide] {
+            run(&mut s, "caret.docStart", json!({}));
+            run(&mut s, "review.nextChange", json!({}));
+            run(&mut s, command, json!({}));
+        }
+        assert_eq!((text(&s), links(&s)), (format!("See {want} "), vec![own(want)]), "{decide}");
+    }
 }
 
 /// Links switched off: a link that is there follows its letters, but no new letters become part of it.
@@ -805,13 +872,13 @@ fn a_suggestion_in_somebody_elses_address_moves_its_link_when_accepted() {
 #[test]
 fn links_of_a_document_change_only_by_an_edit_of_their_own_letters() {
     let mut made = all_on("");
-    for (says, goes) in [("https://a.org/one", "https://a.org/one"), ("https://a.org/x", "https://b.org/y"), ("https://a.org/one", "https://a.org/old")] {
+    for (says, goes) in [("https://a.org/one", "https://a.org/one"), ("https://a.org/x", "https://b.org/y"), ("https://a.org/one", "https://a.org/old"), ("our page", "https://a.org/one")] {
         run(&mut made, "insert.link", json!({"url": goes, "text": says}));
         typ(&mut made, " and ");
     }
     let mut s = Session::new(made.doc.clone());
     let there = links(&s);
-    assert_eq!(there.len(), 3, "{there:?}");
+    assert_eq!(there.len(), 4, "{there:?}");
     run(&mut s, "caret.docEnd", json!({}));
     typ(&mut s, "more teh a--b \u{8}\u{8}\n");
     go(&mut s, 0, 0);
