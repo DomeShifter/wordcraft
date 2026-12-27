@@ -15,7 +15,8 @@ fn autoformat(s: &mut Session, text: &str) -> Option<String> {
     if !s.prefs.autocorrect.enabled || !s.prefs.autocorrect.smart_quotes {
         return None;
     }
-    let f = &s.sel.focus;
+    // Where the quote will stand: over a selection that is its start, on whichever side the caret is.
+    let f = &s.sel.ordered().0;
     let para = s.doc.para_at(f)?;
     let before = para.text.get(..f.off)?;
     let prev = before.chars().next_back();
