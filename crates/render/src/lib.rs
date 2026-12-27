@@ -24,6 +24,7 @@ pub use media::{decode_pixmap, decode_pixmap_fx, image_size, metafile_size};
 use media::{draw_page_picture, draw_vector, lock, pixmap_for, premul_pixmap, vector_for};
 
 mod color_glyph;
+pub use color_glyph::{GlyphPng, glyph_png};
 mod dark;
 use dark::{Back, Behind};
 pub use dark::{PageLook, has_own_page};
@@ -449,7 +450,7 @@ pub fn render_text_line(face: &wordcraft_fonts::FontFace, text: &str, size: f32,
     for g in wordcraft_fonts::shape(face, text, &[], |c| c) {
         let at = view * Affine::translate((x + g.x_offset as f64 * k, baseline - g.y_offset as f64 * k)) * Affine::scale(k);
         if colour && let Some(d) = color_glyph::drawable(face, g.gid, size * scale as f64, false) {
-            color_glyph::draw(&mut ctx, &d, at, upem, color(Rgb(0, 0, 0), 1.0), 1.0);
+            color_glyph::draw(&mut ctx, &d, at, upem, color(Rgb(0, 0, 0), 1.0), 1.0, None);
             ctx.set_paint(color(Rgb(0, 0, 0), 1.0));
         } else {
             ctx.set_transform(at);
@@ -848,7 +849,7 @@ fn draw_glyphs(ctx: &mut RenderContext, fr: &Frame, it: &Draw) {
         }
         if colour && let Some(d) = color_glyph::drawable(face, *gid, ppem, true) {
             let at = view * Affine::translate((gx, gy)) * skew * Affine::scale(k);
-            color_glyph::draw(ctx, &d, at, face.upem, color(paint, 1.0), *alpha);
+            color_glyph::draw(ctx, &d, at, face.upem, color(paint, 1.0), *alpha, Some((face.id(), *gid)));
             ctx.set_paint(color(paint, *alpha));
             continue;
         }

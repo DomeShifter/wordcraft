@@ -48,6 +48,9 @@ pub struct Services {
     /// Web: told whether the document has unsaved changes after each pass, for the browser's
     /// leave-page guard (`beforeunload` runs between frames and can't ask the app).
     pub on_dirty: Option<Box<dyn Fn(bool)>>,
+    /// Asked before a PDF is made for the user, with the command and its params: `true` holds it, and
+    /// the host runs it later with [`WordApp::run_held_pdf`] (StarDocs 0082: a font is on its way).
+    pub hold_pdf: Option<Box<dyn Fn(&str, &serde_json::Value) -> bool>>,
     /// Web: hand PDF bytes to the browser's print dialog (no download or intermediate file).
     /// Desktop uses `print_native` instead. An error means nothing was opened.
     pub print: Option<Box<dyn Fn(&[u8]) -> Result<(), String>>>,

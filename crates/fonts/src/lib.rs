@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod color;
+pub mod emoji;
 mod fontdb;
 pub mod math;
 mod script;

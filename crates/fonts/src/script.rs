@@ -116,6 +116,10 @@ pub fn script_fallbacks(c: char) -> &'static [&'static str] {
 /// also cover many emoji (Windows' Segoe UI Symbol has ✅, so it drew in black and white).
 const COLOR_EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"];
 
+pub(crate) fn is_color_emoji_family(family: &str) -> bool {
+    COLOR_EMOJI.iter().any(|n| family.eq_ignore_ascii_case(n))
+}
+
 /// Characters drawn as emoji by default (Unicode `Emoji_Presentation`): the BMP ones listed in
 /// emoji-data.txt, and the pictograph blocks from U+1F000.
 // ponytail: all of U+1F000..U+1FAFF counts as emoji (a few text-default pictographs too); switch to the exact emoji-data ranges if one must draw monochrome
