@@ -29,6 +29,49 @@ impl FontDb {
         Some(if styled.family.eq_ignore_ascii_case(&base.family) && styled.covers(c) && styled.id != exclude { styled } else { base })
     }
 
+    /// The colour emoji font, once one is there (card 625): one that has the plain smiling face, so not
+    /// a document's own cut of a font with a few emoji.
+    pub fn color_emoji(&self) -> Option<Arc<FontFace>> {
+        self.color_emoji_faces().into_iter().find(|f| f.covers('\u{1F600}'))
+    }
+
+    /// Every colour emoji font there is, in the order they are preferred. A font with such a name but
+    /// without colours is none.
+    pub fn color_emoji_faces(&self) -> Vec<Arc<FontFace>> {
+        // On a desktop this loads the system's.
+        self.fallback_for('\u{1F600}', u32::MAX);
+        let mut found: Vec<(usize, Arc<FontFace>)> = self
+            .read_faces()
+            .iter()
+            .filter_map(|f| Some((crate::script::color_emoji_rank(&f.family)?, Arc::clone(f))))
+            .filter(|(_, f)| f.has_color_glyphs())
+            .collect();
+        found.sort_by_key(|(rank, _)| *rank);
+        found.into_iter().map(|(_, f)| f).collect()
+    }
+
+    /// [`Self::fallback_styled`] for text that is not an emoji: never the colour emoji font, which
+    /// also holds digits, arrows and pictographs in their text form. So the fallback for such text
+    /// is the same before and after that font arrives.
+    pub fn fallback_text(&self, c: char, exclude: u32, bold: bool, italic: bool) -> Option<Arc<FontFace>> {
+        let found = self.fallback_styled(c, exclude, bold, italic)?;
+        if crate::script::color_emoji_rank(&found.family).is_none() { Some(found) } else { self.without_color(&[c], exclude) }
+    }
+
+    /// [`Self::fallback_for_run`], never the colour emoji font ([`Self::fallback_text`]).
+    pub fn fallback_text_run(&self, chars: &[char], exclude: u32, bold: bool, italic: bool) -> Option<Arc<FontFace>> {
+        let found = self.fallback_for_run(chars, exclude, bold, italic)?;
+        if crate::script::color_emoji_rank(&found.family).is_none() { Some(found) } else { self.without_color(chars, exclude) }
+    }
+
+    fn without_color(&self, chars: &[char], exclude: u32) -> Option<Arc<FontFace>> {
+        let faces = self.read_faces();
+        let fits = |f: &Arc<FontFace>| f.id != exclude && crate::script::color_emoji_rank(&f.family).is_none() && chars.iter().all(|c| f.covers(*c));
+        let mut order: Vec<&Arc<FontFace>> = faces.iter().filter(|f| fits(f)).collect();
+        order.sort_by_key(|f| (!f.family.eq_ignore_ascii_case(FALLBACK_FAMILY), f.italic, (f.weight - 400.0).abs() as i32));
+        order.first().map(|f| Arc::clone(f))
+    }
+
     /// The fallback search, cached per (character, excluded face) until more faces load.
     fn cached_fallback(&self, c: char, exclude: u32) -> Option<Arc<FontFace>> {
         let n = self.read_faces().len();

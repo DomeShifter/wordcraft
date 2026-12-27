@@ -303,7 +303,7 @@ impl WordApp {
                 } else {
                     self.run("file.saveAs", json!({"path": path}))
                 };
-                if r.is_ok() {
+                if r.as_ref().is_ok_and(|v| v.get("pending").is_none()) {
                     self.status(crate::i18n::fmt(tl!("Exported {path}"), &[("path", &crate::i18n::isolate_path(&path))]));
                 }
                 self.note_copy(&r);
@@ -313,6 +313,9 @@ impl WordApp {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
                 let mut params = settings;
                 params["path"] = json!(path);
+                if self.holds_pdf("file.printPdf", &params) {
+                    return Ok(json!({"pending": "pdf"}));
+                }
                 // The page it was asked on shows the page colour and field choices: the PDF follows them.
                 let r = if cfg!(feature = "print-page-only") {
                     crate::printing::with_choices(self, |app| app.run("file.printPdf", params))
@@ -375,7 +378,7 @@ impl WordApp {
     }
 
     /// Keeps why a copy failed for a host that hides the status bar ([`WordApp::copy_failed`]).
-    fn note_copy(&mut self, r: &Result<Value, String>) {
+    pub(crate) fn note_copy(&mut self, r: &Result<Value, String>) {
         self.copy_failed = r.as_ref().err().cloned();
         if self.copy_failed.is_some()
             && let Some(ctx) = &self.ctx

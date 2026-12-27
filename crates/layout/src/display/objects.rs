@@ -358,7 +358,7 @@ fn face_runs(text: &str, primary: FaceRef, bold: bool) -> Vec<(FaceRef, &str)> {
             continue;
         }
         let chars: Vec<char> = s.chars().filter(|c| !joins(*c)).collect();
-        if let Some(f) = db.fallback_for_run(&chars, primary.id(), bold, false) {
+        if let Some(f) = db.fallback_text_run(&chars, primary.id(), bold, false) {
             out.push((FaceRef::of(&f), s));
             continue;
         }
@@ -366,8 +366,7 @@ fn face_runs(text: &str, primary: FaceRef, bold: bool) -> Vec<(FaceRef, &str)> {
         // in one run.
         let mut run: Option<(FaceRef, usize)> = None;
         for (i, c) in s.char_indices() {
-            let face =
-                if joins(c) { None } else { Some(db.fallback_styled(c, primary.id(), bold, false).map(|f| FaceRef::of(&f)).unwrap_or(primary)) };
+            let face = if joins(c) { None } else { Some(db.fallback_text(c, primary.id(), bold, false).map(|f| FaceRef::of(&f)).unwrap_or(primary)) };
             match (run, face) {
                 (Some((cur, from)), Some(f)) if f.id() != cur.id() => {
                     out.extend(s.get(from..i).map(|t| (cur, t)));

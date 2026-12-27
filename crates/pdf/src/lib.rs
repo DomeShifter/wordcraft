@@ -54,6 +54,7 @@ use wordcraft_layout::para::{ClKind, LineEnd};
 use wordcraft_layout::{DocLayout, LayoutCache, NumeralMode, Page, Placed, layout};
 use wordcraft_metafile::{Picture, PlacedItem};
 
+mod emoji;
 mod export;
 mod exporter;
 mod glyphs;

@@ -1,6 +1,18 @@
 use super::state::DefaultApp;
 use super::{FileDialogAnswer, FileDialogRequest, WordApp, async_saves, paste_picture, printing};
 
+/// A PDF about to be made ([`Services::hold_pdf`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PdfAsk<'a> {
+    /// The command and its params.
+    pub id: &'a str,
+    pub params: &'a serde_json::Value,
+    /// The document it is of ([`wordcraft_engine::Session::document_id`]).
+    pub document: u64,
+    /// That document has emoji the PDF will show.
+    pub emoji: bool,
+}
+
 /// Platform services injected by the host (file dialogs, file I/O).
 #[derive(Default)]
 pub struct Services {
@@ -48,6 +60,9 @@ pub struct Services {
     /// Web: told whether the document has unsaved changes after each pass, for the browser's
     /// leave-page guard (`beforeunload` runs between frames and can't ask the app).
     pub on_dirty: Option<Box<dyn Fn(bool)>>,
+    /// Asked before a PDF is made for the user: `true` holds it, and the host runs it later with
+    /// [`WordApp::run_held_pdf`] (StarDocs 0082: a font is on its way).
+    pub hold_pdf: Option<Box<dyn Fn(PdfAsk<'_>) -> bool>>,
     /// Web: hand PDF bytes to the browser's print dialog (no download or intermediate file).
     /// Desktop uses `print_native` instead. An error means nothing was opened.
     pub print: Option<Box<dyn Fn(&[u8]) -> Result<(), String>>>,

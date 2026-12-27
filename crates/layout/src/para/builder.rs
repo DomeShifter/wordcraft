@@ -1,18 +1,19 @@
 use super::bidi::{Dir, bidi_levels, strong_rtl, visual_order};
 use super::chars::{
-    SegKey, caps_expands, context_digit_dirs, draws_something, is_khmer, is_mark, is_numeral_digit, ligature_features, lookup_family, remap_range,
-    reported_font_name, thai_run_face, upper_char,
+    EmojiAs, SegKey, caps_expands, context_digit_dirs, draws_something, is_khmer, is_mark, is_numeral_digit, ligature_features, lookup_family,
+    remap_range, reported_font_name, thai_run_face, upper_char,
 };
 use super::grid::east_asian;
 use super::model::{ClKind, Cluster, Enclosed, Glyph, ParaEnv, RubyLayout, StyleRun, SymbolRun};
 use super::{Arc, Document, FaceRef, NumeralMode, ResolvedChar, RubyAlign, SOFT_HYPHEN};
+use crate::emoji::emoji_clusters;
 use wordcraft_fonts::ShapeContext;
 
 pub(super) struct Builder<'a> {
     pub(super) env: &'a ParaEnv<'a>,
     pub(super) styles: Vec<StyleRun>,
     /// Hash of a style's format → (index in `styles`, small caps), see `style`.
-    pub(super) style_index: std::collections::HashMap<u64, Vec<(u32, bool)>>,
+    pub(super) style_index: std::collections::HashMap<u64, Vec<(u32, (bool, bool))>>,
     pub(super) glyphs: Vec<Glyph>,
     pub(super) clusters: Vec<Cluster>,
     /// Bidi level per byte of the paragraph text (empty: all left to right).
@@ -68,7 +69,18 @@ impl<'a> Builder<'a> {
         let mut seg_start = 0;
         let mut cur: Option<SegKey> = None;
         let mut segs = Vec::new();
+        let mut emoji = if sym.is_none() { emoji_clusters(text) } else { Vec::new() }.into_iter().peekable();
+        // The emoji being read: where it ends, how it is drawn and in which face.
+        let mut whole: Option<(usize, EmojiAs, FaceRef)> = None;
         for (i, c) in text.char_indices() {
+            if whole.as_ref().is_some_and(|w| i >= w.0) {
+                whole = None;
+            }
+            if let Some(r) = emoji.next_if(|r| r.start == i)
+                && let Some((how, face)) = text.get(r.clone()).and_then(emoji_face)
+            {
+                whole = Some((r.end, how, face));
+            }
             let rtl = use_levels && levels.get(lbase + i).is_some_and(|l| l % 2 == 1);
             let c = show(c);
             let dc = self.numeral_char(context, i, c, rtl);
@@ -79,18 +91,21 @@ impl<'a> Builder<'a> {
             };
             let primary = if complex { primary_cs.unwrap_or(primary) } else { primary };
             let face = match cur {
+                _ if whole.is_some() => whole.map(|w| w.2),
                 Some(k) if mark => k.face,
                 _ if !complex && east_asian(c) && primary_ea.is_some_and(|f| f.covers(c)) => primary_ea,
                 _ if !c.is_control() && c != SOFT_HYPHEN && run_face.is_some_and(|f| f.covers(dc)) => run_face,
                 _ if primary.covers(dc) || c.is_whitespace() || c.is_control() || c == SOFT_HYPHEN => None,
-                Some(SegKey { face: Some(face), .. }) if face.covers(dc) => Some(face),
+                // A text sign after an emoji doesn't go on in the emoji's font.
+                Some(SegKey { face: Some(face), emoji: None, .. }) if face.covers(dc) => Some(face),
                 _ if !complex && ea_face.is_some() && crate::kinsoku::is_east_asian(c) => ea_face,
                 _ => {
                     let (bold, italic) = if complex { (rc.bold_cs, rc.italic_cs) } else { (rc.bold, rc.italic) };
-                    wordcraft_fonts::FontDb::global().fallback_styled(dc, primary.id(), bold, italic).map(|f| FaceRef::of(&f))
+                    wordcraft_fonts::FontDb::global().fallback_text(dc, primary.id(), bold, italic).map(|f| FaceRef::of(&f))
                 }
             };
-            let key = SegKey { face, small: rc.small_caps && !rc.caps && c.is_lowercase(), complex, rtl };
+            let key =
+                SegKey { face, small: whole.is_none() && rc.small_caps && !rc.caps && c.is_lowercase(), complex, rtl, emoji: whole.map(|w| w.1) };
             match cur {
                 Some(previous) if previous.same(&key) => {}
                 Some(previous) => {
@@ -109,6 +124,11 @@ impl<'a> Builder<'a> {
 
     /// Style index for a resolved char in `face` (caps-scaled `size` override for small caps).
     pub(super) fn style(&mut self, rc: &Arc<ResolvedChar>, face_override: Option<FaceRef>, small: bool) -> u32 {
+        self.style_as(rc, face_override, small, false)
+    }
+
+    /// [`Self::style`]; `emoji`: the line height of an emoji, upright and never emboldened.
+    fn style_as(&mut self, rc: &Arc<ResolvedChar>, face_override: Option<FaceRef>, small: bool, emoji: bool) -> u32 {
         let r = wordcraft_fonts::word::resolve(lookup_family(self.env.doc, &rc.font), rc.bold, rc.italic);
         let face = face_override.unwrap_or(r.face);
         // The display list reads every run's format (link target, strike kind, underline colour,
@@ -118,7 +138,7 @@ impl<'a> Builder<'a> {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (face.id(), small, &rc.font, rc.size.to_bits(), rc.bold, rc.italic, rc.color, rc.highlight, rc.shading).hash(&mut h);
+            (face.id(), small, emoji, &rc.font, rc.size.to_bits(), rc.bold, rc.italic, rc.color, rc.highlight, rc.shading).hash(&mut h);
             (rc.underline_color, rc.strike, rc.double_strike, &rc.link, rc.ins, rc.del, rc.hidden).hash(&mut h);
             h.finish()
         };
@@ -126,7 +146,7 @@ impl<'a> Builder<'a> {
         // Formats that never compare equal (a NaN from a hostile file) get their own styles; a capped
         // scan keeps such a bucket from turning quadratic.
         for &(i, s) in bucket.iter().rev().take(64) {
-            if s == small
+            if s == (small, emoji)
                 && let Some(st) = self.styles.get(i as usize)
                 && st.face.id() == face.id()
                 && (Arc::ptr_eq(&st.rc, rc) || *st.rc == **rc)
@@ -144,7 +164,10 @@ impl<'a> Builder<'a> {
         let k = size as f64 / face.upem.max(1.0);
         // A fallback face (letters the requested font lacks) is emboldened or slanted when it has
         // no bold or italic of its own.
+        let (a, d) =
+            if emoji { (wordcraft_fonts::emoji::EMOJI_ASCENT * face.upem, wordcraft_fonts::emoji::EMOJI_DESCENT * face.upem) } else { (a, d) };
         let (synth_bold, synth_italic) = match face_override {
+            _ if emoji => (false, false),
             None => (r.synth_bold, r.synth_italic),
             Some(f) => (rc.bold && f.get().weight < 600.0, rc.italic && !f.get().italic),
         };
@@ -162,7 +185,7 @@ impl<'a> Builder<'a> {
         // hold in memory, so every format keeps its own style.
         let i = u32::try_from(self.styles.len()).unwrap_or(u32::MAX);
         self.styles.push(st);
-        self.style_index.entry(key).or_default().push((i, small));
+        self.style_index.entry(key).or_default().push((i, (small, emoji)));
         i
     }
 
@@ -194,7 +217,7 @@ impl<'a> Builder<'a> {
         if missing.latin.is_none() && missing.complex.is_none() && missing.east_asian.is_none() {
             return;
         }
-        for &(a, b, key) in segs {
+        for &(a, b, key) in segs.iter().filter(|s| s.2.emoji.is_none()) {
             let Some(sub) = text.get(a..b).filter(|t| t.chars().any(draws_something)) else { continue };
             let drawn = key.face.unwrap_or(if key.complex { primary_cs.unwrap_or(primary) } else { primary });
             if key.complex {
@@ -327,9 +350,17 @@ impl<'a> Builder<'a> {
                 (Some(cs), true) => cs.clone(),
                 _ => rc.clone(),
             };
+            // The disc that holds an emoji's place is grey.
+            let rc = if matches!(key.emoji, Some(EmojiAs::Disc(_))) {
+                let mut grey = (*rc).clone();
+                grey.color = wordcraft_doc::props::TextColor::Rgb(DISC_GREY);
+                Arc::new(grey)
+            } else {
+                rc
+            };
             let rc = &rc;
             let small = key.small;
-            let si = self.style(rc, key.face, small);
+            let si = self.style_as(rc, key.face, small, key.emoji.is_some());
             let Some(st) = self.styles.get(si as usize).cloned() else { continue };
             let upper = rc.caps || small;
             // All Caps and Small Caps draw a letter's full capital, which can be several
@@ -339,7 +370,8 @@ impl<'a> Builder<'a> {
             // Displayed text: numeral substitution is 1 char → 1 char and a capital may be
             // several; `map_starts` holds where each document char's displayed form starts and
             // `orig_of` maps it back to the char's original byte offset (+ a `sub.len()` sentinel).
-            let substituted = expands || sub.char_indices().any(|(i, c)| self.numeral_char(&context, a + i, c, key.rtl) != c);
+            let substituted =
+                key.emoji.is_none() && (expands || sub.char_indices().any(|(i, c)| self.numeral_char(&context, a + i, c, key.rtl) != c));
             let mut mapped = String::new();
             let mut map_starts: Vec<usize> = Vec::new();
             let mut orig_of: Vec<usize> = Vec::new();
@@ -359,6 +391,11 @@ impl<'a> Builder<'a> {
             }
             let shape_text = if substituted { mapped.as_str() } else { sub };
             let map = |c: char| {
+                match key.emoji {
+                    Some(EmojiAs::Disc(disc)) => return if draws_something(c) && !is_mark(c) { disc } else { c },
+                    Some(_) => return c,
+                    None => {}
+                }
                 let d = show(c);
                 if d != c {
                     d
@@ -415,17 +452,25 @@ impl<'a> Builder<'a> {
                 let ge = bounds.get(bi + 1).copied().unwrap_or(shape_text.len());
                 let g0 = self.glyphs.len() as u32;
                 let mut adv = 0.0f32;
+                let mut pieces = 0;
                 while let Some(g) = shaped.get(gi) {
                     if g.cluster >= ge {
                         break;
                     }
                     self.glyphs.push(Glyph { gid: g.gid, dx: adv + g.x_offset as f32 * k * hscale, dy: g.y_offset as f32 * k });
                     adv += g.x_advance as f32 * k * hscale;
+                    pieces += usize::from(g.x_advance != 0);
                     gi += 1;
                 }
-                let g1 = self.glyphs.len() as u32;
                 let s = shape_text.get(gs..ge).unwrap_or("");
                 let ch = s.chars().next().unwrap_or(' ');
+                let adv = match key.emoji {
+                    // The font has no one picture for it (a family only Windows has): its parts stand beside each other.
+                    Some(EmojiAs::Color) if pieces > 1 => adv,
+                    Some(how) => self.fit_emoji(g0, st.size * hscale, adv, matches!(how, EmojiAs::Disc(_))),
+                    None => adv,
+                };
+                let g1 = self.glyphs.len() as u32;
                 let kind = kind_override.unwrap_or(if ch == ' ' || ch == '\u{3000}' {
                     ClKind::Space
                 } else if ch == SOFT_HYPHEN {
@@ -454,6 +499,22 @@ impl<'a> Builder<'a> {
                 self.split_ligature_advances(seg_c0, rc.spacing, key.rtl);
             }
         }
+    }
+
+    /// Gives the emoji whose glyphs start at `g0` its fixed width at `em`, its picture in the middle;
+    /// a disc keeps one glyph, however many characters it stands for. Returns the width.
+    fn fit_emoji(&mut self, g0: u32, em: f32, natural: f32, disc: bool) -> f32 {
+        let width = (wordcraft_fonts::emoji::EMOJI_ADVANCE as f32) * em;
+        let g0 = g0 as usize;
+        let mut drawn = natural;
+        if disc && self.glyphs.len() > g0 + 1 {
+            drawn = self.glyphs.get(g0 + 1).map_or(natural, |g| g.dx);
+            self.glyphs.truncate(g0 + 1);
+        }
+        for g in self.glyphs.get_mut(g0..).unwrap_or_default() {
+            g.dx += (width - drawn) / 2.0;
+        }
+        width
     }
 
     /// A ligature glyph (fi, ffi, lam-alef) sits on the first cluster of the letters it draws and
@@ -753,4 +814,35 @@ impl Builder<'_> {
 /// tracked deletions in the final text. It takes no room, draws nothing and is no place to break.
 pub(crate) fn left_out(doc: &Document, rc: &ResolvedChar, show_hidden: bool, hide_deleted: crate::HideDeleted) -> bool {
     (rc.hidden && !show_hidden) || hide_deleted.hides(doc, rc.del)
+}
+
+/// What holds an emoji's place until the colour font is there: the first of these that a font has. The
+/// new moon of the black and white emoji font is a plain disc nearly as large as an emoji.
+const DISCS: [char; 2] = ['\u{1F311}', '\u{25CF}'];
+const DISC_GREY: wordcraft_doc::props::Rgb = wordcraft_doc::props::Rgb(0xB0, 0xB4, 0xBA);
+
+/// How the emoji `s` is drawn, and in which font.
+fn emoji_face(s: &str) -> Option<(EmojiAs, FaceRef)> {
+    wordcraft_fonts::emoji::note_emoji();
+    let db = wordcraft_fonts::FontDb::global();
+    let shaped = |f: &FaceRef| Some(wordcraft_fonts::shape(f, s, &[], |c| c)).filter(|g| !g.is_empty() && g.iter().all(|g| g.gid != 0));
+    let faces = db.color_emoji_faces();
+    let one = |f: &FaceRef| shaped(f).is_some_and(|g| g.iter().filter(|g| g.x_advance != 0).count() == 1);
+    // A document can bring a colour font of its own with a few emoji: each is drawn in the first that has it
+    // as one picture, else in the first that has its parts.
+    let colour = || faces.iter().map(|f| FaceRef::of(f));
+    if let Some(f) = colour().find(one).or_else(|| colour().find(|f| shaped(f).is_some())) {
+        return Some((EmojiAs::Color, f));
+    }
+    let text_font = |c: char| db.fallback_text(c, u32::MAX, false, false).map(|f| FaceRef::of(&f));
+    if let Some(f) = s.chars().next().and_then(text_font)
+        && one(&f)
+    {
+        return Some((EmojiAs::Mono, f));
+    }
+    // No disc for what the colour font turns out not to have.
+    if wordcraft_fonts::emoji::color_font_missing() || db.color_emoji().is_some() {
+        return None;
+    }
+    DISCS.into_iter().find_map(|c| Some((EmojiAs::Disc(c), text_font(c)?)))
 }

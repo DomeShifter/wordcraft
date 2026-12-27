@@ -33,6 +33,8 @@ pub(crate) struct Exporter<'a> {
     pub(crate) images: HashMap<(String, i32, i32), Option<Image>>,
     /// Parsed metafiles by media key (`None`: not readable).
     pub(crate) vectors: HashMap<String, Option<Arc<Vector>>>,
+    /// Fonts with the picture of one heavy colour glyph (`emoji.rs`), by face, glyph and pixels per em.
+    pub(crate) glyph_pictures: HashMap<(u32, u32, u16), Option<Font>>,
     pub(crate) tags: Vec<TagEntry>,
     pub(crate) tag_index: HashMap<(StoryRef, DocPath), usize>,
     /// Link rectangles on the current page: (x0, y0, x1, y1, target).
@@ -69,6 +71,15 @@ impl Exporter<'_> {
                 (*face, font)
             })
             .1
+            .clone()
+    }
+
+    /// The font that has glyph `gid` as a picture, when its drawing would be heavy in the file.
+    fn glyph_picture(&mut self, face: &FaceRef, gid: u32, size: f32) -> Option<Font> {
+        let ppem = super::emoji::picture_ppem(size)?;
+        self.glyph_pictures
+            .entry((face.id(), gid, ppem))
+            .or_insert_with(|| write::font(&super::emoji::font_if_heavy(face, gid, ppem)?, 0, None).ok())
             .clone()
     }
 

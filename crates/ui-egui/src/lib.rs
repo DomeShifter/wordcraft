@@ -132,7 +132,7 @@ mod state;
 use app::control_click_as_secondary;
 pub(crate) use app::works_without_document;
 pub use clock::now_ms;
-pub use services::{HostSaveFn, Inbox, Services};
+pub use services::{HostSaveFn, Inbox, PdfAsk, Services};
 pub use state::{AutoSaveBlock, DefaultApp, SaveChoice, keeps_everything};
 
 /// Web: a save the browser's picker hasn't finished ([`async_saves`]).
@@ -851,6 +851,8 @@ pub struct WordApp {
     /// The host draws spelling and grammar itself, in its own side panel
     /// ([`WordApp::set_proofing_hosted`], StarDocs 0072).
     pub(crate) proofing_hosted: bool,
+    /// The PDF being made is one the host held back and let go.
+    pub(crate) pdf_released: bool,
     /// Spelling & Grammar was asked for and the host hasn't taken it yet.
     pub(crate) proofing_asked: bool,
     /// The host's colour for a person (StarDocs: one colour per account), used by comment

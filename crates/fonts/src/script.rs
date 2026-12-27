@@ -114,7 +114,15 @@ pub fn script_fallbacks(c: char) -> &'static [&'static str] {
 
 /// The platforms' colour emoji fonts. Emoji prefer them over the monochrome symbol fonts that
 /// also cover many emoji (Windows' Segoe UI Symbol has ✅, so it drew in black and white).
-const COLOR_EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"];
+const COLOR_EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", OWN_COLOR_EMOJI];
+
+/// The name a host gives the colour emoji font it brings: no document's own font can stand in its way.
+pub const OWN_COLOR_EMOJI: &str = "Starbase Color Emoji";
+
+/// The place of `family` among the colour emoji fonts, if it is one.
+pub(crate) fn color_emoji_rank(family: &str) -> Option<usize> {
+    COLOR_EMOJI.iter().position(|n| family.eq_ignore_ascii_case(n))
+}
 
 /// Characters drawn as emoji by default (Unicode `Emoji_Presentation`): the BMP ones listed in
 /// emoji-data.txt, and the pictograph blocks from U+1F000.
