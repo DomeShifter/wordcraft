@@ -660,6 +660,7 @@ fn a_link_follows_a_change_in_the_middle() {
         ("a letter", 19, 19, "text.insert", json!({"text": "X"}), "See https://a.org/oXne/two now", 1),
         ("a letter over letters", 19, 21, "text.insert", json!({"text": "X"}), "See https://a.org/oX/two now", 1),
         ("Cut", 22, 25, "edit.cut", json!({}), "See https://a.org/one/ now", 1),
+        ("a paste over letters", 18, 21, "edit.paste", json!({"text": "XY"}), "See https://a.org/XY/two now", 1),
         ("a paste", 19, 19, "edit.paste", json!({"text": "XY"}), "See https://a.org/oXYne/two now", 1),
         ("Replace", 0, 0, "edit.replaceAll", json!({"text": "one", "with": "three"}), "See https://a.org/three/two now", 1),
         ("a space", 19, 19, "text.insert", json!({"text": " "}), "See https://a.org/o ne/two now", 1),
@@ -675,6 +676,9 @@ fn a_link_follows_a_change_in_the_middle() {
             run(&mut s, id, v.clone());
             assert_eq!(text(&s), *want, "{what}, suggesting: {suggest}");
             honest(&s, *n, what);
+            // The whole address is the link, not a part of it.
+            let address = want.split_whitespace().nth(1).filter(|_| *n > 0);
+            assert_eq!(links(&s).first().map(|(says, _)| says.as_str()), address, "{what}, suggesting: {suggest}");
             let rest = s.doc.body.get(1).and_then(|b| b.as_para());
             assert!(rest.is_none_or(|p| p.run_ranges().all(|(_, c)| c.link.is_none())), "{what}: what went to a new line is no address");
             run(&mut s, "edit.undo", json!({}));
@@ -700,17 +704,12 @@ fn undo_of_a_repaired_address_is_true_at_every_step() {
             run(&mut s, "edit.undo", json!({}));
             honest(&s, links(&s).len(), "Undo");
         }
-        while run_ok(&mut s, "edit.redo") {
+        // (Switching Track Changes on is a step too, one that doesn't show on the page.)
+        while s.redo() {
             honest(&s, links(&s).len(), "Redo");
         }
         assert_eq!((text(&s).as_str(), links(&s)), ("See https://a.org/more ", vec![own("https://a.org/more")]));
     }
-}
-
-/// Did the command run and change something?
-fn run_ok(s: &mut Session, id: &str) -> bool {
-    let before = page(s);
-    s.run(id, &json!({})).is_ok() && page(s) != before
 }
 
 /// A link that goes elsewhere than its words say was made so by somebody: no edit changes where it goes.

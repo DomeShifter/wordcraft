@@ -265,15 +265,18 @@ impl Session {
     /// Over a selection, as in Word, typing takes the first selected character's formatting,
     /// whichever way the selection was made (#2879).
     pub fn typing_props(&self) -> CharProps {
-        let (a, _) = self.sel.ordered();
+        let (a, b) = self.sel.ordered();
         let first = match self.doc.para_at(&a) {
             Some(p) if self.pending.is_none() && !self.sel.is_collapsed() && a.off < p.len() => Some(p.props_of_char(a.off)),
             _ => None,
         };
         let mut c = match first {
             Some(props) => {
-                // The selection is replaced, so the new text isn't part of a link or a note number.
-                let mut out = if props.link.is_some() { props.unlinked() } else { props.clone() };
+                // The selection is replaced, so the new text isn't part of a link or a note number; inside
+                // an address that the program made a link, it is part of the address (StarDocs 0083).
+                let within = (a.story, &a.path) == (b.story, &b.path)
+                    && crate::cmd::tools::own_link(self, &a, |r| r.start < a.off && b.off < r.end).is_some();
+                let mut out = if props.link.is_some() && !within { props.unlinked() } else { props.clone() };
                 if matches!(out.style.as_deref(), Some("FootnoteReference" | "EndnoteReference")) {
                     out.style = None;
                 }
