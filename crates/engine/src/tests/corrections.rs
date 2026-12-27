@@ -594,14 +594,24 @@ fn a_suggested_dash_is_accepted_or_refused_with_its_words() {
 
         let mut s = suggesting(old);
         typ(&mut s, typed);
-        for _ in 0..5 {
+        // One command for each second of typing, however many there are.
+        while s.run("review.trackedSuggestions", &json!({})).is_ok_and(|v| v.as_array().is_some_and(|all| !all.is_empty())) {
+            let before = text(&s);
             run(&mut s, "caret.docStart", json!({}));
-            // Nothing left to go to is an answer too.
-            if s.run("review.nextChange", &json!({})).is_err() || s.run("review.reject", &json!({})).is_err() {
-                break;
-            }
+            run(&mut s, "review.nextChange", json!({}));
+            run(&mut s, "review.reject", json!({}));
+            assert_ne!(text(&s), before, "{typed:?}: each refusal takes something away");
         }
         assert_eq!(text(&s), old, "{typed:?}: refused one by one");
+        assert_eq!(refused(s)[0].0, old);
+
+        // The button Reject takes the whole suggestion, however long the typing took.
+        let mut s = suggesting(old);
+        typ(&mut s, typed);
+        run(&mut s, "caret.docStart", json!({}));
+        run(&mut s, "review.nextChange", json!({}));
+        run(&mut s, "review.reject", json!({"group": true}));
+        assert_eq!(text(&s), old, "{typed:?}: refused at once");
         assert_eq!(refused(s)[0].0, old);
     }
 }
