@@ -63,6 +63,9 @@ pub struct AutoCorrectPrefs {
     pub enabled: bool,
     /// Replace text as you type (the replacement list).
     pub replace_text: bool,
+    /// The built-in words and signs ("teh", "(c)", "wait..."), part of `replace_text` (StarDocs
+    /// 0083). Off leaves the user's own entries and the fractions as they are.
+    pub built_in_words: bool,
     /// Correct TWo INitial CApitals: "WOrd" → "Word" (not the exceptions, e.g. "IDs").
     pub two_initial_caps: bool,
     /// Capitalize the first letter of sentences.
@@ -90,7 +93,7 @@ pub struct AutoCorrectPrefs {
     pub bullets: bool,
     /// Automatic numbered lists.
     pub numbering: bool,
-    /// Border lines.
+    /// Border lines, and a table from "+---+---+".
     pub border_lines: bool,
     /// Set left- and first-indent with tabs and backspaces: Tab at the start of a line of a
     /// paragraph with text indents it instead of typing a tab, and Backspace at its start takes
@@ -125,6 +128,7 @@ impl Default for AutoCorrectPrefs {
         AutoCorrectPrefs {
             enabled: true,
             replace_text: true,
+            built_in_words: true,
             two_initial_caps: true,
             cap_sentences: true,
             cap_cells: true,
@@ -199,7 +203,7 @@ impl AutoCorrectPrefs {
             .iter()
             .filter(|(a, _)| english || !is_english_entry(a))
             .filter(|(a, _)| !self.removed.iter().any(|r| r == a) && !self.entries.iter().any(|(e, _)| e == a))
-            .filter(|(a, _)| self.fractions || !FRACTIONS.contains(a))
+            .filter(|(a, _)| if FRACTIONS.contains(a) { self.fractions } else { self.built_in_words })
             .find(|(a, _)| {
                 *a == word || (a.chars().all(char::is_lowercase) && word.to_lowercase() == *a && word.chars().next().is_some_and(char::is_uppercase))
             })
@@ -320,6 +324,7 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
     for (k, f) in [
         ("enabled", &mut ac.enabled as &mut bool),
         ("replaceText", &mut ac.replace_text),
+        ("builtInWords", &mut ac.built_in_words),
         ("twoInitialCaps", &mut ac.two_initial_caps),
         ("capSentences", &mut ac.cap_sentences),
         ("capCells", &mut ac.cap_cells),
@@ -397,6 +402,7 @@ pub(super) fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({
         "enabled": ac.enabled,
         "replaceText": ac.replace_text,
+        "builtInWords": ac.built_in_words,
         "twoInitialCaps": ac.two_initial_caps,
         "capSentences": ac.cap_sentences,
         "capCells": ac.cap_cells,

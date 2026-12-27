@@ -1,4 +1,5 @@
 use super::enter_tab::insert_paragraphs;
+use crate::cmd::tools::may_take_away;
 use super::{
     Block, Border, BorderStyle, CmdError, CmdResult, ListKind, NumRef, OBJ, Path, Pos, Selection, Session, StoryRef, Table, Value, delete_selection,
     p, sel_result, split_para, type_text_effect,
@@ -62,6 +63,7 @@ pub(super) fn typing_options(s: &mut Session, text: &str) {
 /// AutoFormat run as a separate undo step when they rewrite the paragraph.
 pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let text = p::req_str(v, "text")?;
+    s.curled = None;
     let raw = p::bool(v, "raw").unwrap_or(false);
     if p::bool(v, "paragraphs").unwrap_or(false) {
         return insert_paragraphs(s, text);
@@ -77,6 +79,9 @@ pub(super) fn insert(s: &mut Session, v: &Value) -> CmdResult {
         transformed: smart_quote.is_some(),
         selection_changed: false,
     };
+    if let Some(straight) = smart_quote.as_ref().and_then(|_| text.chars().next()) {
+        s.curled = Some((s.sel.focus.clone(), straight));
+    }
     let trigger = text.chars().count() == 1 && text.chars().all(|c| c == ' ' || ",.;:!?".contains(c));
     if raw || !trigger {
         s.set_ime_edit_outcome(outcome);
@@ -160,6 +165,10 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     if !(if kind.is_bullet() { ac.bullets } else { ac.numbering }) {
         return Ok(false);
     }
+    if !may_take_away(s, &f, 0, f.off) {
+        return Ok(false);
+    }
+    let before = para.props.clone();
     // Bullets join an existing bullet list; typing "1. " always starts numbering again at 1,
     // as in Word.
     let found = if kind.is_bullet() { s.doc.numbering.find_kind(kind) } else { None };
@@ -174,6 +183,9 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     if para.props.style.as_deref().is_none_or(|st| st == "Normal") {
         para.props.style = Some("ListParagraph".into());
     }
+    // The label's letters go, and the comparison after the command skips a paragraph whose text
+    // changed: the list is recorded here, so that refusing it takes it away again.
+    crate::cmd::fmt_revisions::record_para_props(s, f.story, &f.path, &before)?;
     s.sel = Selection::caret(Pos { off: 0, ..f });
     Ok(true)
 }
@@ -191,6 +203,9 @@ fn double_space_period(s: &mut Session) -> Result<(), CmdError> {
     }
     // The period takes the formatting of the space it replaces.
     let at = word.len();
+    if !may_take_away(s, &f, at, at + 1) {
+        return Ok(());
+    }
     let p = s.doc.para_mut(f.story, &f.path)?;
     let props = p.props_at(at + 1).clone().without_symbol();
     p.delete(at, at + 1)?;
@@ -207,6 +222,7 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     if before.ends_with(' ')
         && let Some(i) = before.trim_end().rfind(" -- ")
         && before.trim_end().get(i + 4..).is_some_and(|w| !w.is_empty() && !w.contains(' '))
+        && may_take_away(s, &f, i + 1, i + 3)
     {
         // "word -- word" → "word – word" once the next word is typed.
         let p = s.doc.para_mut(f.story, &f.path)?;
@@ -218,6 +234,7 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
     } else if before.ends_with(' ')
         && let Some(i) = before.trim_end().rfind(" - ")
         && !before.trim_end()[i + 3..].contains(' ')
+        && may_take_away(s, &f, i + 1, i + 2)
     {
         let p = s.doc.para_mut(f.story, &f.path)?;
         let props = p.props_at(i + 1).clone().without_symbol();
@@ -229,6 +246,7 @@ fn dash_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         && let Some(i) = before.trim_end().rfind("--")
         && i > 0
         && before.trim_end()[..i].chars().next_back().is_some_and(|c| c != ' ')
+        && may_take_away(s, &f, i, i + 2)
     {
         let p = s.doc.para_mut(f.story, &f.path)?;
         let props = p.props_at(i).clone().without_symbol();
@@ -285,6 +303,7 @@ pub(super) fn table_line(s: &Session, at: &Pos) -> Option<Vec<usize>> {
     let para = s.doc.para_at(at)?;
     let text = para.text.as_str();
     if !s.prefs.autocorrect.enabled
+        || !s.prefs.autocorrect.border_lines
         || at.story != StoryRef::Body
         || at.path.0.len() != 1
         || at.off != text.len()

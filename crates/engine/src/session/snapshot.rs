@@ -6,6 +6,7 @@ impl Session {
     /// Replace the document (open/new).
     pub fn set_document(&mut self, doc: Document) {
         self.autocap = None;
+        self.curled = None;
         let replaced = self.document_id;
         self.document_id = next_document_id();
         if let Some(at) = self.order.iter_mut().find(|d| **d == replaced) {
@@ -107,6 +108,7 @@ impl Session {
             ime_text_join,
             join_anchor,
             autocap: _,
+            curled: _,
             rev: _,
             protect_facts: _,
             cache: _,
@@ -216,6 +218,7 @@ impl Session {
         }
         self.undo_evicted = evicted;
         self.autocap = None;
+        self.curled = None;
         self.doc = doc;
         self.sel = sel;
         self.also_selected.clear();

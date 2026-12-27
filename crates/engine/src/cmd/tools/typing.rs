@@ -41,6 +41,9 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         word = rest.to_string();
         opened = true;
     }
+    if !may_take_away(s, &f, start, start + word.len()) {
+        return Ok(());
+    }
     // The word's language (run, paragraph style, document default) picks the replacement list
     // (#835) and the case mapping (#1923). Text with no language at all is in the editing
     // language (a Polish interface writes Polish), else English.
@@ -87,8 +90,8 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     let found = if ac.replace_text { ac.replacement_in(&word, english) } else { None };
     let (from, rep) = match found {
         Some(r) => (start, Some(r)),
-        None if ac.replace_text && word.len() > 3 && word.ends_with("...") => (start + word.len() - 3, Some("…".to_string())),
-        None if ac.replace_text => match SMILEYS.iter().find(|m| word.len() > m.len() && word.ends_with(**m)) {
+        None if ac.replace_text && ac.built_in_words && word.len() > 3 && word.ends_with("...") => (start + word.len() - 3, Some("…".to_string())),
+        None if ac.replace_text && ac.built_in_words => match SMILEYS.iter().find(|m| word.len() > m.len() && word.ends_with(**m)) {
             // "ok:)" → "ok☺": only the smiley at the end of the word is replaced.
             Some(m) => (start + word.len() - m.len(), AUTOCORRECT.iter().find(|(a, _)| a == m).map(|(_, b)| b.to_string())),
             None => (start, None),
@@ -312,14 +315,17 @@ fn emphasis_at_caret(s: &Session, on_enter: bool) -> Option<(usize, usize, bool)
         _ => return None,
     };
     let span = before.get(..before.len() - trigger).and_then(emphasis_span)?;
-    let tracked = |(open, close, _): &(usize, usize, bool)| {
-        !s.doc.settings.track_changes
-            || para
-                .run_ranges()
-                .filter(|(r, _)| r.start <= *close && r.end > *open)
-                .all(|(_, p)| p.del.is_none() && p.ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == s.author))
+    Some(span).filter(|(open, close, _)| may_take_away(s, f, *open, *close + 1))
+}
+
+/// May an automatic change take the bytes `from..to` of the paragraph at `at` away without marking
+/// them as deleted? With Track Changes on only the current author's own insertions (StarDocs 0083).
+pub fn may_take_away(s: &Session, at: &Pos, from: usize, to: usize) -> bool {
+    let own = |p: &wordcraft_doc::CharProps| {
+        p.del.is_none() && p.ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == s.author)
     };
-    Some(span).filter(tracked)
+    !s.doc.settings.track_changes
+        || s.doc.para_at(at).is_some_and(|para| para.run_ranges().filter(|(r, _)| r.start < to && r.end > from).all(|(_, p)| own(p)))
 }
 
 /// The marks of a `*bold*` or `_italic_` span that `text` ends with: the byte offsets of the
@@ -366,7 +372,7 @@ fn ordinal_suffix(word: &str) -> Option<usize> {
 /// Abbreviations whose full stop doesn't end a sentence.
 pub(super) const NOT_SENTENCE_END: &[&str] = &[
     "e.g.", "i.e.", "etc.", "vs.", "cf.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.", "approx.", "fig.", "p.", "pp.", "jr.", "sr.", "ca.", "inc.",
-    "ltd.", "co.", "vol.", "a.m.", "p.m.",
+    "ltd.", "co.", "vol.", "a.m.", "p.m.", "al.", "ed.", "eds.", "prof.",
 ];
 
 /// Names of days, capitalised as you type (Capitalize names of days).
