@@ -305,25 +305,25 @@ fn the_caret_in_a_note_that_goes_is_where_its_number_was() {
 }
 
 #[test]
-fn a_comment_on_a_suggested_paragraph_leaves_the_next_one_its_style() {
-    let mut s = written("First.\nChapter");
-    select(&mut s, (1, 0), (1, 0));
-    run(&mut s, "para.heading1", json!({}));
-    let style = |s: &Session| s.doc.body[1].as_para().unwrap().props.style.clone();
-    let heading = style(&s);
+fn a_comment_on_a_suggested_heading_leaves_the_next_paragraph_its_style() {
+    let mut s = written("First.\nLast.");
+    let style = |s: &Session| s.doc.body[0].as_para().unwrap().props.style.clone();
+    let plain = style(&s);
     suggesting(&mut s);
-    select(&mut s, (0, 6), (0, 6));
-    run(&mut s, "text.newParagraph", json!({}));
+    select(&mut s, (0, 0), (0, 0));
     insert(&mut s, "Suggested");
-    select(&mut s, (1, 0), (1, 9));
+    run(&mut s, "text.newParagraph", json!({}));
+    // As a pasted heading has it: a style of its own from the start, not a suggested change of one.
+    s.doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.style = Some("Heading1".into());
+    select(&mut s, (0, 0), (0, 9));
     run(&mut s, "review.newComment", json!({"text": "Why?"}));
-    let chapter = s.doc.body.len() - 1;
-    select(&mut s, (chapter, 3), (chapter, 3));
+    select(&mut s, (1, 3), (1, 3));
     let copy = s.for_output(false).unwrap();
-    assert_eq!(copy.doc.plain_text(StoryRef::Body).replace('\u{fffc}', "").trim_end(), "First.\nChapter");
-    assert_eq!(style(&copy), heading);
-    let p = copy.doc.body[1].as_para().unwrap();
-    assert_eq!(p.text[..copy.sel.focus.off].trim_start_matches('\u{fffc}'), "Cha", "the caret is behind the same letters");
+    assert_eq!(copy.doc.plain_text(StoryRef::Body).replace('\u{fffc}', "").trim_end(), "First.\nLast.");
+    assert_eq!(style(&copy), plain);
+    assert_eq!(copy.sel.focus.path, Path::top(0));
+    let p = copy.doc.body[0].as_para().unwrap();
+    assert_eq!(p.text[..copy.sel.focus.off].trim_start_matches('\u{fffc}'), "Fir", "the caret is behind the same letters");
 }
 
 #[test]

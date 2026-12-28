@@ -351,7 +351,8 @@ fn ref_target(f: &FieldCode) -> &str {
 
 /// Bring only the PAGEREF fields up to date, in every story: the pages moved, nothing else did.
 pub fn update_page_refs(s: &mut Session) -> Result<(), CmdError> {
-    let is_ref = |o: &InlineObject| matches!(o, InlineObject::Field { instr, locked: false, .. } if wordcraft_layout::fields::field_name(instr) == "PAGEREF");
+    let is_ref =
+        |o: &InlineObject| matches!(o, InlineObject::Field { instr, locked: false, .. } if wordcraft_layout::fields::field_name(instr) == "PAGEREF");
     let stories = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k)));
     let mut paths: Vec<(StoryRef, Path)> = stories.flat_map(|st| s.doc.para_paths(st).into_iter().map(move |p| (st, p))).collect();
     paths.retain(|(st, path)| s.doc.para(*st, path).is_some_and(|p| p.objects.iter().any(is_ref)));

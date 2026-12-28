@@ -64,7 +64,8 @@ fn options(app: &mut WordApp, ui: &mut Ui) {
         {
             let _ = app.run("file.printMarkup", json!({"value": markup}));
         }
-        ui.checkbox(&mut app.ui.print_backgrounds, "Print the page colour").on_hover_text("Also in \"Save these pages as PDF\". Every other PDF always has the page colour.");
+        ui.checkbox(&mut app.ui.print_backgrounds, "Print the page colour")
+            .on_hover_text("Also in \"Save these pages as PDF\". Every other PDF always has the page colour.");
         // Only what is printed is updated, so whoever may only read has the choice too.
         let tip = "Page numbers, contents lists and dates are brought up to date on the paper. The document stays as it is.";
         ui.checkbox(&mut app.ui.update_fields_before_print, "Update fields before printing").on_hover_text(tip);

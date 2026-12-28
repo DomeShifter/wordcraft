@@ -20,19 +20,21 @@ pub use changes::{
     DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions, has_format_changes, move_changes, tracking_json,
 };
 use changes::{list_changes, nav_change, resolve_all_then, tracking_options};
-pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestion_groups};
-use suggestions::{list_suggestions, resolve_then};
+pub(crate) use comments::{
+    ClipComments, Dropped, comments_with_text, drop_emptied_comments, keep_cut_comments, restore_clip_comments, take_clip_comments,
+};
 use comments::{
     comment_at_caret, comments_change, delete_comment, edit_comment, list_comments, nav_comment, new_comment, reply, validate_comment_id,
 };
 pub use comments::{comment_list, comment_range_at_caret};
-pub(crate) use comments::{ClipComments, Dropped, comments_with_text, drop_emptied_comments, keep_cut_comments, restore_clip_comments, take_clip_comments};
 pub use findings::{Checked, Finding, Findings, Step, finding_at};
 pub use proofing::ignored_count;
-pub(crate) use refuse::refuse_all;
 use proofing::{
     add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
 };
+pub(crate) use refuse::refuse_all;
+pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestion_groups};
+use suggestions::{list_suggestions, resolve_then};
 
 /// What `review.accept` / `review.reject` take.
 const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (the whole suggestion at the caret)}"#;
@@ -129,6 +131,6 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod suggestions_tests;
+#[cfg(test)]
+mod tests;
