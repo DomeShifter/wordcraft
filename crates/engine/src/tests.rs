@@ -4116,6 +4116,30 @@ fn update_table_keeps_the_formatting_of_localized_toc_styles() {
     assert_eq!(entries, [("Arial".to_string(), true, false, 0.0), (level3, false, true, 11.0)], "{}", text(&s));
 }
 
+/// A list of figures from Word in German, whose caption style has the id `Beschriftung` and the
+/// name `caption`: updating it keeps its entries.
+#[test]
+fn update_table_of_figures_finds_captions_of_a_localized_style() {
+    let t = |s: &str| format!(r#"<w:r><w:t xml:space="preserve">{s}</w:t></w:r>"#);
+    let field = |instr: &str, inner: &str| {
+        format!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{inner}<w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+        )
+    };
+    let p = |st: &str, inner: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{st}"/></w:pPr>{inner}</w:p>"#);
+    let body = [
+        p("Abbildungsverzeichnis", &field(r#"TOC \h \z \c "Abbildung""#, &t("Abbildung 1 Boote\t1"))),
+        p("Beschriftung", &format!("{}{}{}", t("Abbildung "), field(r"SEQ Abbildung \* ARABIC", &t("1")), t(" Boote"))),
+    ]
+    .concat();
+    let styles = [style_xml("Beschriftung", "caption", "", "<w:i/>"), style_xml("Abbildungsverzeichnis", "table of figures", "", "")].concat();
+    let mut s = Session::new(wordcraft_docx::read(&docx_with_styles(&body, &styles)).unwrap());
+    let count = |s: &Session| text(s).matches("Abbildung 1 Boote").count();
+    assert_eq!(count(&s), 2, "the list and the caption: {}", text(&s));
+    run(&mut s, "references.updateFigures", json!({}));
+    assert_eq!(count(&s), 2, "the list and the caption: {}", text(&s));
+}
+
 /// #3889: Word's TOC in two columns, written by Word in Portuguese. The TOC heading ends a
 /// one-column section; the entries, styled `Sumrio1`/`Sumrio2` (`toc 1`/`toc 2`), fill a continuous
 /// two-column one, and the field's end and the control's end share a paragraph after them. Update

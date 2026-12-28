@@ -8,13 +8,14 @@ use std::sync::Arc;
 use wordcraft_doc::{Block, Blocks, Document, Pos, StoryRef};
 use wordcraft_layout::ViewMode;
 
-use crate::cmd::{citations, references, review};
+use crate::cmd::{references, review};
 use crate::{CmdError, Session};
 
 impl Session {
     /// This document, caret and settings as a session of its own to print from: suggestions
-    /// refused, every list made from the text made again from what is left, page references right
-    /// again, and with `update_fields` every other field too.
+    /// refused, and with `update_fields` every field and list brought up to date. Without it they
+    /// stay as they stand in the document: a list doesn't say which of its lines came from a
+    /// suggestion, and making it again would lose what somebody changed in it.
     pub fn for_output(&self, update_fields: bool) -> Result<Session, CmdError> {
         let mut copy = self.copy_of(self.doc.clone());
         copy.bib_style.clone_from(&self.bib_style);
@@ -32,19 +33,12 @@ impl Session {
     }
 
     fn settle(&mut self, update_fields: bool) -> Result<(), CmdError> {
-        // A list doesn't say which of its lines came from a suggestion, and the suggestion may read
-        // differently by now, or be gone. So all are made again, also one changed by hand.
-        let suggestions = !self.doc.revisions.is_empty();
         review::refuse_all(self)?;
         // What is brought up to date below must not become a suggestion itself.
         self.doc.settings.track_changes = false;
         let before = self.doc.body.clone();
         if update_fields {
             references::update_fields_in(self, true)?;
-        } else if suggestions {
-            citations::update_lists(self)?;
-            references::update_toc(self)?;
-            references::update_page_refs(self)?;
         }
         for end in [&mut self.sel.anchor, &mut self.sel.focus] {
             follow(&before, &self.doc.body, end);

@@ -412,3 +412,38 @@ fn comment_on_unchanged_text_between_two_adds_keeps_two_suggestions() {
     s.run("review.newComment", &json!({"text": "note"})).unwrap();
     assert_eq!(rows(&mut s), vec![row("Ana", "insert", "", "foo bar")]);
 }
+
+/// A pasted table is one suggestion, however many cells it has: one card, one in the count.
+#[test]
+fn a_pasted_table_is_one_suggestion() {
+    let table = |cell: &str| format!("<table>{}</table>", format!("<tr>{}</tr>", format!("<td>{cell}</td>").repeat(10)).repeat(10));
+    for (cell, shown) in [("", ""), ("ab", "ab ab ab")] {
+        for verb in ["review.accept", "review.reject"] {
+            let mut s = tracked("Before\n\nAfter", "Ana");
+            sel(&mut s, (1, 0), (1, 0));
+            s.run("edit.paste", &json!({"html": table(cell)})).unwrap();
+            let list = suggestion_groups(&s, wordcraft_doc::StoryRef::Body);
+            assert_eq!(list.len(), 1, "{:?}", rows(&mut s));
+            assert!(rows(&mut s)[0].3.starts_with(shown), "{:?}", rows(&mut s));
+            if cell.is_empty() {
+                assert!(change_kinds(&mut s).len() < 4, "few stops for Next: {}", change_kinds(&mut s).len());
+            }
+            s.run(verb, &json!({"pos": list[0].start, "side": "after"})).unwrap();
+            assert_eq!((rows(&mut s), change_kinds(&mut s)), (vec![], vec![]), "{verb} settles it whole");
+        }
+    }
+}
+
+/// Text typed into cells that were there before stays a suggestion for each cell.
+#[test]
+fn text_in_two_cells_is_two_suggestions() {
+    let mut s = tracked("Before\n\nAfter", "Ana");
+    s.run("review.trackChanges", &json!({"value": false})).unwrap();
+    sel(&mut s, (1, 0), (1, 0));
+    s.run("insert.table", &json!({"rows": 1, "cols": 2})).unwrap();
+    s.run("review.trackChanges", &json!({"value": true})).unwrap();
+    s.run("text.insert", &json!({"text": "one"})).unwrap();
+    s.run("caret.right", &json!({})).unwrap();
+    s.run("text.insert", &json!({"text": "two"})).unwrap();
+    assert_eq!(rows(&mut s), vec![row("Ana", "insert", "", "one"), row("Ana", "insert", "", "two")]);
+}

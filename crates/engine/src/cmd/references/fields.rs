@@ -317,8 +317,14 @@ pub fn update_fields(s: &mut Session) -> Result<(), CmdError> {
     update_fields_in(s, false)
 }
 
-/// The page each bookmark is on: its number, and how its section writes numbers.
-fn bookmark_pages(s: &mut Session) -> std::collections::HashMap<String, (u32, NumFormat)> {
+/// [`update_fields`], or with `all` the whole document: the body (with SEQ, citations and TOC) and
+/// every part story, wherever the caret is (what printing needs).
+pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
+    let caret_story = s.sel.focus.story;
+    let in_body = all || caret_story == StoryRef::Body;
+    if in_body {
+        update_seq(s)?;
+    }
     let mut pages: std::collections::HashMap<String, (u32, NumFormat)> = Default::default();
     let formats: Vec<NumFormat> = s.doc.sections().into_iter().map(|(_, sec)| sec.page_num_format).collect();
     let marks = s.doc.bookmarks();
@@ -334,54 +340,6 @@ fn bookmark_pages(s: &mut Session) -> std::collections::HashMap<String, (u32, Nu
             .unwrap_or((1, NumFormat::Decimal));
         pages.entry(name).or_insert(page_info);
     }
-    pages
-}
-
-/// The page a PAGEREF field shows, from [`bookmark_pages`].
-fn page_ref(instr: &str, target: &str, pages: &std::collections::HashMap<String, (u32, NumFormat)>) -> Option<String> {
-    let (num, page_fmt) = pages.get(target).filter(|_| !has_switch(instr, 'p'))?;
-    let fmt = wordcraft_layout::fields::format_switch(instr).unwrap_or(*page_fmt);
-    Some(wordcraft_layout::fields::field_number(instr, fmt, *num))
-}
-
-/// The bookmark a REF or PAGEREF field names.
-fn ref_target(f: &FieldCode) -> &str {
-    f.args.first().map(|s| s.split('\\').next().unwrap_or("").trim_matches('"')).unwrap_or("")
-}
-
-/// Bring only the PAGEREF fields up to date, in every story: the pages moved, nothing else did.
-pub fn update_page_refs(s: &mut Session) -> Result<(), CmdError> {
-    let is_ref =
-        |o: &InlineObject| matches!(o, InlineObject::Field { instr, locked: false, .. } if wordcraft_layout::fields::field_name(instr) == "PAGEREF");
-    let stories = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k)));
-    let mut paths: Vec<(StoryRef, Path)> = stories.flat_map(|st| s.doc.para_paths(st).into_iter().map(move |p| (st, p))).collect();
-    paths.retain(|(st, path)| s.doc.para(*st, path).is_some_and(|p| p.objects.iter().any(is_ref)));
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let pages = bookmark_pages(s);
-    for (story, path) in paths {
-        let para = s.doc.para_mut(story, &path)?;
-        for o in para.objects.iter_mut().filter(|o| is_ref(o)) {
-            let InlineObject::Field { instr, result, .. } = o else { continue };
-            if let Some(page) = page_ref(instr, ref_target(&FieldCode::parse(instr)), &pages) {
-                *result = page;
-            }
-        }
-        para.touch();
-    }
-    Ok(())
-}
-
-/// [`update_fields`], or with `all` the whole document: the body (with SEQ, citations and TOC) and
-/// every part story, wherever the caret is (what printing needs).
-pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
-    let caret_story = s.sel.focus.story;
-    let in_body = all || caret_story == StoryRef::Body;
-    if in_body {
-        update_seq(s)?;
-    }
-    let pages = bookmark_pages(s);
     let stories: Vec<StoryRef> =
         if all { std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k))).collect() } else { vec![caret_story] };
     // The document properties as the fields read and set them (`SUBJECT "New subject"`): a field
@@ -426,7 +384,7 @@ pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
                 }
                 "REF" | "PAGEREF" => {
                     let f = FieldCode::parse(instr);
-                    let target = ref_target(&f);
+                    let target = f.args.first().map(|s| s.split('\\').next().unwrap_or("").trim_matches('"')).unwrap_or("");
                     let r = if name == "REF" {
                         if has_switch(instr, 'p') {
                             None
@@ -444,8 +402,13 @@ pub fn update_fields_in(s: &mut Session, all: bool) -> Result<(), CmdError> {
                                 set.get(&key).or_else(|| last_set.get(&key)).cloned()
                             })
                         }
+                    } else if !has_switch(instr, 'p') {
+                        pages.get(target).map(|(num, page_fmt)| {
+                            let fmt = wordcraft_layout::fields::format_switch(instr).unwrap_or(*page_fmt);
+                            wordcraft_layout::fields::field_number(instr, fmt, *num)
+                        })
                     } else {
-                        page_ref(instr, target, &pages)
+                        None
                     };
                     if let Some(r) = r {
                         updates.push((k, if name == "REF" { text_result(instr, r) } else { r }));

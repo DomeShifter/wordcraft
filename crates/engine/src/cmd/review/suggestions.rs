@@ -3,8 +3,9 @@
 //!
 //! A suggestion is every touching added or removed run (and tracked paragraph mark) by one
 //! author, whatever the time between the edits. Comment anchors inside it don't end it. Another
-//! author's run, untouched text, a formatting-only change or one end of a move does. Text one
-//! person added and another removed belongs to the remover's suggestion. Settling a suggestion
+//! author's run, untouched text, a formatting-only change or one end of a move does. In a table it
+//! goes on into the next cell when the end of the cell is suggested too, so a pasted table is one.
+//! Text one person added and another removed belongs to the remover's suggestion. Settling a suggestion
 //! clears only its added/removed marks: anyone's pending formatting change stays pending, and
 //! rejecting a removal of someone else's pending text leaves that text as their pending addition.
 
@@ -88,7 +89,13 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
             }
             // Text added by one person and removed by another is the remover's.
             let author = rev(del.or(ins)).map(|r| r.author.clone()).unwrap_or_default();
-            let joins = open.as_ref() == Some(&a) && out.last().is_some_and(|g| g.author == author);
+            // On into the next cell of a table, or from the paragraph before it into a new table.
+            let next_cell = open.is_some()
+                && out
+                    .last()
+                    .and_then(|g| g.pieces.last())
+                    .is_some_and(|pc| same_table(&pc.path, &path) || (para.mark.ins.is_some() && before_table(&pc.path, &path)));
+            let joins = (open.as_ref() == Some(&a) || next_cell) && out.last().is_some_and(|g| g.author == author);
             if !joins {
                 out.push(Suggestion {
                     start: a.clone(),
@@ -107,6 +114,10 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
                     g.date = r.date.clone();
                 }
             }
+            if joins && next_cell && open.as_ref() != Some(&a) {
+                end_cell(&mut g.old);
+                end_cell(&mut g.new);
+            }
             let text = if is_mark { "¶" } else { para.text.get(from..to).unwrap_or("") };
             push_text(if del.is_some() { &mut g.old } else { &mut g.new }, text);
             g.pieces.push(Piece { path: path.clone(), from, to, mark: is_mark, ins, del });
@@ -114,6 +125,26 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
         }
     }
     out
+}
+
+/// Whether both paragraphs are in the same table of the text, in whichever cells.
+pub(super) fn same_table(a: &wordcraft_doc::Path, b: &wordcraft_doc::Path) -> bool {
+    a.0.len() > 1 && b.0.len() > 1 && a.0.first() == b.0.first()
+}
+
+/// Whether `b` is in the table that comes right after the paragraph `a`.
+fn before_table(a: &wordcraft_doc::Path, b: &wordcraft_doc::Path) -> bool {
+    a.0.len() == 1 && b.0.len() > 1 && a.0.first().map(|i| i.saturating_add(1)) == b.0.first().copied()
+}
+
+/// The end of a cell shows as a space before the next cell's text, and not at all in an empty one.
+fn end_cell(out: &mut String) {
+    if out.ends_with('¶') {
+        out.pop();
+        if !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
 }
 
 /// Add `text` to a suggestion's shown text, shortened as a deletion balloon's is.

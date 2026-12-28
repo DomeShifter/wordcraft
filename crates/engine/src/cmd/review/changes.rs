@@ -369,7 +369,13 @@ fn changes(s: &Session) -> Vec<Change> {
             let end = mk(&path, p.len());
             out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark)));
         }
-        out.extend(mark_change(s, StoryRef::Body, &path));
+        // The end of a cell is no stop of its own in a table that came as one change.
+        let part = |c: &Change| {
+            let with = |l: &Change| l.rev == c.rev && l.kind == c.kind && super::suggestions::same_table(&l.a.path, &c.a.path);
+            c.a == c.b && out.last().is_some_and(with)
+        };
+        let mark = mark_change(s, StoryRef::Body, &path).filter(|c| !part(c));
+        out.extend(mark);
         if let Some(ch) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref().map(|ch| (ch.rev, x))) {
             let end = mk(&path, p.len());
             out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1)));

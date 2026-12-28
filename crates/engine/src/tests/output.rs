@@ -236,88 +236,103 @@ fn block_of(s: &Session, text: &str) -> usize {
     s.doc.body.iter().rposition(|b| b.as_para().is_some_and(|p| p.text.replace('\u{fffc}', "") == text)).unwrap_or_else(|| panic!("no {text}"))
 }
 
-#[test]
-fn the_contents_list_forgets_a_suggested_chapter() {
-    prints_as_before(&mut chapters(), |s| {
-        let at = block_of(s, "Second chapter");
-        select(s, (at, 0), (at, 0));
-        insert(s, "Suggested chapter");
-        run(s, "text.newParagraph", json!({}));
-        run(s, "text.pageBreak", json!({}));
-        run(s, "references.updateToc", json!({}));
-        assert!(s.doc.plain_text(StoryRef::Body).matches("Suggested chapter").count() > 1, "the list has it");
-    });
+/// The three lists of [`with_lists`], line by line as they show, from the top of the text.
+fn list_lines(s: &Session) -> Vec<String> {
+    let end = block_of(s, "First chapter");
+    s.doc.body.iter().take(end).filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect()
 }
 
-/// A heading `text` suggested before the second chapter, on a page of its own, and the lists updated.
-fn suggested_chapter(s: &mut Session, text: &str) {
-    let at = block_of(s, "Second chapter");
-    select(s, (at, 0), (at, 0));
-    insert(s, text);
-    run(s, "text.newParagraph", json!({}));
-    run(s, "text.pageBreak", json!({}));
-    run(s, "references.updateToc", json!({}));
-    assert!(s.doc.plain_text(StoryRef::Body).matches(text).count() > 1, "the list has it");
-}
-
-#[test]
-fn the_contents_list_forgets_a_suggested_chapter_that_reads_differently_since() {
-    prints_as_before(&mut chapters(), |s| {
-        suggested_chapter(s, "Costs");
-        let at = block_of(s, "Costs");
-        let end = s.doc.body[at].as_para().unwrap().len();
-        select(s, (at, end), (at, end));
-        insert(s, " 2027");
-    });
-}
-
-#[test]
-fn the_contents_list_forgets_a_suggested_chapter_that_was_taken_out_again() {
-    prints_as_before(&mut chapters(), |s| {
-        suggested_chapter(s, "Costs");
-        let at = block_of(s, "Costs");
-        select(s, (at, 0), (at + 1, 0));
-        run(s, "text.delete", json!({}));
-        assert_eq!(s.doc.plain_text(StoryRef::Body).matches("Costs").count(), 1, "only the list has it");
-    });
-}
-
-#[test]
-fn the_contents_list_forgets_a_suggested_chapter_that_got_another_number() {
+/// [`chapters`] with a contents list one line of which was changed by hand, a list of figures whose
+/// caption style has its id in another language and an entry that is no caption, and an index.
+fn with_lists() -> Session {
     let mut s = chapters();
-    for text in ["First chapter", "Second chapter", "Third chapter"] {
-        let at = block_of(&s, text);
-        select(&mut s, (at, 0), (at, 0));
-        run(&mut s, "para.numbering", json!({}));
+    let at = block_of(&s, "Second chapter");
+    let line = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with("Second chapter\t"))).unwrap();
+    assert!(line < at);
+    // The words of the caption and the index come from the last chapter's text.
+    let end = s.doc.body.len() - 1;
+    select(&mut s, (end, 5), (end, 5));
+    run(&mut s, "text.newParagraph", json!({}));
+    insert(&mut s, "Figure 1 Boats");
+    let mut style = s.doc.styles.get("Caption").unwrap().clone();
+    style.id = "Beschriftung".into();
+    style.name = "Beschriftung".into();
+    std::sync::Arc::make_mut(&mut s.doc.styles).styles.push(style);
+    s.doc.para_mut(StoryRef::Body, &Path::top(end + 1)).unwrap().props.style = Some("Caption".into());
+    select(&mut s, (end, 0), (end, 4));
+    run(&mut s, "references.markEntry", json!({}));
+    let first = block_of(&s, "First chapter");
+    for (id, v) in [("references.tableOfFigures", json!({})), ("references.index", json!({}))] {
+        let first = block_of(&s, "First chapter");
+        s.doc.insert_block(StoryRef::Body, &Path::top(first), wordcraft_doc::Block::Para(wordcraft_doc::Paragraph::new())).unwrap();
+        select(&mut s, (first, 0), (first, 0));
+        run(&mut s, id, v);
     }
-    run(&mut s, "references.updateToc", json!({}));
-    prints_as_before(&mut s, |s| {
-        suggested_chapter(s, "Costs");
-        let at = block_of(s, "Costs");
-        select(s, (at, 0), (at, 0));
-        insert(s, "Earlier");
-        run(s, "text.newParagraph", json!({}));
-    });
+    assert!(block_of(&s, "First chapter") > first + 3, "both lists have a line: {:?}", list_lines(&s));
+    // Now the caption is one an update would not find, and a contents line reads as somebody made it.
+    s.doc.para_mut(StoryRef::Body, &Path::top(s.doc.body.len() - 1)).unwrap().props.style = Some("Beschriftung".into());
+    select(&mut s, (line, 0), (line, 6));
+    insert(&mut s, "Best");
+    s
 }
 
 #[test]
-fn the_list_of_figures_forgets_a_suggested_caption_that_reads_differently_since() {
-    let mut s = written("List\nFigure 1 Boats\nText.\nEnd");
-    let at = block_of(&s, "Figure 1 Boats");
-    s.doc.para_mut(StoryRef::Body, &Path::top(at)).unwrap().props.style = Some("Caption".into());
-    select(&mut s, (0, 4), (0, 4));
-    run(&mut s, "text.newParagraph", json!({}));
-    run(&mut s, "references.tableOfFigures", json!({}));
+fn every_list_keeps_its_lines_with_a_suggestion_elsewhere() {
+    let mut s = with_lists();
+    let before = list_lines(&s);
+    for line in ["Best chapter\t", "Figure 1 Boats\t", "Text, "] {
+        assert!(before.iter().any(|l| l.starts_with(line)), "{line}: {before:?}");
+    }
     prints_as_before(&mut s, |s| {
-        let at = block_of(s, "Figure 1 Boats");
-        select(s, (at, 14), (at, 14));
-        insert(s, " and costs");
-        run(s, "references.updateFields", json!({"all": true}));
-        assert_eq!(s.doc.plain_text(StoryRef::Body).matches("costs").count(), 2, "the list has it");
-        let at = block_of(s, "Figure 1 Boats and costs");
-        select(s, (at, 15), (at, 18));
-        insert(s, "of");
+        let at = block_of(s, "Second chapter") + 1;
+        select(s, (at, 0), (at, 0));
+        insert(s, "Suggested ");
+        run(s, "text.pageBreak", json!({}));
     });
+    assert_eq!(list_lines(&s), before);
+    assert_eq!(list_lines(&s.for_output(false).unwrap()), before);
+}
+
+/// `\b` lists a part of the document, which an update does not read.
+#[test]
+fn a_contents_list_of_a_part_stays_as_it_stands() {
+    let mut s = chapters();
+    let third = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with("Third chapter\t"))).unwrap();
+    s.doc.remove_block(StoryRef::Body, &Path::top(third)).unwrap();
+    for i in 0..s.doc.body.len() {
+        let p = Path::top(i);
+        let Ok(para) = s.doc.para_mut(StoryRef::Body, &p) else { continue };
+        for o in &mut para.objects {
+            if let wordcraft_doc::para::InlineObject::Field { instr, .. } = o
+                && instr.trim_start().starts_with("TOC")
+            {
+                instr.push_str(" \\b part");
+            }
+        }
+        para.touch();
+    }
+    let before = list_lines(&s);
+    prints_as_before(&mut s, |s| {
+        let at = block_of(s, "Third chapter");
+        select(s, (at, 0), (at, 0));
+        insert(s, "Very ");
+    });
+    assert_eq!(list_lines(&s.for_output(false).unwrap()), before);
+}
+
+/// A list updated while suggestions were open keeps the suggested line, as the README says, until
+/// the fields are updated for the print.
+#[test]
+fn a_list_drops_a_suggested_chapter_when_the_fields_are_updated() {
+    let mut s = chapters();
+    suggesting(&mut s);
+    let at = block_of(&s, "Second chapter");
+    select(&mut s, (at, 0), (at, 0));
+    insert(&mut s, "Costs");
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "references.updateToc", json!({}));
+    let costs = |update: bool| s.for_output(update).unwrap().doc.plain_text(StoryRef::Body).matches("Costs").count();
+    assert_eq!((costs(false), costs(true)), (1, 0));
 }
 
 /// A pasted table goes whole, also when its cells have automatic numbers or bullets.
@@ -359,22 +374,6 @@ fn this_page_is_the_page_of_the_caret_with_suggestions_before_it() {
     let lay = s.export_layout();
     assert!(s.current_pages(&lay).0 > 1, "the suggestions push the caret's page on");
     assert!(timeless(&s.print_pdf(&job).unwrap().0) == before, "page 2 of the old text");
-}
-
-#[test]
-fn a_page_reference_has_the_page_from_before_the_suggestions() {
-    let mut s = written("See .\nOne.\u{c}\nTwo.");
-    select(&mut s, (2, 0), (2, 0));
-    run(&mut s, "insert.bookmark", json!({"name": "Two"}));
-    select(&mut s, (0, 4), (0, 4));
-    run(&mut s, "insert.crossReference", json!({"to": "bookmark", "target": "Two", "show": "page"}));
-    prints_as_before(&mut s, |s| {
-        select(s, (1, 0), (1, 0));
-        insert(s, "Suggested.");
-        run(s, "text.pageBreak", json!({}));
-        run(s, "references.updateFields", json!({}));
-        assert_eq!(field(s), "3", "the document's own reference moved");
-    });
 }
 
 /// What the first field of the text shows.

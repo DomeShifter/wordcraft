@@ -8,22 +8,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use wordcraft_doc::para::{InlineObject, OBJ};
 use wordcraft_doc::{Document, Paragraph, Part, PartKind, Path, Pos, StoryRef, props::VMerge};
 
-use super::changes::{has_format_changes, resolve_para, resolve_rest};
+use super::changes::{resolve_para, resolve_rest};
 use crate::{CmdError, Selection, Session};
 
-/// Refuse every open suggestion in `s`. Returns whether anything was refused.
-pub(crate) fn refuse_all(s: &mut Session) -> Result<bool, CmdError> {
+/// Refuse every open suggestion in `s`.
+pub(crate) fn refuse_all(s: &mut Session) -> Result<(), CmdError> {
     if s.doc.revisions.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
-    let mut refused = has_format_changes(&s.doc);
     let mut kept = Kept::new(&s.doc, &s.sel);
     let notes: BTreeSet<u32> = s.doc.parts.iter().filter(|(id, part)| only_suggested(**id, part, &s.doc)).map(|(id, _)| *id).collect();
     let stories = |doc: &Document| -> Vec<StoryRef> { std::iter::once(StoryRef::Body).chain(doc.parts.keys().map(|k| StoryRef::Part(*k))).collect() };
     for story in stories(&s.doc) {
         // Last one first, so that the places of the others stay right.
         for path in suggested_tables(&s.doc, story, &notes).into_iter().rev() {
-            refused = true;
             let (at, parent) = (path.last(), &path.0[..path.0.len() - 1]);
             if is_row(&path) {
                 s.doc.table_mut(story, &Path(parent.to_vec()))?.rows.remove(at);
@@ -41,14 +39,13 @@ pub(crate) fn refuse_all(s: &mut Session) -> Result<bool, CmdError> {
             if !is_marked(p) && !p.objects.iter().any(|o| is_note(o, &notes)) {
                 continue;
             }
-            refused = true;
             refuse_para(s, story, &path, &notes, &mut kept)?;
         }
     }
     resolve_rest(s, false)?;
     s.sel = kept.selection(&s.doc);
     s.clamp_selection();
-    Ok(refused)
+    Ok(())
 }
 
 fn refuse_para(s: &mut Session, story: StoryRef, path: &Path, notes: &BTreeSet<u32>, kept: &mut Kept) -> Result<(), CmdError> {
