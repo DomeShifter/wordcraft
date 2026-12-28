@@ -249,73 +249,97 @@ fn the_contents_list_forgets_a_suggested_chapter() {
     });
 }
 
-/// The lines of the contents list in the copy for output.
-fn contents_for_output(s: &Session) -> Vec<String> {
-    let copy = s.for_output(false).unwrap();
-    let line = |p: &wordcraft_doc::Paragraph| p.props.style.as_deref().is_some_and(|x| x.starts_with("TOC") && x != "TOCHeading").then(|| p.plain_text());
-    copy.doc.body.iter().filter_map(|b| line(b.as_para()?)).collect()
+/// A heading `text` suggested before the second chapter, on a page of its own, and the lists updated.
+fn suggested_chapter(s: &mut Session, text: &str) {
+    let at = block_of(s, "Second chapter");
+    select(s, (at, 0), (at, 0));
+    insert(s, text);
+    run(s, "text.newParagraph", json!({}));
+    run(s, "text.pageBreak", json!({}));
+    run(s, "references.updateToc", json!({}));
+    assert!(s.doc.plain_text(StoryRef::Body).matches(text).count() > 1, "the list has it");
 }
 
 #[test]
-fn a_contents_line_changed_by_hand_stays_with_a_suggestion_elsewhere() {
-    let mut s = chapters();
-    let line = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with("Second chapter\t"))).unwrap();
-    select(&mut s, (line, 0), (line, 6));
-    insert(&mut s, "Best");
-    let before = contents_for_output(&s);
-    assert!(before[1].starts_with("Best chapter"), "{before:?}");
-    prints_as_before(&mut s, |s| {
-        let at = block_of(s, "Third chapter") + 1;
-        select(s, (at, 0), (at, 4));
-        run(s, "format.bold", json!({}));
-        assert!(!s.doc.revisions.is_empty());
-    });
-    assert_eq!(contents_for_output(&s), before);
-}
-
-/// The list had one suggested heading when the next was suggested: it is not up to date, but the
-/// first must not be in the PDF either.
-#[test]
-fn a_contents_list_from_between_two_suggested_chapters_has_neither() {
+fn the_contents_list_forgets_a_suggested_chapter_that_reads_differently_since() {
     prints_as_before(&mut chapters(), |s| {
-        for (text, update) in [("Suggested chapter", true), ("Later chapter", false)] {
-            let at = block_of(s, "Second chapter");
-            select(s, (at, 0), (at, 0));
-            insert(s, text);
-            run(s, "text.newParagraph", json!({}));
-            if update {
-                run(s, "references.updateToc", json!({}));
-            }
-        }
+        suggested_chapter(s, "Costs");
+        let at = block_of(s, "Costs");
+        let end = s.doc.body[at].as_para().unwrap().len();
+        select(s, (at, end), (at, end));
+        insert(s, " 2027");
     });
 }
 
-/// `\b` lists a part of the document, which a rebuild does not read.
 #[test]
-fn a_contents_list_of_a_part_stays_as_it_stands() {
+fn the_contents_list_forgets_a_suggested_chapter_that_was_taken_out_again() {
+    prints_as_before(&mut chapters(), |s| {
+        suggested_chapter(s, "Costs");
+        let at = block_of(s, "Costs");
+        select(s, (at, 0), (at + 1, 0));
+        run(s, "text.delete", json!({}));
+        assert_eq!(s.doc.plain_text(StoryRef::Body).matches("Costs").count(), 1, "only the list has it");
+    });
+}
+
+#[test]
+fn the_contents_list_forgets_a_suggested_chapter_that_got_another_number() {
     let mut s = chapters();
-    let third = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with("Third chapter\t"))).unwrap();
-    s.doc.remove_block(StoryRef::Body, &Path::top(third)).unwrap();
-    for i in 0..s.doc.body.len() {
-        let Some(p) = s.doc.body[i].as_para() else { continue };
-        if !p.objects.iter().any(|o| matches!(o, wordcraft_doc::para::InlineObject::Field { instr, .. } if instr.trim_start().starts_with("TOC"))) {
-            continue;
-        }
-        let p = s.doc.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
-        for o in &mut p.objects {
-            if let wordcraft_doc::para::InlineObject::Field { instr, .. } = o {
-                instr.push_str(" \\b part");
-            }
-        }
-        p.touch();
+    for text in ["First chapter", "Second chapter", "Third chapter"] {
+        let at = block_of(&s, text);
+        select(&mut s, (at, 0), (at, 0));
+        run(&mut s, "para.numbering", json!({}));
     }
-    let before = contents_for_output(&s);
-    assert_eq!(before.len(), 2, "{before:?}");
-    let at = block_of(&s, "Third chapter");
-    suggesting(&mut s);
-    select(&mut s, (at, 0), (at, 0));
-    insert(&mut s, "Very ");
-    assert_eq!(contents_for_output(&s), before);
+    run(&mut s, "references.updateToc", json!({}));
+    prints_as_before(&mut s, |s| {
+        suggested_chapter(s, "Costs");
+        let at = block_of(s, "Costs");
+        select(s, (at, 0), (at, 0));
+        insert(s, "Earlier");
+        run(s, "text.newParagraph", json!({}));
+    });
+}
+
+#[test]
+fn the_list_of_figures_forgets_a_suggested_caption_that_reads_differently_since() {
+    let mut s = written("List\nFigure 1 Boats\nText.\nEnd");
+    let at = block_of(&s, "Figure 1 Boats");
+    s.doc.para_mut(StoryRef::Body, &Path::top(at)).unwrap().props.style = Some("Caption".into());
+    select(&mut s, (0, 4), (0, 4));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "references.tableOfFigures", json!({}));
+    prints_as_before(&mut s, |s| {
+        let at = block_of(s, "Figure 1 Boats");
+        select(s, (at, 14), (at, 14));
+        insert(s, " and costs");
+        run(s, "references.updateFields", json!({"all": true}));
+        assert_eq!(s.doc.plain_text(StoryRef::Body).matches("costs").count(), 2, "the list has it");
+        let at = block_of(s, "Figure 1 Boats and costs");
+        select(s, (at, 15), (at, 18));
+        insert(s, "of");
+    });
+}
+
+/// A pasted table goes whole, also when its cells have automatic numbers or bullets.
+#[test]
+fn a_pdf_leaves_out_a_pasted_table_with_a_numbered_or_a_bulleted_cell() {
+    for list in ["para.numbering", "para.bullets"] {
+        let mut from = written("Above.\n\nBelow.");
+        select(&mut from, (1, 0), (1, 0));
+        run(&mut from, "insert.table", json!({"rows": 2, "cols": 2}));
+        insert(&mut from, "Pasted");
+        run(&mut from, list, json!({}));
+        run(&mut from, "select.all", json!({}));
+        run(&mut from, "edit.copy", json!({}));
+        let mut s = written("Before.\n\nAfter.");
+        prints_as_before(&mut s, |s| {
+            s.clipboard.clone_from(&from.clipboard);
+            select(s, (1, 0), (1, 0));
+            run(s, "edit.paste", json!({}));
+            assert!(s.doc.body.iter().any(|b| b.as_table().is_some()), "the table is there");
+        });
+        assert!(s.for_output(false).unwrap().doc.body.iter().all(|b| b.as_table().is_none()), "{list}: the table goes");
+    }
 }
 
 #[test]

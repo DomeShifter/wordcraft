@@ -8,20 +8,17 @@ use std::sync::Arc;
 use wordcraft_doc::{Block, Blocks, Document, Pos, StoryRef};
 use wordcraft_layout::ViewMode;
 
-use crate::cmd::references::FieldCode;
 use crate::cmd::{citations, references, review};
 use crate::{CmdError, Session};
 
 impl Session {
     /// This document, caret and settings as a session of its own to print from: suggestions
-    /// refused, contents lists and page references right again, and with `update_fields` every
-    /// other field too.
+    /// refused, every list made from the text made again from what is left, page references right
+    /// again, and with `update_fields` every other field too.
     pub fn for_output(&self, update_fields: bool) -> Result<Session, CmdError> {
         let mut copy = self.copy_of(self.doc.clone());
         copy.bib_style.clone_from(&self.bib_style);
         copy.page_hint = self.page_hint;
-        // Read in the view the lists were made in.
-        let lists = if update_fields { Vec::new() } else { copy.lists()? };
         // Page numbers are looked up in the layout of the printed page, not of this view.
         copy.view.mode = ViewMode::Print;
         copy.view.read_mode = false;
@@ -30,58 +27,23 @@ impl Session {
         copy.view.show_markup = false;
         copy.view.proofing = false;
         copy.prefs.marks.hidden = false;
-        copy.settle(update_fields, lists)?;
+        copy.settle(update_fields)?;
         Ok(copy)
     }
 
-    /// The contents list and the other lists made from the text, each with what the document would
-    /// be with that one rebuilt while the suggestions are still in it. Nothing without suggestions.
-    fn lists(&self) -> Result<Vec<(List, Document)>, CmdError> {
-        if self.doc.revisions.is_empty() {
-            return Ok(Vec::new());
-        }
-        let all = std::iter::once(List::Contents).chain(citations::text_lists(self).into_iter().map(List::Other));
-        all.map(|list| {
-            let mut fresh = self.copy_of(self.doc.clone());
-            fresh.doc.settings.track_changes = false;
-            list.rebuild(&mut fresh)?;
-            Ok((list, fresh.doc))
-        })
-        .collect()
-    }
-
-    /// Bring `list` up to date after the refusal when it showed the suggestions: it was up to date
-    /// with them (`fresh`; `old` is the document then), or it has a line only they explain. One
-    /// changed by hand, or made for a part of the document (`\b`), stays as it stands.
-    fn settle_list(&mut self, list: &List, fresh: &Document, old: &Document) -> Result<(), CmdError> {
-        let up_to_date = words(old) == words(fresh);
-        if !up_to_date && list.of_a_part(self) {
-            return Ok(());
-        }
-        let (doc, sel) = (self.doc.clone(), self.sel.clone());
-        list.rebuild(self)?;
-        if !up_to_date {
-            let (had, now) = (citations::list_lines(&doc), citations::list_lines(&self.doc));
-            if !citations::list_lines(fresh).iter().any(|line| had.contains(line) && !now.contains(line)) {
-                (self.doc, self.sel) = (doc, sel);
-                self.touch();
-            }
-        }
-        Ok(())
-    }
-
-    fn settle(&mut self, update_fields: bool, lists: Vec<(List, Document)>) -> Result<(), CmdError> {
-        let old = self.doc.clone();
-        let refused = review::refuse_all(self)?;
+    fn settle(&mut self, update_fields: bool) -> Result<(), CmdError> {
+        // A list doesn't say which of its lines came from a suggestion, and the suggestion may read
+        // differently by now, or be gone. So all are made again, also one changed by hand.
+        let suggestions = !self.doc.revisions.is_empty();
+        review::refuse_all(self)?;
         // What is brought up to date below must not become a suggestion itself.
         self.doc.settings.track_changes = false;
         let before = self.doc.body.clone();
         if update_fields {
             references::update_fields_in(self, true)?;
-        } else if refused {
-            for (list, fresh) in &lists {
-                self.settle_list(list, fresh, &old)?;
-            }
+        } else if suggestions {
+            citations::update_lists(self)?;
+            references::update_toc(self)?;
             references::update_page_refs(self)?;
         }
         for end in [&mut self.sel.anchor, &mut self.sel.focus] {
@@ -90,35 +52,6 @@ impl Session {
         self.clamp_selection();
         Ok(())
     }
-}
-
-/// A list made from the text.
-enum List {
-    Contents,
-    /// Of figures, an index: its field code.
-    Other(String),
-}
-
-impl List {
-    fn rebuild(&self, s: &mut Session) -> Result<(), CmdError> {
-        match self {
-            List::Contents => references::update_toc(s),
-            List::Other(instr) => citations::update_list(s, instr),
-        }
-    }
-
-    fn of_a_part(&self, s: &Session) -> bool {
-        let code = match self {
-            List::Contents => references::toc_code(s),
-            List::Other(instr) => Some(instr.clone()),
-        };
-        code.is_some_and(|c| FieldCode::parse(&c).has('b'))
-    }
-}
-
-/// The words of the main text, however a list is held in it.
-fn words(doc: &Document) -> String {
-    doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| p.plain_text().chars().filter(|c| !c.is_whitespace()).collect::<Vec<_>>()).collect()
 }
 
 /// `doc` as [`Session::for_output`] prints it, for what has no session at hand; `None` when there

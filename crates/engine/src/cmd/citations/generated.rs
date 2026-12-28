@@ -6,7 +6,6 @@ use super::{
     Block, CharProps, CmdError, CmdResult, Document, FieldCode, InlineObject, Paragraph, Path, Pos, Session, SortKey, StoryRef, TabAlign, TabLeader,
     TabStop, Value, delete_selection, heading_letter, p, sel_result, sort_key,
 };
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The TOC field for `references.tableOfFigures` (ECMA-376 §17.16.5.68): `\c "<label>"` lists the
@@ -201,28 +200,10 @@ pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
     rebuild(s, &|_| true)
 }
 
-/// The field codes of the lists made from the text itself: all but the bibliography, which follows
-/// the chosen style and not the text.
-pub(crate) fn text_lists(s: &Session) -> BTreeSet<String> {
-    let of = |i: usize| wrapped_list(s, i).map(|l| l.0).or_else(|| list_kind(s.doc.body.get(i)?.as_para()?));
-    (0..s.doc.body.len()).filter_map(of).filter(|instr| !instr.starts_with("BIBLIOGRAPHY")).collect()
-}
-
-/// Rebuild the lists with this field code.
-pub(crate) fn update_list(s: &mut Session, instr: &str) -> Result<(), CmdError> {
-    rebuild(s, &|other| other == instr)
-}
-
-/// The words of every line in the lists of the document, without its page number.
-pub(crate) fn list_lines(doc: &Document) -> BTreeSet<String> {
-    let is_line = |style: &str| style == ENTRY_STYLE || style == "TableofFigures" || style.starts_with("Index") || (style.starts_with("TOC") && style != "TOCHeading");
-    let lines = doc.body.iter().filter_map(|b| b.as_para()).filter(|p| p.props.style.as_deref().is_some_and(is_line));
-    let words = |p: &Paragraph| {
-        let text = p.plain_text();
-        let text = text.rsplit_once('\t').map_or(text.as_str(), |(words, _)| words);
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    lines.map(words).filter(|t| !t.is_empty()).collect()
+/// Rebuild the lists made from the text itself: all but the bibliography, which follows the chosen
+/// style and not the text.
+pub(crate) fn update_lists(s: &mut Session) -> Result<(), CmdError> {
+    rebuild(s, &|instr| !instr.trim_start().starts_with("BIBLIOGRAPHY"))
 }
 
 fn rebuild(s: &mut Session, wanted: &dyn Fn(&str) -> bool) -> Result<(), CmdError> {

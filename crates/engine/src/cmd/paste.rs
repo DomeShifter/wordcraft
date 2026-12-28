@@ -368,17 +368,20 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
         };
         rid = Some(r);
         for b in &mut frag.blocks {
+            // A table comes with all its paragraphs, so their marks are new, also in an empty cell.
+            let mark = matches!(b, Block::Table(_)).then_some(r);
             each_para(b, 0, &mut |p| {
                 for run in &mut p.runs {
                     // Text deleted in the source stays deleted: inserted, then deleted.
                     run.props.ins = Some(r);
                     run.props.fmt_change = None;
                 }
-                p.mark.ins = None;
+                p.mark.ins = mark;
                 p.mark.del = None;
             });
         }
     }
+    let old = s.doc.para_at(&at).map(|p| (p.mark.ins, p.mark.del));
     let end = s.doc.insert_fragment(&at, &frag)?;
     // The paragraph marks the paste added are inserted too, so rejecting it joins the
     // paragraphs again. The last paragraph ends with the original mark and keeps it.
@@ -392,6 +395,13 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
                 p.mark.del = None;
                 p.touch();
             }
+        }
+        if at.path != end.path
+            && let Some(old) = old
+            && let Ok(p) = s.doc.para_mut(end.story, &end.path)
+        {
+            (p.mark.ins, p.mark.del) = old;
+            p.touch();
         }
     }
     s.sel = Selection::caret(end);

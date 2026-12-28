@@ -338,11 +338,6 @@ fn range_toc_to_field(s: &mut Session) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// The field code of the contents list.
-pub(crate) fn toc_code(s: &Session) -> Option<String> {
-    toc_range(s).and_then(|(start, _)| toc_field(s.doc.body.get(start)?.as_para()?))
-}
-
 /// The TOC field instruction in `p` (not a table of figures).
 fn toc_field(p: &Paragraph) -> Option<String> {
     p.objects.iter().find_map(|o| match o {
