@@ -238,3 +238,111 @@ fn this_page_is_the_page_of_the_caret_with_suggestions_before_it() {
     assert!(s.current_pages(&lay).0 > 1, "the suggestions push the caret's page on");
     assert!(timeless(&s.print_pdf(&job).unwrap().0) == before, "page 2 of the old text");
 }
+
+#[test]
+fn a_page_reference_has_the_page_from_before_the_suggestions() {
+    let mut s = written("See .\nOne.\u{c}\nTwo.");
+    select(&mut s, (2, 0), (2, 0));
+    run(&mut s, "insert.bookmark", json!({"name": "Two"}));
+    select(&mut s, (0, 4), (0, 4));
+    run(&mut s, "insert.crossReference", json!({"to": "bookmark", "target": "Two", "show": "page"}));
+    prints_as_before(&mut s, |s| {
+        select(s, (1, 0), (1, 0));
+        insert(s, "Suggested.");
+        run(s, "text.pageBreak", json!({}));
+        run(s, "references.updateFields", json!({}));
+        assert_eq!(field(s), "3", "the document's own reference moved");
+    });
+}
+
+/// What the first field of the text shows.
+fn field(s: &Session) -> String {
+    let mut fields = s.doc.body.iter().filter_map(|b| b.as_para()).flat_map(|p| &p.objects);
+    let found = fields.find_map(|o| match o {
+        wordcraft_doc::para::InlineObject::Field { result, .. } => Some(result.clone()),
+        _ => None,
+    });
+    found.expect("a field")
+}
+
+#[test]
+fn fields_are_brought_up_to_date_in_the_copy_only_and_only_when_asked() {
+    let mut s = written("By .");
+    s.doc.core.creator = "Ada".into();
+    select(&mut s, (0, 3), (0, 3));
+    run(&mut s, "insert.field", json!({"instr": "AUTHOR", "result": "Old"}));
+    suggesting(&mut s);
+    insert(&mut s, "Suggested");
+    assert_eq!(field(&s.for_output(false).unwrap()), "Old");
+    let copy = s.for_output(true).unwrap();
+    assert_eq!(field(&copy), "Ada");
+    assert!(copy.doc.revisions.is_empty(), "bringing it up to date is no suggestion");
+    assert!(!copy.doc.plain_text(StoryRef::Body).contains("Suggested"));
+    assert_eq!(field(&s), "Old");
+}
+
+#[test]
+fn the_caret_in_a_note_that_goes_is_where_its_number_was() {
+    let mut s = written("Zero.\nOne two three.");
+    suggesting(&mut s);
+    select(&mut s, (1, 0), (1, 0));
+    insert(&mut s, "Suggested ");
+    select(&mut s, (1, 13), (1, 13));
+    run(&mut s, "references.footnote", json!({}));
+    insert(&mut s, "A suggested note");
+    assert!(matches!(s.sel.focus.story, StoryRef::Part(_)), "typing in the note");
+    let copy = s.for_output(false).unwrap();
+    assert_eq!(copy.sel, crate::Selection::caret(Pos { story: StoryRef::Body, path: Path::top(1), off: 3 }));
+}
+
+#[test]
+fn a_comment_on_a_suggested_paragraph_leaves_the_next_one_its_style() {
+    let mut s = written("First.\nChapter");
+    select(&mut s, (1, 0), (1, 0));
+    run(&mut s, "para.heading1", json!({}));
+    let style = |s: &Session| s.doc.body[1].as_para().unwrap().props.style.clone();
+    let heading = style(&s);
+    suggesting(&mut s);
+    select(&mut s, (0, 6), (0, 6));
+    run(&mut s, "text.newParagraph", json!({}));
+    insert(&mut s, "Suggested");
+    select(&mut s, (1, 0), (1, 9));
+    run(&mut s, "review.newComment", json!({"text": "Why?"}));
+    let chapter = s.doc.body.len() - 1;
+    select(&mut s, (chapter, 3), (chapter, 3));
+    let copy = s.for_output(false).unwrap();
+    assert_eq!(copy.doc.plain_text(StoryRef::Body).replace('\u{fffc}', "").trim_end(), "First.\nChapter");
+    assert_eq!(style(&copy), heading);
+    let p = copy.doc.body[1].as_para().unwrap();
+    assert_eq!(p.text[..copy.sel.focus.off].trim_start_matches('\u{fffc}'), "Cha", "the caret is behind the same letters");
+}
+
+#[test]
+fn a_row_of_a_merged_cell_stays_without_its_suggested_words() {
+    let mut s = written("Before.\n");
+    select(&mut s, (1, 0), (1, 0));
+    run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
+    insert(&mut s, "Name");
+    let table = Path(vec![1]);
+    let rows = &mut s.doc.table_mut(StoryRef::Body, &table).unwrap().rows;
+    rows[0].cells[0].props.vmerge = wordcraft_doc::props::VMerge::Restart;
+    rows[1].cells[0].props.vmerge = wordcraft_doc::props::VMerge::Continue;
+    suggesting(&mut s);
+    s.sel = crate::Selection::caret(Pos { story: StoryRef::Body, path: Path(vec![1, 1, 1, 0]), off: 0 });
+    insert(&mut s, "Suggested");
+    let copy = s.for_output(false).unwrap();
+    assert_eq!(copy.doc.table(StoryRef::Body, &table).unwrap().rows.len(), 2);
+    let text = copy.doc.plain_text(StoryRef::Body);
+    assert!(text.contains("Name") && !text.contains("Suggested"), "{text}");
+}
+
+#[test]
+fn the_strict_check_reads_the_text_from_before_the_suggestions() {
+    let mut s = written("One two three.");
+    let check = |s: &mut Session| s.run("file.strictReport", &json!({})).unwrap();
+    let before = check(&mut s);
+    suggesting(&mut s);
+    // A letter no built-in font has.
+    insert(&mut s, "\u{e123}");
+    assert_eq!(check(&mut s), before);
+}
