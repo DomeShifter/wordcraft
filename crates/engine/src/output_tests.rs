@@ -1,0 +1,240 @@
+//! StarDocs card 648: a PDF, by whichever way it is made, shows the text as it was before the open
+//! suggestions. Each case makes the PDFs of a document, suggests something, and makes them again.
+
+use serde_json::json;
+use wordcraft_doc::{Document, Path, Pos, StoryRef};
+
+use crate::Session;
+
+fn run(s: &mut Session, id: &str, v: serde_json::Value) {
+    s.run(id, &v).unwrap_or_else(|e| panic!("{id} {v}: {e}"));
+}
+
+/// Ana's document of `text`, Suggesting still off.
+fn written(text: &str) -> Session {
+    let mut s = Session::new(Document::new());
+    s.view.proofing = false;
+    run(&mut s, "document.setText", json!({"text": text}));
+    s.author = "Ana".into();
+    s
+}
+
+fn suggesting(s: &mut Session) {
+    run(s, "review.trackChanges", json!({"value": true}));
+}
+
+fn select(s: &mut Session, (b0, o0): (usize, usize), (b1, o1): (usize, usize)) {
+    run(s, "select.range", json!({"anchor": {"block": b0, "off": o0}, "focus": {"block": b1, "off": o1}}));
+}
+
+fn insert(s: &mut Session, text: &str) {
+    run(s, "text.insert", json!({"text": text}));
+}
+
+/// `pdf` without what the clock and the file's own number write into it.
+fn timeless(pdf: &[u8]) -> Vec<u8> {
+    let mut out = pdf.to_vec();
+    for (start, end) in [
+        ("/CreationDate", ")"),
+        ("/ModDate", ")"),
+        ("<xmp:CreateDate>", "<"),
+        ("<xmp:ModifyDate>", "<"),
+        ("<xmpMM:InstanceID>", "<"),
+        ("<xmpMM:DocumentID>", "<"),
+        ("/ID[", "]"),
+    ] {
+        let mut from = 0;
+        while let Some(at) = find(&out[from..], start.as_bytes()).map(|n| from + n + start.len()) {
+            let to = find(&out[at..], end.as_bytes()).map_or(out.len(), |n| at + n);
+            out[at..to].fill(b' ');
+            from = to;
+        }
+    }
+    out
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The PDF of every way there is, each by its own command or function.
+fn every_way(s: &mut Session) -> Vec<(&'static str, Vec<u8>)> {
+    let opts = crate::cmd::file::export_options(s, &json!({}));
+    let mut out = vec![
+        ("print_pdf", s.print_pdf(&json!({})).unwrap().0),
+        ("print_job_pdf", s.print_job_pdf(&json!({})).unwrap().0),
+        ("save_bytes_with", crate::io::save_bytes_with("x.pdf", &s.doc, None, &opts).unwrap()),
+    ];
+    let dir = std::env::temp_dir().join(format!("wc-output-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for id in ["file.exportPdf", "file.printPdf", "file.saveAs"] {
+        let path = dir.join("copy.pdf");
+        run(s, id, json!({"path": path.to_string_lossy()}));
+        out.push((id, std::fs::read(&path).unwrap()));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    out.into_iter().map(|(name, pdf)| (name, timeless(&pdf))).collect()
+}
+
+/// `suggest` changes nothing in any PDF of `s`, and making them changes nothing in the document.
+#[track_caller]
+fn prints_as_before(s: &mut Session, suggest: impl Fn(&mut Session)) {
+    let before = every_way(s);
+    assert!(before == every_way(s), "the same document gives the same PDF");
+    suggesting(s);
+    suggest(s);
+    assert!(!s.doc.revisions.is_empty(), "there is an open suggestion");
+    let document = serde_json::to_value(&s.doc).unwrap();
+    let wrong: Vec<&str> = every_way(s).iter().zip(&before).filter(|(a, b)| a != b).map(|(a, _)| a.0).collect();
+    assert!(wrong.is_empty(), "these show the suggestions: {wrong:?}");
+    assert!(serde_json::to_value(&s.doc).unwrap() == document, "the document itself is unchanged");
+}
+
+#[test]
+fn a_pdf_has_the_words_from_before_the_suggestions() {
+    prints_as_before(&mut written("One two three.\nLast line."), |s| {
+        select(s, (0, 4), (0, 7));
+        insert(s, "2");
+        run(s, "caret.docEnd", json!({}));
+        insert(s, " More.");
+        run(s, "text.newParagraph", json!({}));
+        insert(s, "A new paragraph.");
+    });
+}
+
+#[test]
+fn a_pdf_joins_a_split_paragraph_again() {
+    prints_as_before(&mut written("One two three.\nLast line."), |s| {
+        select(s, (0, 4), (0, 4));
+        run(s, "text.newParagraph", json!({}));
+    });
+}
+
+#[test]
+fn a_pdf_has_the_header_from_before_the_suggestions() {
+    let mut s = written("Body.");
+    run(&mut s, "insert.header", json!({"text": "Yearly report"}));
+    prints_as_before(&mut s, |s| {
+        run(s, "insert.editHeader", json!({}));
+        run(s, "caret.docEnd", json!({}));
+        insert(s, " draft");
+        run(s, "insert.closeHeader", json!({}));
+    });
+}
+
+#[test]
+fn a_pdf_leaves_out_a_suggested_note_with_its_number() {
+    let mut s = written("One two three.\nLast line.");
+    select(&mut s, (1, 4), (1, 4));
+    run(&mut s, "references.footnote", json!({"text": "An old note"}));
+    prints_as_before(&mut s, |s| {
+        select(s, (0, 3), (0, 3));
+        run(s, "references.footnote", json!({}));
+        insert(s, "A suggested note");
+    });
+}
+
+#[test]
+fn a_pdf_has_a_notes_words_from_before_the_suggestions() {
+    let mut s = written("One two three.");
+    select(&mut s, (0, 3), (0, 3));
+    run(&mut s, "references.footnote", json!({"text": "An old note"}));
+    prints_as_before(&mut s, |s| {
+        let note = *s.doc.parts.keys().next().unwrap();
+        let path = Path::top(0);
+        let off = s.doc.para(StoryRef::Part(note), &path).unwrap().len();
+        s.sel = crate::Selection::caret(Pos { story: StoryRef::Part(note), path, off });
+        insert(s, " and more");
+    });
+}
+
+#[test]
+fn a_pdf_leaves_out_a_suggested_row() {
+    let mut s = written("Before.\n");
+    select(&mut s, (1, 0), (1, 0));
+    run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
+    insert(&mut s, "Name");
+    prints_as_before(&mut s, |s| {
+        run(s, "table.insertRowBelow", json!({}));
+        insert(s, "Suggested");
+    });
+}
+
+#[test]
+fn a_pdf_leaves_out_a_suggested_table() {
+    prints_as_before(&mut written("Before.\n\nAfter."), |s| {
+        select(s, (1, 0), (1, 0));
+        run(s, "insert.table", json!({"rows": 2, "cols": 2}));
+        insert(s, "Suggested");
+    });
+}
+
+#[test]
+fn a_pdf_has_moved_text_in_its_old_place() {
+    prints_as_before(&mut written("First one.\nSecond one.\nThird one."), |s| {
+        select(s, (1, 0), (2, 0));
+        run(s, "edit.cut", json!({}));
+        run(s, "caret.set", json!({"pos": {"block": 0, "off": 0}}));
+        run(s, "edit.paste", json!({}));
+    });
+}
+
+#[test]
+fn a_pdf_has_the_old_formatting() {
+    prints_as_before(&mut written("One two three.\nLast line."), |s| {
+        select(s, (0, 4), (0, 7));
+        run(s, "format.bold", json!({}));
+        select(s, (1, 0), (1, 4));
+        run(s, "para.heading1", json!({}));
+    });
+}
+
+/// Three chapters, the last two on pages of their own, under a contents list.
+fn chapters() -> Session {
+    let mut s = written("Contents\nFirst chapter\nText.\u{c}\nSecond chapter\nText.\u{c}\nThird chapter\nText.");
+    for b in [1, 3, 5] {
+        select(&mut s, (b, 0), (b, 0));
+        run(&mut s, "para.heading1", json!({}));
+    }
+    select(&mut s, (0, 8), (0, 8));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "references.toc", json!({}));
+    s
+}
+
+/// The block that reads `text`.
+fn block_of(s: &Session, text: &str) -> usize {
+    s.doc.body.iter().rposition(|b| b.as_para().is_some_and(|p| p.text == text)).unwrap_or_else(|| panic!("no {text}"))
+}
+
+#[test]
+fn the_contents_list_forgets_a_suggested_chapter() {
+    prints_as_before(&mut chapters(), |s| {
+        let at = block_of(s, "Second chapter");
+        select(s, (at, 0), (at, 0));
+        insert(s, "Suggested chapter");
+        run(s, "text.newParagraph", json!({}));
+        run(s, "text.pageBreak", json!({}));
+        run(s, "references.updateToc", json!({}));
+        assert!(s.doc.plain_text(StoryRef::Body).matches("Suggested chapter").count() > 1, "the list has it");
+    });
+}
+
+#[test]
+fn this_page_is_the_page_of_the_caret_with_suggestions_before_it() {
+    let mut s = written("One.\u{c}\nTwo.\u{c}\nThree.");
+    let job = json!({"range": "current"});
+    select(&mut s, (1, 2), (1, 2));
+    let before = timeless(&s.print_pdf(&job).unwrap().0);
+    suggesting(&mut s);
+    select(&mut s, (0, 0), (0, 0));
+    for _ in 0..80 {
+        insert(&mut s, "Suggested.");
+        run(&mut s, "text.newParagraph", json!({}));
+    }
+    let two = block_of(&s, "Two.\u{c}");
+    select(&mut s, (two, 2), (two, 2));
+    let lay = s.export_layout();
+    assert!(s.current_pages(&lay).0 > 1, "the suggestions push the caret's page on");
+    assert!(timeless(&s.print_pdf(&job).unwrap().0) == before, "page 2 of the old text");
+}
