@@ -31,7 +31,8 @@ fn insert(s: &mut Session, text: &str) {
     run(s, "text.insert", json!({"text": text}));
 }
 
-/// `pdf` without what the clock and the file's own number write into it.
+/// `pdf` without what the clock and the file's own number write into it, and without the hidden
+/// names of a contents list's bookmarks (where its links lead stays).
 fn timeless(pdf: &[u8]) -> Vec<u8> {
     let mut out = pdf.to_vec();
     for (start, end) in [
@@ -42,6 +43,7 @@ fn timeless(pdf: &[u8]) -> Vec<u8> {
         ("<xmpMM:InstanceID>", "<"),
         ("<xmpMM:DocumentID>", "<"),
         ("/ID[", "]"),
+        ("#_Toc", ")"),
     ] {
         let mut from = 0;
         while let Some(at) = find(&out[from..], start.as_bytes()).map(|n| from + n + start.len()) {
@@ -274,8 +276,9 @@ fn field(s: &Session) -> String {
 #[test]
 fn fields_are_brought_up_to_date_in_the_copy_only_and_only_when_asked() {
     let mut s = written("By .");
+    s.doc.core.creator = "Old".into();
     select(&mut s, (0, 3), (0, 3));
-    run(&mut s, "insert.field", json!({"instr": "AUTHOR", "result": "Old"}));
+    run(&mut s, "insert.field", json!({"instr": "AUTHOR"}));
     s.doc.core.creator = "Ada".into();
     suggesting(&mut s);
     insert(&mut s, "Suggested");
