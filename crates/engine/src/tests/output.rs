@@ -168,6 +168,27 @@ fn a_pdf_leaves_out_a_suggested_row() {
     });
 }
 
+/// "1." and "2." are automatic numbers: the rows look filled, so they are somebody's.
+#[test]
+fn a_row_with_an_automatic_number_stays() {
+    let mut s = written("Before.\n");
+    select(&mut s, (1, 0), (1, 0));
+    run(&mut s, "insert.table", json!({"rows": 3, "cols": 2}));
+    let cell = |row: u32, col: u32| Pos { story: StoryRef::Body, path: Path(vec![1, row, col, 0]), off: 0 };
+    let at = |s: &mut Session, p: Pos| s.sel = crate::Selection { anchor: p.clone(), focus: p };
+    at(&mut s, cell(0, 1));
+    insert(&mut s, "Name");
+    for row in [1, 2] {
+        at(&mut s, cell(row, 0));
+        run(&mut s, "para.numbering", json!({}));
+    }
+    prints_as_before(&mut s, |s| {
+        at(s, cell(1, 1));
+        insert(s, "Suggested");
+    });
+    assert_eq!(s.for_output(false).unwrap().doc.table(StoryRef::Body, &Path::top(1)).unwrap().rows.len(), 3);
+}
+
 #[test]
 fn a_pdf_leaves_out_a_suggested_table() {
     prints_as_before(&mut written("Before.\n\nAfter."), |s| {
@@ -226,6 +247,75 @@ fn the_contents_list_forgets_a_suggested_chapter() {
         run(s, "references.updateToc", json!({}));
         assert!(s.doc.plain_text(StoryRef::Body).matches("Suggested chapter").count() > 1, "the list has it");
     });
+}
+
+/// The lines of the contents list in the copy for output.
+fn contents_for_output(s: &Session) -> Vec<String> {
+    let copy = s.for_output(false).unwrap();
+    let line = |p: &wordcraft_doc::Paragraph| p.props.style.as_deref().is_some_and(|x| x.starts_with("TOC") && x != "TOCHeading").then(|| p.plain_text());
+    copy.doc.body.iter().filter_map(|b| line(b.as_para()?)).collect()
+}
+
+#[test]
+fn a_contents_line_changed_by_hand_stays_with_a_suggestion_elsewhere() {
+    let mut s = chapters();
+    let line = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with("Second chapter\t"))).unwrap();
+    select(&mut s, (line, 0), (line, 6));
+    insert(&mut s, "Best");
+    let before = contents_for_output(&s);
+    assert!(before[1].starts_with("Best chapter"), "{before:?}");
+    prints_as_before(&mut s, |s| {
+        let at = block_of(s, "Third chapter") + 1;
+        select(s, (at, 0), (at, 4));
+        run(s, "format.bold", json!({}));
+        assert!(!s.doc.revisions.is_empty());
+    });
+    assert_eq!(contents_for_output(&s), before);
+}
+
+/// The list had one suggested heading when the next was suggested: it is not up to date, but the
+/// first must not be in the PDF either.
+#[test]
+fn a_contents_list_from_between_two_suggested_chapters_has_neither() {
+    prints_as_before(&mut chapters(), |s| {
+        for (text, update) in [("Suggested chapter", true), ("Later chapter", false)] {
+            let at = block_of(s, "Second chapter");
+            select(s, (at, 0), (at, 0));
+            insert(s, text);
+            run(s, "text.newParagraph", json!({}));
+            if update {
+                run(s, "references.updateToc", json!({}));
+            }
+        }
+    });
+}
+
+/// `\b` lists a part of the document, which a rebuild does not read.
+#[test]
+fn a_contents_list_of_a_part_stays_as_it_stands() {
+    let mut s = chapters();
+    let third = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with("Third chapter\t"))).unwrap();
+    s.doc.remove_block(StoryRef::Body, &Path::top(third)).unwrap();
+    for i in 0..s.doc.body.len() {
+        let Some(p) = s.doc.body[i].as_para() else { continue };
+        if !p.objects.iter().any(|o| matches!(o, wordcraft_doc::para::InlineObject::Field { instr, .. } if instr.trim_start().starts_with("TOC"))) {
+            continue;
+        }
+        let p = s.doc.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
+        for o in &mut p.objects {
+            if let wordcraft_doc::para::InlineObject::Field { instr, .. } = o {
+                instr.push_str(" \\b part");
+            }
+        }
+        p.touch();
+    }
+    let before = contents_for_output(&s);
+    assert_eq!(before.len(), 2, "{before:?}");
+    let at = block_of(&s, "Third chapter");
+    suggesting(&mut s);
+    select(&mut s, (at, 0), (at, 0));
+    insert(&mut s, "Very ");
+    assert_eq!(contents_for_output(&s), before);
 }
 
 #[test]

@@ -113,6 +113,13 @@ fn is_marked(p: &Paragraph) -> bool {
         || p.runs.iter().any(|r| r.props.ins.is_some() || r.props.del.is_some() || r.props.fmt_change.is_some())
 }
 
+/// Whether `p` had an automatic number or bullet before the suggestions: nobody typed it, but it
+/// shows.
+fn was_numbered(doc: &Document, p: &Paragraph) -> bool {
+    let props = p.props.fmt_change.as_ref().map_or(&p.props, |c| &c.old);
+    props.numbering.or_else(|| doc.styles.resolve_para(props).numbering).is_some_and(|n| n.num != 0)
+}
+
 /// What a paragraph holds besides blanks, anchors and the numbers of notes that go.
 #[derive(Clone, Copy, Default)]
 struct Words {
@@ -121,7 +128,8 @@ struct Words {
 }
 
 impl Words {
-    fn add(&mut self, p: &Paragraph, notes: &BTreeSet<u32>) {
+    fn add(&mut self, doc: &Document, p: &Paragraph, notes: &BTreeSet<u32>) {
+        self.kept |= p.mark.ins.is_none() && was_numbered(doc, p);
         for (r, c) in p.run_ranges() {
             let start = r.start;
             let any = p.text.get(r).unwrap_or("").char_indices().any(|(i, ch)| match ch {
@@ -145,7 +153,7 @@ fn only_suggested(id: u32, part: &Part, doc: &Document) -> bool {
     }
     let (story, own) = (StoryRef::Part(id), BTreeSet::from([id]));
     let mut words = Words::default();
-    doc.para_paths(story).iter().filter_map(|path| doc.para(story, path)).for_each(|p| words.add(p, &own));
+    doc.para_paths(story).iter().filter_map(|path| doc.para(story, path)).for_each(|p| words.add(doc, p, &own));
     words.go()
 }
 
@@ -162,7 +170,7 @@ fn suggested_tables(doc: &Document, story: StoryRef, notes: &BTreeSet<u32>) -> B
         let Some(p) = doc.para(story, &path).filter(|_| path.0.len() > 3) else { continue };
         for at in (1..path.0.len()).step_by(3) {
             let row = tables.entry(Path(path.0[..at].to_vec())).or_default().entry(path.0[at]).or_default();
-            row.add(p, notes);
+            row.add(doc, p, notes);
         }
     }
     let mut out = BTreeSet::new();
