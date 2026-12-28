@@ -84,10 +84,16 @@ fn prints_as_before(s: &mut Session, suggest: impl Fn(&mut Session)) {
     suggesting(s);
     suggest(s);
     assert!(!s.doc.revisions.is_empty(), "there is an open suggestion");
-    let document = serde_json::to_value(&s.doc).unwrap();
+    // All of it but the date and person of the last save, which Save As always writes.
+    let everything = |s: &Session| {
+        let mut doc = s.doc.clone();
+        doc.core = Default::default();
+        serde_json::to_value(&doc).unwrap()
+    };
+    let document = everything(s);
     let wrong: Vec<&str> = every_way(s).iter().zip(&before).filter(|(a, b)| a != b).map(|(a, _)| a.0).collect();
     assert!(wrong.is_empty(), "these show the suggestions: {wrong:?}");
-    assert!(serde_json::to_value(&s.doc).unwrap() == document, "the document itself is unchanged");
+    assert!(everything(s) == document, "the document itself is unchanged");
 }
 
 #[test]
@@ -202,9 +208,9 @@ fn chapters() -> Session {
     s
 }
 
-/// The block that reads `text`.
+/// The block that reads `text`, besides the marks a contents list leaves in a heading.
 fn block_of(s: &Session, text: &str) -> usize {
-    s.doc.body.iter().rposition(|b| b.as_para().is_some_and(|p| p.text == text)).unwrap_or_else(|| panic!("no {text}"))
+    s.doc.body.iter().rposition(|b| b.as_para().is_some_and(|p| p.text.replace('\u{fffc}', "") == text)).unwrap_or_else(|| panic!("no {text}"))
 }
 
 #[test]
@@ -268,9 +274,9 @@ fn field(s: &Session) -> String {
 #[test]
 fn fields_are_brought_up_to_date_in_the_copy_only_and_only_when_asked() {
     let mut s = written("By .");
-    s.doc.core.creator = "Ada".into();
     select(&mut s, (0, 3), (0, 3));
     run(&mut s, "insert.field", json!({"instr": "AUTHOR", "result": "Old"}));
+    s.doc.core.creator = "Ada".into();
     suggesting(&mut s);
     insert(&mut s, "Suggested");
     assert_eq!(field(&s.for_output(false).unwrap()), "Old");
