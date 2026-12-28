@@ -13,6 +13,7 @@ mod changes;
 mod comments;
 mod findings;
 mod proofing;
+mod refuse;
 mod suggestions;
 
 pub use changes::{
@@ -28,6 +29,7 @@ pub use comments::{comment_list, comment_range_at_caret};
 pub(crate) use comments::{ClipComments, Dropped, comments_with_text, drop_emptied_comments, keep_cut_comments, restore_clip_comments, take_clip_comments};
 pub use findings::{Checked, Finding, Findings, Step, finding_at};
 pub use proofing::ignored_count;
+pub(crate) use refuse::refuse_all;
 use proofing::{
     add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
 };

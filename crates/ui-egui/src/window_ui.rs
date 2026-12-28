@@ -225,7 +225,8 @@ impl WordApp {
             comments_hosted: _,
             proofing_hosted: _,
             proofing_asked: _,
-            pdf_released: _,
+            held_output: _,
+            printed: _,
             person_colour: _,
             // Per document: the shown document's, swapped with `parked` on a document switch.
             autosave_path: _,

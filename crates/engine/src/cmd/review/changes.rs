@@ -27,7 +27,7 @@ fn resolve_runs(para: &mut wordcraft_doc::Paragraph, from: usize, to: usize, pro
 
 /// Accept or reject a revision range in one paragraph; `mark` includes its paragraph mark (and
 /// the section break on it), `props` the paragraph's own formatting change.
-fn resolve_para(
+pub(super) fn resolve_para(
     s: &mut Session,
     story: StoryRef,
     path: &wordcraft_doc::Path,
@@ -196,7 +196,14 @@ fn resolve_all(s: &mut Session, accept: bool) -> CmdResult {
             resolve_para(s, st, &path, (0, len), (true, true), accept)?;
         }
     }
-    // Tables, rows, cells and sections.
+    resolve_rest(s, accept)?;
+    s.clamp_selection();
+    sel_result(s)
+}
+
+/// The changes no paragraph holds (tables, rows, cells, sections, note separators), and with them
+/// the list of revisions.
+pub(super) fn resolve_rest(s: &mut Session, accept: bool) -> Result<(), CmdError> {
     fmt_revisions::resolve_containers(&mut s.doc.body, accept, 0);
     for part in s.doc.parts.values_mut() {
         fmt_revisions::resolve_containers(&mut part.blocks, accept, 0);
@@ -210,8 +217,7 @@ fn resolve_all(s: &mut Session, accept: bool) -> CmdResult {
         }
     }
     s.doc.revisions.clear();
-    s.clamp_selection();
-    sel_result(s)
+    Ok(())
 }
 
 /// Accept or Reject All; with `stopTracking`, Track Changes is turned off as well.

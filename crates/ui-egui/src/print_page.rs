@@ -3,12 +3,11 @@
 //! Page range and parity shape the PDF. Native printer settings and copy collation go to
 //! the shared spooler; browser printing and saved print PDFs retain copies in the PDF.
 
-use std::sync::Arc;
-
 use egui::{Rect, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use wordcraft_layout::DocLayout;
 
+use crate::output::Printed;
 use crate::theme::{Tokens, medium, regular};
 use crate::{WordApp, icons};
 
@@ -118,40 +117,20 @@ fn choice_named(ui: &mut Ui, salt: &str, current: &mut String, items: &[(&str, &
     changed
 }
 
-/// The output layout, kept while the document and Print Markup setting are unchanged.
-fn layout_of(app: &WordApp, ctx: &egui::Context) -> Arc<DocLayout> {
-    let id = egui::Id::unique("print_page_layout");
-    let rev = app.session.rev();
-    let markup = app.session.prefs.print_markup;
-    if let Some((r, m, l)) = ctx.data(|d| d.get_temp::<(u64, bool, Arc<DocLayout>)>(id))
-        && r == rev
-        && m == markup
-    {
-        return l;
-    }
-    let l = app.session.export_layout_with(markup);
-    ctx.data_mut(|d| d.insert_temp(id, (rev, markup, l.clone())));
-    l
-}
-
-/// A bounded per-cell texture cache, refreshed when the page, scale, Print Markup or the page
-/// colour choice changes. Like the print, the page has its colour only when that is chosen.
-fn page_texture(app: &WordApp, ctx: &egui::Context, lay: &DocLayout, page: usize, cache_slot: usize, width: f32) -> Option<TextureHandle> {
+/// A bounded per-cell texture cache, refreshed when the page, the scale or the copy that is printed changes.
+fn page_texture(printed: &Printed, ctx: &egui::Context, page: usize, cache_slot: usize, width: f32) -> Option<TextureHandle> {
     let id = egui::Id::unique(("print_page_texture", cache_slot));
-    let shows = (app.session.prefs.print_markup, app.ui.print_backgrounds);
-    let key = (app.session.rev(), shows, page, width as u32, (ctx.pixels_per_point() * 100.0) as u32);
-    if let Some((k, t)) = ctx.data(|d| d.get_temp::<((u64, (bool, bool), usize, u32, u32), TextureHandle)>(id))
+    let key = (printed.number, page, width as u32, (ctx.pixels_per_point() * 100.0) as u32);
+    if let Some((k, t)) = ctx.data(|d| d.get_temp::<((u64, usize, u32, u32), TextureHandle)>(id))
         && k == key
     {
         return Some(t);
     }
-    let pg = lay.pages.get(page)?;
+    let pg = printed.layout.pages.get(page)?;
     // Zoomed in, the texture stays within what the GPU takes and is stretched beyond that.
     let max_side = ctx.input(|i| i.max_texture_side) as f32 / pg.w.max(pg.h).max(1.0);
     let scale = (width / pg.w.max(1.0) * ctx.pixels_per_point()).clamp(0.05, 4.0).min(max_side);
-    let read_paper = (!app.ui.print_backgrounds).then_some(wordcraft_doc::Rgb::WHITE);
-    let opts = wordcraft_render::RenderOptions { read_paper, ..Default::default() };
-    let img = wordcraft_render::render_page(&app.session.doc, pg, scale, &opts);
+    let img = wordcraft_render::render_page(&printed.copy.doc, pg, scale, &Default::default());
     let color = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.to_straight());
     let tex = ctx.load_texture("print_page_preview", color, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, (key, tex.clone())));
@@ -178,9 +157,15 @@ fn return_prints(ctx: &egui::Context) -> bool {
 pub fn show(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let ctx = ui.ctx().clone();
-    let lay = layout_of(app, &ctx);
-    let total = lay.pages.len();
-    let current = app.session.current_pages(&lay);
+    let printed = match app.printed() {
+        Ok(printed) => printed,
+        Err(error) => {
+            ui.add(egui::Label::new(error).selectable(true));
+            return;
+        }
+    };
+    let total = printed.layout.pages.len();
+    let current = printed.copy.current_pages(&printed.layout);
     app.ui.print.preview = app.ui.print.preview.min(total.saturating_sub(1));
 
     let settings = |app: &mut WordApp, ui: &mut Ui| {
@@ -334,7 +319,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(settings_rect).layout(layout), |ui| settings(app, ui));
         // A window too narrow for a usable preview shows the settings alone.
         if preview_rect.width() >= MIN_PREVIEW_WIDTH {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(preview_rect).layout(layout), |ui| preview(app, ui, &lay));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(preview_rect).layout(layout), |ui| preview(app, ui, &printed));
         }
         ui.allocate_rect(room, Sense::hover());
         return;
@@ -342,7 +327,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     crate::rtl::horizontal_top(ui, |ui| {
         crate::rtl::vertical(ui, |ui| settings(app, ui));
         ui.add_space(SETTINGS_GAP);
-        crate::rtl::vertical(ui, |ui| preview(app, ui, &lay));
+        crate::rtl::vertical(ui, |ui| preview(app, ui, &printed));
     });
 }
 
@@ -365,10 +350,11 @@ fn zoom_step(z: f32, up: bool) -> f32 {
 
 /// The preview (#1156): the page fills the pane, a bar below pages through the document and
 /// zooms; zoomed in, the page scrolls both ways.
-fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout) {
+fn preview(app: &mut WordApp, ui: &mut Ui, printed: &Printed) {
+    let lay: &DocLayout = &printed.layout;
     let t = Tokens::get(ui.ctx());
     let ctx = ui.ctx().clone();
-    let sheets = match wordcraft_engine::print::sheets(&app.ui.print.params(), lay, app.session.current_pages(lay)) {
+    let sheets = match wordcraft_engine::print::sheets(&app.ui.print.params(), lay, printed.copy.current_pages(lay)) {
         Ok(sheets) => sheets,
         Err(error) => {
             ui.add(egui::Label::new(error.to_string()).selectable(true));
@@ -400,7 +386,7 @@ fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout) {
             let k = (slot.width / pg.w).min(slot.height / pg.h);
             let offset = vec2(slot.x + (slot.width - pg.w * k) / 2.0, slot.y + (slot.height - pg.h * k) / 2.0);
             let on_sheet = Rect::from_min_size(r.min + offset * scale, vec2(pg.w, pg.h) * k * scale);
-            if let Some(tex) = page_texture(app, &ctx, lay, slot.page, cache_slot, on_sheet.width()) {
+            if let Some(tex) = page_texture(printed, &ctx, slot.page, cache_slot, on_sheet.width()) {
                 ui.painter().image(tex.id(), on_sheet, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
             }
         }
@@ -486,6 +472,8 @@ pub fn export_formats(app: &mut WordApp, ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::Services;
     use wordcraft_engine::Session;
@@ -504,12 +492,13 @@ mod tests {
         let mut previous = None;
         for markup in [false, true, false] {
             app.session.run("file.printMarkup", &json!({"value": markup})).unwrap();
-            let layout = layout_of(&app, &ctx);
+            let printed = app.printed().unwrap();
+            let layout = printed.layout.clone();
             assert_eq!(layout.pages[0].markup > 0.0, markup);
-            assert!(Arc::ptr_eq(&layout, &layout_of(&app, &ctx)), "unchanged layout is reused");
+            assert!(Arc::ptr_eq(&layout, &app.printed().unwrap().layout), "unchanged layout is reused");
             // Keep width fixed: an accidental scale change must not mask a stale texture.
-            let texture = page_texture(&app, &ctx, &layout, 0, 0, 300.0).unwrap();
-            assert_eq!(texture.id(), page_texture(&app, &ctx, &layout, 0, 0, 300.0).unwrap().id());
+            let texture = page_texture(&printed, &ctx, 0, 0, 300.0).unwrap();
+            assert_eq!(texture.id(), page_texture(&printed, &ctx, 0, 0, 300.0).unwrap().id());
             if let Some((old_layout, old_texture)) = previous.take() {
                 assert!(!Arc::ptr_eq(&layout, &old_layout));
                 assert_ne!(texture.id(), old_texture);

@@ -69,6 +69,9 @@ impl WordApp {
         let moved = |app: &WordApp| app.windows.shown() != window;
         #[cfg(feature = "print-page-only")]
         backstage::only_print(self);
+        if !self.ui.backstage {
+            self.printed = None;
+        }
         if self.ui.backstage {
             backstage::show(self, ui);
         } else if !self.has_document() {

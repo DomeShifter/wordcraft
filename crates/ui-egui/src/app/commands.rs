@@ -33,14 +33,14 @@ impl WordApp {
             self.proofing_asked = true;
             return Ok(json!({"pending": "proofing"}));
         }
-        if makes_pdf(id, &params) && self.holds_pdf(id, &params) {
-            return Ok(json!({"pending": "pdf"}));
-        }
         // Comment text still being typed is written first, so a save or export has it and a
         // close, New or Open counts it as a change (#1348). A draft the document refuses is not
         // part of it: saving and exporting go on without it (the refusal stays on the status
         // line), and replacing the document asks Save / Don't Save / Cancel about it.
         let refused = if flushes_comment_drafts(id, &params) { panes::flush_comment_drafts(self).err() } else { None };
+        if makes_pdf(id, &params) && self.holds_pdf(id, &params) {
+            return Ok(json!({"pending": "pdf"}));
+        }
         if id == "file.recover" && params.as_object().is_none_or(|p| p.is_empty()) {
             self.ui.backstage = true;
             self.ui.backstage_page = "recover".into();
@@ -146,19 +146,24 @@ impl WordApp {
     }
 
     /// Whether the host keeps this PDF for later ([`crate::Services::hold_pdf`]).
-    pub(crate) fn holds_pdf(&mut self, id: &str, params: &Value) -> bool {
-        let Some(hold) = self.services.hold_pdf.as_ref().filter(|_| !self.pdf_released) else { return false };
-        let markup = params.get("markup").and_then(Value::as_bool).unwrap_or(self.session.prefs.print_markup);
-        let emoji = wordcraft_layout::emoji::document_has_emoji(&self.session.doc, markup);
-        hold(crate::PdfAsk { id, params, document: self.session.document_id(), emoji })
+    fn holds_pdf(&mut self, id: &str, params: &Value) -> bool {
+        if self.services.hold_pdf.is_none() || self.held_output.is_some() {
+            return false;
+        }
+        // Without one nothing is made, now or later: the command itself says why.
+        let Ok(copy) = self.output(id) else { return false };
+        let markup = params.get("markup").and_then(Value::as_bool).unwrap_or(copy.prefs.print_markup);
+        let emoji = wordcraft_layout::emoji::document_has_emoji(&copy.doc, markup);
+        let ask = crate::PdfAsk { id, params, document: self.session.document_id(), copy: &copy, emoji };
+        self.services.hold_pdf.as_ref().is_some_and(|hold| hold(ask))
     }
 
-    /// Makes the PDF the host held back, as the button would have. A refusal goes to the host too.
-    pub fn run_held_pdf(&mut self, id: &str, params: Value) -> Result<Value, String> {
-        self.pdf_released = true;
-        // Print's own PDF follows the choices of its page.
-        let r = if id == "file.printPdf" { crate::printing::with_choices(self, |app| app.run(id, params)) } else { self.run(id, params) };
-        self.pdf_released = false;
+    /// Makes the PDF the host held back from the `copy` it was asked for with, as the button would
+    /// have. A refusal goes to the host too.
+    pub fn run_held_pdf(&mut self, id: &str, params: Value, copy: std::rc::Rc<wordcraft_engine::Session>) -> Result<Value, String> {
+        self.held_output = Some(copy);
+        let r = self.run(id, params);
+        self.held_output = None;
         self.note_copy(&r);
         r
     }
@@ -218,14 +223,16 @@ impl WordApp {
             if matches!(id, "file.save" | "file.saveAs") && !copy {
                 self.session.stamp_save();
             }
+            let output = if print_pdf || name.to_ascii_lowercase().ends_with(".pdf") { Some(self.output(id)?) } else { None };
             // Word documents are encrypted with the document's password, if it has one.
             let password =
                 if matches!(id, "file.save" | "file.saveAs") { self.session.password.as_ref().map(wordcraft_engine::Password::as_str) } else { None };
-            let opts = wordcraft_engine::cmd::file::export_options(&self.session, &params);
+            let from = output.as_deref().unwrap_or(&self.session);
+            let opts = wordcraft_engine::cmd::file::export_options(from, &params);
             let bytes = if print_pdf {
-                self.session.print_pdf(&params).map_err(|e| e.to_string())?.0
+                from.print_pdf(&params).map_err(|e| e.to_string())?.0
             } else {
-                wordcraft_engine::io::save_bytes_with(&name, &self.session.doc, password, &opts)?
+                wordcraft_engine::io::save_bytes_with(&name, &from.doc, password, &opts)?
             };
             // A ticket left over from an earlier call isn't this save's.
             let saves = self.services.async_saves.clone();

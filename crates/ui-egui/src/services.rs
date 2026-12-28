@@ -2,14 +2,16 @@ use super::state::DefaultApp;
 use super::{FileDialogAnswer, FileDialogRequest, WordApp, async_saves, paste_picture, printing};
 
 /// A PDF about to be made ([`Services::hold_pdf`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct PdfAsk<'a> {
     /// The command and its params.
     pub id: &'a str,
     pub params: &'a serde_json::Value,
     /// The document it is of ([`wordcraft_engine::Session::document_id`]).
     pub document: u64,
-    /// That document has emoji the PDF will show.
+    /// What it will be made from, also when that is later ([`WordApp::output`]).
+    pub copy: &'a std::rc::Rc<wordcraft_engine::Session>,
+    /// The PDF will show emoji.
     pub emoji: bool,
 }
 

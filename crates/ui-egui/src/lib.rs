@@ -64,6 +64,7 @@ pub mod keys;
 pub mod keytips;
 pub(crate) mod language_packs;
 mod local_time;
+mod output;
 pub mod mini_toolbar;
 pub mod objects;
 pub mod options;
@@ -851,8 +852,10 @@ pub struct WordApp {
     /// The host draws spelling and grammar itself, in its own side panel
     /// ([`WordApp::set_proofing_hosted`], StarDocs 0072).
     pub(crate) proofing_hosted: bool,
-    /// The PDF being made is one the host held back and let go.
-    pub(crate) pdf_released: bool,
+    /// The PDF being made is one the host held back and let go: what it is made from.
+    pub(crate) held_output: Option<std::rc::Rc<Session>>,
+    /// What the open Print page is about.
+    pub(crate) printed: Option<output::Kept>,
     /// Spelling & Grammar was asked for and the host hasn't taken it yet.
     pub(crate) proofing_asked: bool,
     /// The host's colour for a person (StarDocs: one colour per account), used by comment

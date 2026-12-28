@@ -123,18 +123,10 @@ impl Session {
         Some(TypedWord { at, start, end })
     }
 
-    /// The page as command `id` would leave it, for a live preview (Insert › Table's grid, #3931):
-    /// the command runs on a copy of the document, with this caret and view, and the copy is laid
-    /// out. The copy comes back with its layout, which is drawn from it: the layout's paragraph
-    /// paths name the copy's paragraphs, not this document's, and so is the copy's selection,
-    /// which is where the caret would be. The document, the selection, the undo history and Repeat
-    /// are untouched. `None` when the command fails or isn't allowed here.
-    pub fn preview_layout(&mut self, id: &str, params: &Value) -> Option<(Document, Selection, Arc<DocLayout>)> {
-        // The word being typed keeps going without a squiggle on the preview: the command moves
-        // the copy's caret off it and may split its paragraph, so it is found again by its place.
-        let typing = self.typing_word();
-        let at = self.sel.focus.clone();
-        let mut copy = Session::with_registry(self.doc.clone(), self.registry.clone());
+    /// A session of its own over `doc`, a copy of this document, with this caret, view and
+    /// settings, and no history.
+    pub(crate) fn copy_of(&self, doc: Document) -> Session {
+        let mut copy = Session::with_registry(doc, self.registry.clone());
         copy.sel = self.sel.clone();
         copy.column = self.column.clone();
         copy.widened = self.widened.clone();
@@ -146,6 +138,21 @@ impl Session {
         copy.last_highlight = self.last_highlight;
         copy.system_region = self.system_region.clone();
         copy.editing_lang = self.editing_lang.clone();
+        copy
+    }
+
+    /// The page as command `id` would leave it, for a live preview (Insert › Table's grid, #3931):
+    /// the command runs on a copy of the document, with this caret and view, and the copy is laid
+    /// out. The copy comes back with its layout, which is drawn from it: the layout's paragraph
+    /// paths name the copy's paragraphs, not this document's, and so is the copy's selection,
+    /// which is where the caret would be. The document, the selection, the undo history and Repeat
+    /// are untouched. `None` when the command fails or isn't allowed here.
+    pub fn preview_layout(&mut self, id: &str, params: &Value) -> Option<(Document, Selection, Arc<DocLayout>)> {
+        // The word being typed keeps going without a squiggle on the preview: the command moves
+        // the copy's caret off it and may split its paragraph, so it is found again by its place.
+        let typing = self.typing_word();
+        let at = self.sel.focus.clone();
+        let mut copy = self.copy_of(self.doc.clone());
         // The copy shares the paragraph layouts, so only what the command changed is laid out.
         std::mem::swap(&mut copy.cache, &mut self.cache);
         let layout = copy.run(id, params).is_ok().then(|| {

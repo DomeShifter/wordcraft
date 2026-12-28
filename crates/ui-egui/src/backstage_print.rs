@@ -58,25 +58,16 @@ fn options(app: &mut WordApp, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(24.0, 4.0);
         let mut markup = app.session.prefs.print_markup;
         if ui
-            .checkbox(&mut markup, "Print comments and changes")
-            .on_hover_text(tl!(
-                "Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text."
-            ))
+            .checkbox(&mut markup, "Print comments")
+            .on_hover_text("Comments beside each page, or as a list at the end of web pages, Markdown and text. Open suggestions are never printed.")
             .changed()
         {
             let _ = app.run("file.printMarkup", json!({"value": markup}));
         }
         ui.checkbox(&mut app.ui.print_backgrounds, "Print the page colour").on_hover_text("Also in \"Save these pages as PDF\". Every other PDF always has the page colour.");
-        // Updating changes the document (one step to undo), so somebody who may only read or
-        // comment is not offered it.
-        let may = app.session.why_disabled("references.updateFields").is_none();
-        ui.add_enabled_ui(may, |ui| {
-            let mut update = may && app.ui.update_fields_before_print;
-            let tip = "Page numbers, contents lists and dates in the document are brought up to date first.";
-            if ui.checkbox(&mut update, "Update fields before printing").on_hover_text(tip).changed() {
-                app.ui.update_fields_before_print = update;
-            }
-        });
+        // Only what is printed is updated, so whoever may only read has the choice too.
+        let tip = "Page numbers, contents lists and dates are brought up to date on the paper. The document stays as it is.";
+        ui.checkbox(&mut app.ui.update_fields_before_print, "Update fields before printing").on_hover_text(tip);
     });
 }
 

@@ -217,6 +217,9 @@ impl Session {
         if !v.is_object() {
             return Err(CmdError::Params("print settings must be an object".into()));
         }
+        if !self.doc.revisions.is_empty() {
+            return self.for_output(false)?.print_pdf_with(v, links);
+        }
         // Print Markup (File › Print) decides whether tracked changes and comments print.
         let markup = crate::cmd::file::export_options(self, v);
         let out = crate::cmd::references::output_fields(&self.doc);

@@ -197,6 +197,16 @@ pub(super) const ENTRY_STYLE: &str = "ListEntry";
 
 /// Rebuild every generated list.
 pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
+    rebuild(s, &|_| true)
+}
+
+/// Rebuild the lists made from the text itself: all but the bibliography, which follows the chosen
+/// style and not the text.
+pub(crate) fn update_lists(s: &mut Session) -> Result<(), CmdError> {
+    rebuild(s, &|instr| !instr.trim_start().starts_with("BIBLIOGRAPHY"))
+}
+
+fn rebuild(s: &mut Session, wanted: &dyn Fn(&str) -> bool) -> Result<(), CmdError> {
     let mut i = 0;
     while i < s.doc.body.len() {
         // A list held as a field around its entries (as Word and ODT files hold them): made the
@@ -205,7 +215,7 @@ pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
         // break, are the document's and stay.
         // (The field it is made: what comes before it in its paragraph may hold other fields.)
         let mut converted = None;
-        if let Some((instr, start, last, end)) = wrapped_list(s, i) {
+        if let Some((instr, start, last, end)) = wrapped_list(s, i).filter(|l| wanted(&l.0)) {
             // The entries between its first and last paragraphs go.
             for _ in i.saturating_add(1)..last {
                 s.doc.remove_block(StoryRef::Body, &Path::top(i + 1))?;
@@ -250,7 +260,7 @@ pub fn update_generated(s: &mut Session) -> Result<(), CmdError> {
             }
         }
         let kind = converted.or_else(|| s.doc.body.get(i).and_then(|b| b.as_para()).and_then(list_kind));
-        let Some(kind) = kind else {
+        let Some(kind) = kind.filter(|k| wanted(k)) else {
             i += 1;
             continue;
         };
