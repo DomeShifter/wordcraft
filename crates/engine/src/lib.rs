@@ -210,6 +210,4 @@ pub mod p {
 }
 
 #[cfg(test)]
-mod output_tests;
-#[cfg(test)]
 mod tests;

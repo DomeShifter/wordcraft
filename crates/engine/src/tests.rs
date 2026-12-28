@@ -18,6 +18,7 @@ mod find_apostrophes;
 mod font_sizes;
 mod fonts;
 mod ime_noop;
+mod output;
 mod para_tools;
 mod paste_table;
 mod paste_hidden;
