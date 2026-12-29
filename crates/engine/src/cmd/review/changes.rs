@@ -311,13 +311,14 @@ fn resolve_sel(s: &mut Session, accept: bool, next: bool) -> CmdResult {
     // Moves with an end in the range: their other ends go with them.
     let moves = crate::cmd::moves::names_in(s, &a, &b, caret_mark.as_ref());
     let paths = s.doc.paths_between(&a, &b);
+    let mut rows = Settling::some(accept);
+    let ends_row = ranged && rows.cover(&s.doc, &a, &b);
     // What of the paragraph at `path` the selection has, and whether its mark, which it has when
-    // it goes on past it.
+    // it goes on past it or ends with the row.
     let part = |p: &Paragraph, path: &wordcraft_doc::Path| {
         let (from, to) = (if *path == a.path { a.off } else { 0 }, if *path == b.path { b.off } else { p.len() });
-        (from, to, *path != b.path || caret_mark.as_ref() == Some(path))
+        (from, to, *path != b.path || ends_row || caret_mark.as_ref() == Some(path))
     };
-    let mut rows = Settling::some(accept);
     for path in &paths {
         let Some(p) = s.doc.para(a.story, path) else { continue };
         let (from, to, mark) = part(p, path);

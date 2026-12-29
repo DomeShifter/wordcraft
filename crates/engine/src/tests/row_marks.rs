@@ -146,6 +146,8 @@ fn accept_all_and_reject_all_settle_the_rows() {
     }
 }
 
+/// With nobody else's words in a row, that is (see
+/// `somebody_elses_words_keep_a_row_that_should_go`).
 #[test]
 fn one_by_one_ends_as_all_at_once() {
     for (accept, all) in [(true, "review.acceptAll"), (false, "review.rejectAll")] {
@@ -177,23 +179,40 @@ fn refusing_the_deletion_of_an_added_row_leaves_it_added() {
     assert_eq!(rows(&s.doc), [":Plant Count"]);
 }
 
-/// A row with somebody else's open words stays until those are settled too.
+/// Somebody else's open words keep a row that should go: it is an ordinary row from then on. When
+/// they are refused too it stays behind, empty.
 #[test]
-fn a_row_that_should_go_waits_for_somebody_elses_words() {
-    let with_bos = |m: &str| {
-        let bos = cell(&para(m, &(words(m, "Moss") + &words("+Bo", "green"))));
-        with_table(&[whole("", "Plant", "Count"), row(m, &(bos + &cell(&para(m, &words(m, "7")))))])
-    };
+fn somebody_elses_words_keep_a_row_that_should_go() {
     for (m, accept) in [("-Ana", true), ("+Ana", false)] {
-        let mut s = with_bos(m);
+        for (bos, left) in [(true, ":green"), (false, ":")] {
+            let first = cell(&para(m, &(words(m, "Moss") + &words("+Bo", "green"))));
+            let mut s = with_table(&[whole("", "Plant", "Count"), row(m, &(first + &cell(&para(m, &words(m, "7")))))]);
+            settle(&mut s, "Ana", accept);
+            assert_eq!(rows(&s.doc), [":Plant Count", ":green"], "{m}: Bo's word is still open");
+            settle(&mut s, "Bo", bos);
+            assert_eq!(rows(&s.doc), [":Plant Count", left], "{m}");
+        }
+    }
+}
+
+/// Two cards of one person in a row whose cells have no marks of their own: the row is settled
+/// with the last of them, or by the first that stays: Word would take that text with the row.
+#[test]
+fn a_row_is_settled_with_the_last_words_of_its_author() {
+    for (m, accept) in [("-Ana", true), ("+Ana", false)] {
+        let one = |t: &str| cell(&para("", &words(m, t)));
+        let mut s = with_table(&[whole("", "Plant", "Count"), row(m, &(one("Fern") + &one("3")))]);
+        for left in [vec![":Plant Count".to_string(), format!("{m}:3")], vec![":Plant Count".to_string()]] {
+            let first = crate::cmd::review::suggestion_groups(&s, StoryRef::Body)[0].start.clone();
+            run(&mut s, if accept { "review.accept" } else { "review.reject" }, json!({"pos": serde_json::to_value(&first).unwrap()}));
+            assert_eq!(rows(&s.doc), left, "{m}");
+        }
+        let mut s = with_table(&[whole("", "Plant", "Count"), row(m, &(one("Fern") + &one("3")))]);
+        let first = crate::cmd::review::suggestion_groups(&s, StoryRef::Body)[0].start.clone();
+        run(&mut s, if accept { "review.reject" } else { "review.accept" }, json!({"pos": serde_json::to_value(&first).unwrap()}));
+        assert_eq!(rows(&s.doc), [":Plant Count", ":Fern 3"], "{m}: Fern stays");
         settle(&mut s, "Ana", accept);
-        assert_eq!(rows(&s.doc), [":Plant Count".to_string(), format!("{m}:green")], "{m}: Bo's word is still open");
-        settle(&mut s, "Bo", false);
-        assert_eq!(rows(&s.doc), [":Plant Count"], "{m}: nothing is left in it");
-        let mut s = with_bos(m);
-        settle(&mut s, "Ana", accept);
-        settle(&mut s, "Bo", true);
-        assert_eq!(rows(&s.doc), [":Plant Count", ":green"], "{m}: Bo's word is part of the text now");
+        assert_eq!(rows(&s.doc), [":Plant Count", ":Fern"], "{m}: and the 3 goes");
     }
 }
 
@@ -224,6 +243,13 @@ fn settling_words_in_a_row_does_not_settle_the_row() {
         let mut s = with_table(&[whole("", "Plant", "Count"), row("-Ana", &(bos + &cell(&para("", ""))))]);
         settle(&mut s, "Bo", accept);
         assert!(rows(&s.doc)[1].starts_with("-Ana:Moss"), "{:?}", rows(&s.doc));
+        // His word is all there is, and only the row says it is Ana's.
+        for m in ["+Ana", "-Ana"] {
+            let bos = cell(&para("", &words("+Bo", "green")));
+            let mut s = with_table(&[whole("", "Plant", "Count"), row(m, &(bos + &cell(&para("", ""))))]);
+            settle(&mut s, "Bo", accept);
+            assert_eq!(rows(&s.doc)[1], format!("{m}:{}", if accept { "green" } else { "" }));
+        }
     }
 }
 
@@ -251,6 +277,155 @@ fn the_selection_settles_the_row_it_covers() {
         run(&mut s, cmd, json!({}));
         assert_eq!(rows(&s.doc), left, "{cmd}");
         assert!(s.doc.para_at(&s.sel.focus).is_some(), "{cmd}: the caret is in the text");
+    }
+}
+
+fn select(s: &mut Session, a: (&[u32], usize), b: (&[u32], usize)) {
+    run(s, "select.range", json!({"anchor": {"story": "body", "path": a.0, "off": a.1}, "focus": {"story": "body", "path": b.0, "off": b.1}}));
+}
+
+/// Only the row is marked, not its words: a selection over all of it settles it as asked, one over
+/// a part of it leaves it open.
+#[test]
+fn a_selection_over_a_whole_row_settles_its_mark() {
+    for (m, text, accept, left) in [
+        ("+Ana", "Fern", true, Some(":Fern")),
+        ("+Ana", "Fern", false, Some(":Fern")),
+        ("-Ana", "Fern", true, Some(":Fern")),
+        ("-Ana", "Fern", false, Some(":Fern")),
+        ("+Ana", "", true, Some(":")),
+        ("+Ana", "", false, None),
+        ("-Ana", "", true, None),
+        ("-Ana", "", false, Some(":")),
+    ] {
+        let plain = |t: &str| cell(&para("", &if t.is_empty() { String::new() } else { words("", t) }));
+        let one = || with_table(&[whole("", "Plant", "Count"), row(m, &(plain(text) + &plain(""))), whole("", "Ivy", "9")]);
+        let cmd = if accept { "review.accept" } else { "review.reject" };
+        for past in [false, true] {
+            let mut s = one();
+            select(&mut s, (&[1, 1, 0, 0], 0), if past { (&[1, 2, 0, 0], 0) } else { (&[1, 1, 1, 0], 0) });
+            run(&mut s, cmd, json!({}));
+            let want: Vec<&str> = [Some(":Plant Count"), left, Some(":Ivy 9")].into_iter().flatten().collect();
+            assert_eq!(rows(&s.doc), want, "{m} {text:?} {cmd}, on into the next row: {past}");
+        }
+        let mut s = one();
+        select(&mut s, (&[1, 1, 1, 0], 0), (&[1, 2, 0, 0], 1));
+        run(&mut s, cmd, json!({}));
+        assert_eq!(rows(&s.doc)[1], format!("{m}:{text}"), "{cmd}: a part of the row");
+    }
+}
+
+/// From the row's first letter to its last: that has the end of the last cell too.
+#[test]
+fn a_selection_that_ends_with_the_row_settles_it() {
+    let mut s = with_table(&[whole("", "Plant", "Count"), whole("+Ana", "Fern", "3"), whole("", "Ivy", "9")]);
+    select(&mut s, (&[1, 1, 0, 0], 0), (&[1, 1, 1, 0], 1));
+    run(&mut s, "review.reject", json!({}));
+    assert_eq!(rows(&s.doc), [":Plant Count", ":Ivy 9"]);
+}
+
+/// The comments of the saved file, each with one start and one end, and the text between them.
+fn commented(doc: &Document) -> Vec<String> {
+    use wordcraft_doc::{InlineObject, para::OBJ};
+    let back = wordcraft_docx::read(&wordcraft_docx::write(doc).unwrap()).unwrap();
+    let (mut out, mut open) = (std::collections::BTreeMap::<u32, String>::new(), Vec::new());
+    for path in back.para_paths(StoryRef::Body) {
+        let p = back.para(StoryRef::Body, &path).unwrap();
+        for (off, c) in p.text.char_indices() {
+            match p.object_at(off).filter(|_| c == OBJ) {
+                Some(InlineObject::CommentStart { id }) => {
+                    assert!(out.insert(*id, String::new()).is_none(), "one start");
+                    open.push(*id);
+                }
+                Some(InlineObject::CommentEnd { id }) => {
+                    assert!(open.contains(id), "an end has its start before it");
+                    open.retain(|x| x != id);
+                }
+                _ => open.iter().for_each(|id| out.get_mut(id).unwrap().push(c)),
+            }
+        }
+        open.iter().for_each(|id| out.get_mut(id).unwrap().push('/'));
+    }
+    assert!(open.is_empty(), "every start has its end");
+    assert_eq!(out.keys().collect::<Vec<_>>(), back.comments.keys().collect::<Vec<_>>(), "every comment has a place");
+    out.into_values().collect()
+}
+
+/// A comment on words of a row that goes, goes with them. One that also stands on other words
+/// stays on those.
+#[test]
+fn a_row_that_goes_leaves_no_half_comment() {
+    let (before, fern, three, after): (&[u32], &[u32], &[u32], &[u32]) = (&[0], &[1, 1, 0, 0], &[1, 1, 1, 0], &[2]);
+    for (from, to, left) in [
+        ((fern, 0), (three, 1), None),
+        ((before, 3), (fern, 2), Some("ore./Plant/Count")),
+        ((fern, 2), (after, 3), Some("/Ivy/9/Aft")),
+        ((before, 3), (after, 3), Some("ore./Plant/Count/Ivy/9/Aft")),
+    ] {
+        for how in ["card", "all", "selection", "delete row"] {
+            let mut s = with_table(&[whole("", "Plant", "Count"), whole("+Ana", "Fern", "3"), whole("", "Ivy", "9")]);
+            select(&mut s, from, to);
+            run(&mut s, "review.newComment", json!({"text": "Really?"}));
+            assert_eq!(commented(&s.doc).len(), 1);
+            match how {
+                "card" => settle(&mut s, "Ana", false),
+                "all" => run(&mut s, "review.rejectAll", json!({})),
+                "selection" => {
+                    select(&mut s, (before, 0), (&[1, 2, 0, 0], 0));
+                    run(&mut s, "review.reject", json!({}));
+                }
+                _ => {
+                    caret(&mut s, fern);
+                    run(&mut s, "table.deleteRow", json!({}));
+                }
+            }
+            assert_eq!(rows(&s.doc), [":Plant Count", ":Ivy 9"], "{how}");
+            assert_eq!(commented(&s.doc), left.into_iter().collect::<Vec<_>>(), "{how}, from {from:?} to {to:?}");
+            run(&mut s, "edit.undo", json!({}));
+            assert_eq!(commented(&s.doc).len(), 1, "{how}: one Undo brings it back");
+        }
+    }
+    // The row takes the table with it, and nothing stands before the table.
+    let mut s = open(&(table(&[whole("+Ana", "Fern", "3")]) + &para("", &words("", "After."))));
+    select(&mut s, (&[0, 0, 0, 0], 1), (&[1], 3));
+    run(&mut s, "review.newComment", json!({"text": "Really?"}));
+    settle(&mut s, "Ana", false);
+    assert_eq!(commented(&s.doc), ["Aft"]);
+}
+
+/// A row moved in Word: its text is a move, the row itself deleted in one place and added in the
+/// other. Settling either end settles both rows. With marks of their own on the ends of the cells
+/// (`ends`), the row that should go waits for those.
+#[test]
+fn a_moved_row_is_settled_at_both_ends() {
+    let ranged = |to: bool, text: &str, id: u32| {
+        let el = if to { "moveTo" } else { "moveFrom" };
+        format!(
+            r#"<w:{el}RangeStart w:id="{id}" w:name="move1" w:author="Ana" {DATE}/><w:{el} w:id="9" w:author="Ana" {DATE}><w:r><w:t>{text}</w:t></w:r></w:{el}><w:{el}RangeEnd w:id="{id}"/>"#
+        )
+    };
+    let one = |to: bool, ends: bool| {
+        let m = if to { "+Ana" } else { "-Ana" };
+        let end = if ends { m } else { "" };
+        row(m, &(cell(&para(end, &ranged(to, "Fern", 40 + u32::from(to)))) + &cell(&para(end, ""))))
+    };
+    for (at_source, ends) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (accept, left) in [(false, [":Fern", ":Plant Count", ":Ivy 9"]), (true, [":Plant Count", ":Ivy 9", ":Fern"])] {
+            let mut s = with_table(&[one(false, ends), whole("", "Plant", "Count"), whole("", "Ivy", "9"), one(true, ends)]);
+            assert!(s.doc.revisions.iter().any(|r| r.move_name.is_some()), "read as a move");
+            let r = if at_source { 0 } else { 3 };
+            select(&mut s, (&[1, r, 0, 0], 0), (&[1, r, 1, 0], 0));
+            run(&mut s, if accept { "review.accept" } else { "review.reject" }, json!({}));
+            let mut now = rows(&s.doc);
+            if ends && at_source != accept {
+                now.retain(|r| r != if accept { "-Ana:" } else { "+Ana:" });
+                assert_eq!(now.len(), 3);
+            }
+            assert_eq!(now, left, "accept {accept}, at the source {at_source}, marked ends {ends}");
+            // Accept All after a refusal takes nothing of the row that is back.
+            run(&mut s, if accept || !at_source { "review.acceptAll" } else { "review.rejectAll" }, json!({}));
+            assert_eq!(rows(&s.doc), left, "accept {accept}, at the source {at_source}, marked ends {ends}, and the rest");
+        }
     }
 }
 
@@ -298,16 +473,14 @@ fn a_table_in_a_cell_settles_like_any_other() {
     let mut s = nested("", &[whole("+Ana", "Fern", "3"), whole("", "Ivy", "9")]);
     run(&mut s, "review.rejectAll", json!({}));
     assert_eq!(rows(&s.doc), [":Plant Count", ":", ":Ivy 9"]);
-    // All of it added: nothing stays. Bo's word in the inner table keeps both rows.
+    // All of it added: nothing stays. Bo's word in the inner table keeps both rows, unmarked.
     let mut s = nested("+Ana", &[whole("+Ana", "Fern", "3")]);
     settle(&mut s, "Ana", false);
     assert_eq!(rows(&s.doc), [":Plant Count"]);
     let bos = row("+Ana", &(cell(&para("+Ana", &words("+Bo", "green"))) + &cell(&para("+Ana", ""))));
     let mut s = nested("+Ana", &[bos]);
     settle(&mut s, "Ana", false);
-    assert_eq!(rows(&s.doc), [":Plant Count", "+Ana:", "+Ana:green"]);
-    settle(&mut s, "Bo", false);
-    assert_eq!(rows(&s.doc), [":Plant Count"]);
+    assert_eq!(rows(&s.doc), [":Plant Count", ":", ":green"]);
 }
 
 /// The PDF is made from the text before the suggestions: the marks say which rows were there.

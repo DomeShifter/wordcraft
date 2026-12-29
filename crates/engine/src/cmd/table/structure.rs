@@ -48,9 +48,8 @@ pub(super) fn del_row(s: &mut Session, _: &Value) -> CmdResult {
     if let Some(done) = guard_delete(s, &spans)? {
         return Ok(done);
     }
-    let t = s.doc.table_mut(story, &tp)?;
-    for rr in rows.iter().rev() {
-        t.delete_row(*rr);
+    for row in prefixes.into_iter().rev() {
+        crate::cmd::review::remove_row(s, story, &Path(row))?;
     }
     fix_caret(s, &tp, r, 0)
 }

@@ -6,8 +6,9 @@
 use std::collections::BTreeSet;
 
 use wordcraft_doc::edit::Fragment;
-use wordcraft_doc::{Pos, Revision, RevisionKind, StoryRef};
+use wordcraft_doc::{Path, Pos, Revision, RevisionKind, StoryRef};
 
+use super::review::Settling;
 use super::{now_iso, track_delete_as};
 use crate::{CmdError, Selection, Session};
 
@@ -87,7 +88,7 @@ pub fn take_paste(s: &mut Session, frag: &Fragment) -> Option<u32> {
 
 /// The move names of the insertions and deletions in `a..b` (and of the paragraph marks it
 /// covers; `caret_mark` = the mark of the paragraph at that path, for a caret before it).
-pub fn names_in(s: &Session, a: &Pos, b: &Pos, caret_mark: Option<&wordcraft_doc::Path>) -> BTreeSet<String> {
+pub fn names_in(s: &Session, a: &Pos, b: &Pos, caret_mark: Option<&Path>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut add = |r: Option<u32>| {
         if let Some(n) = s.doc.move_name(r) {
@@ -113,53 +114,70 @@ pub fn names_in(s: &Session, a: &Pos, b: &Pos, caret_mark: Option<&wordcraft_doc
 }
 
 /// Accept or reject every end of the moves named `names`: accepting removes the source and
-/// keeps the destination, rejecting removes the destination and restores the source.
+/// keeps the destination, rejecting removes the destination and restores the source. The marked
+/// rows around them are settled with them.
 pub fn resolve(s: &mut Session, names: &BTreeSet<String>, accept: bool) -> Result<(), CmdError> {
     if names.is_empty() {
         return Ok(());
     }
     let named = |s: &Session, r: Option<u32>| s.doc.move_name(r).is_some_and(|n| names.contains(n));
     for st in stories(s) {
-        for path in s.doc.para_paths(st).into_iter().rev() {
-            let Some(p) = s.doc.para(st, &path) else { continue };
-            let ranges: Vec<(usize, usize, bool, bool)> =
-                p.run_ranges().map(|(r, c)| (r.start, r.end, named(s, c.ins), named(s, c.del))).filter(|(_, _, ins, del)| *ins || *del).collect();
-            let (mark_ins, mark_del) = (named(s, p.mark.ins), named(s, p.mark.del));
-            if ranges.is_empty() && !mark_ins && !mark_del {
-                continue;
+        let mut rows = Settling::some(accept);
+        let mut paths = s.doc.para_paths(st);
+        paths.retain(|path| {
+            let Some(p) = s.doc.para(st, path) else { return false };
+            let marks = p.run_ranges().map(|(_, c)| (c.ins, c.del)).chain([(p.mark.ins, p.mark.del)]);
+            let ours = |r: Option<u32>| r.filter(|_| named(s, r));
+            let mut any = false;
+            for (ins, del) in marks.map(|(ins, del)| (ours(ins), ours(del))).filter(|m| *m != (None, None)) {
+                rows.touch(&s.doc, st, path, ins, del);
+                any = true;
             }
-            let para = s.doc.para_mut(st, &path)?;
-            for (a, b, ins, del) in ranges.into_iter().rev() {
-                if (del && accept) || (ins && !accept) {
-                    para.delete(a, b)?;
-                } else {
-                    para.format(a, b, &|c| {
-                        if ins {
-                            c.ins = None;
-                        }
-                        if del {
-                            c.del = None;
-                        }
-                    })?;
-                }
-            }
-            if !mark_ins && !mark_del {
-                continue;
-            }
-            // A moved paragraph mark that goes away joins the next paragraph to this one.
-            if ((mark_del && accept) || (mark_ins && !accept)) && super::join_next_para(s, st, &path)? {
-                continue;
-            }
-            let para = s.doc.para_mut(st, &path)?;
-            if mark_ins {
-                para.mark.ins = None;
-            }
-            if mark_del {
-                para.mark.del = None;
-            }
-            para.touch();
+            any
+        });
+        for (i, path) in paths.iter().enumerate().rev() {
+            resolve_para(s, st, path, &named, accept)?;
+            rows.settled(s, st, path, i.checked_sub(1).map(|k| &paths[k]))?;
         }
     }
+    Ok(())
+}
+
+fn resolve_para(s: &mut Session, st: StoryRef, path: &Path, named: &dyn Fn(&Session, Option<u32>) -> bool, accept: bool) -> Result<(), CmdError> {
+    let Some(p) = s.doc.para(st, path) else { return Ok(()) };
+    let ranges: Vec<(usize, usize, bool, bool)> =
+        p.run_ranges().map(|(r, c)| (r.start, r.end, named(s, c.ins), named(s, c.del))).filter(|(_, _, ins, del)| *ins || *del).collect();
+    let (mark_ins, mark_del) = (named(s, p.mark.ins), named(s, p.mark.del));
+    let para = s.doc.para_mut(st, path)?;
+    for (a, b, ins, del) in ranges.into_iter().rev() {
+        if (del && accept) || (ins && !accept) {
+            para.delete(a, b)?;
+        } else {
+            para.format(a, b, &|c| {
+                if ins {
+                    c.ins = None;
+                }
+                if del {
+                    c.del = None;
+                }
+            })?;
+        }
+    }
+    if !mark_ins && !mark_del {
+        return Ok(());
+    }
+    // A moved paragraph mark that goes away joins the next paragraph to this one.
+    if ((mark_del && accept) || (mark_ins && !accept)) && super::join_next_para(s, st, path)? {
+        return Ok(());
+    }
+    let para = s.doc.para_mut(st, path)?;
+    if mark_ins {
+        para.mark.ins = None;
+    }
+    if mark_del {
+        para.mark.del = None;
+    }
+    para.touch();
     Ok(())
 }
 
