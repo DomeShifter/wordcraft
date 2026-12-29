@@ -1,3 +1,5 @@
+use crate::cmd::page::apply::refuse_other;
+
 use super::{Align, CmdError, CmdResult, LineSpacing, NumRef, ParaProps, Pos, Session, Value, json, p, sel_result};
 
 /// Resolved paragraph props of the selection: those of the paragraph the caret is in, or of the
@@ -112,6 +114,7 @@ pub(super) fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
 /// every selected paragraph, then `onPage`'s alignment and indents as seen on the page, each
 /// paragraph's own direction (once `props` is applied) saying which edge is its start.
 pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
+    refuse_other(s, v)?;
     let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
     let page = v.get("onPage").cloned().unwrap_or(Value::Null);
     let align = match p::str(&page, "align") {
@@ -128,7 +131,8 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
     let story = s.sel.focus.story;
     for path in crate::cmd::selected_paths(s) {
         let Some(para) = s.doc.para(story, &path) else { continue };
-        let rtl = s.doc.styles.resolve_para(&para.props.clone().overlaid(&props)).bidi;
+        let was = s.doc.styles.resolve_para(&para.props.clone().overlaid(&props));
+        let rtl = was.bidi;
         let anchor_lock = props
             .frame
             .as_ref()
@@ -148,6 +152,19 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
         }
         if let Some(x) = end {
             para.props.indent_right = Some(x);
+        }
+        // A number wins over an indent in characters and over automatic spacing, unless those come with it.
+        let new = |points: Option<f32>, other: bool| points.is_some() && !other;
+        para.props.cancel_char_indents(
+            start.is_some() || new(props.indent_left, props.indent_left_chars.is_some()),
+            end.is_some() || new(props.indent_right, props.indent_right_chars.is_some()),
+            new(props.indent_first, props.indent_first_chars.is_some()),
+        );
+        if was.before_auto && new(props.space_before, props.space_before_auto.is_some()) {
+            para.props.space_before_auto = Some(false);
+        }
+        if was.after_auto && new(props.space_after, props.space_after_auto.is_some()) {
+            para.props.space_after_auto = Some(false);
         }
         para.touch();
     }
