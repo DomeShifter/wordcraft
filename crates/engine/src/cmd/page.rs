@@ -11,6 +11,7 @@ use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 pub mod apply;
+pub mod columns;
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut specs = vec![
