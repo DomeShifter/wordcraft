@@ -70,8 +70,9 @@ fn the_formatting_shown_is_that_of_the_page() {
     s.run("para.bullets", &json!({})).unwrap();
     s.run("insert.table", &json!({"rows": 2, "cols": 2})).unwrap();
     let mut doc = s.doc.clone();
-    doc.styles.default_para.space_after = Some(8.0);
-    doc.styles.default_para.line_spacing = Some(LineSpacing::Multiple(1.5));
+    let base = &mut std::sync::Arc::make_mut(&mut doc.styles).default_para;
+    base.space_after = Some(8.0);
+    base.line_spacing = Some(LineSpacing::Multiple(1.5));
     let mut s = Session::new(doc);
     let paths = s.doc.para_paths(StoryRef::Body);
     assert!(paths.iter().any(|p| p.0.len() == 4) && paths.len() > 5, "{paths:?}");
