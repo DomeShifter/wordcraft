@@ -128,11 +128,11 @@ pub(super) fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) ->
 
 /// Before a table deletion removes the text `spans`: refuse when that deletes a content control
 /// locked against deletion or edits content locked against editing (#1329). With Track Changes
-/// on, text not yet deleted is marked deleted instead and the structure stays (like Word deleting
-/// a table with tracking on; the model has no tracked row or column deletion), returning the
-/// result. With no text at all (an empty table, or one whose deletion was accepted) there is
-/// nothing for Reject All to restore and the structure goes as without tracking; with only text
-/// already marked deleted, nothing changes (removing it would lose what Reject All restores).
+/// on, text not yet deleted is marked deleted instead and the structure stays (columns and cells
+/// have no mark of their own; rows do, see `suggested::delete_rows`), returning the result. With no
+/// text at all (empty cells, or ones whose deletion was accepted) there is nothing for Reject All
+/// to restore and the structure goes as without tracking; with only text already marked deleted,
+/// nothing changes (removing it would lose what Reject All restores).
 pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Option<Value>, CmdError> {
     for (a, b) in spans {
         crate::cmd::controls::check_delete(s, a, b)?;
@@ -142,9 +142,7 @@ pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Opti
     }
     if !spans.iter().any(|(a, b)| has_text(s, a, b, true)) {
         if spans.iter().any(|(a, b)| has_text(s, a, b, false)) {
-            let msg = "The table's text is already marked deleted; accept or reject the change first.";
-            s.status = msg.to_string();
-            return Err(CmdError::Failed(msg.to_string()));
+            return Err(already_deleted(s));
         }
         return Ok(None);
     }
@@ -156,6 +154,13 @@ pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Opti
         s.sel = Selection::caret(s.doc.clamp(a));
     }
     sel_result(s).map(Some)
+}
+
+/// The refusal of a deletion with nothing left to mark.
+pub(super) fn already_deleted(s: &mut Session) -> CmdError {
+    let msg = "The table's text is already marked deleted; accept or reject the change first.";
+    s.status = msg.to_string();
+    CmdError::Failed(msg.to_string())
 }
 
 /// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.

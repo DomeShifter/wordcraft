@@ -15,6 +15,7 @@ mod convert;
 mod layout;
 mod select;
 mod structure;
+mod suggested;
 
 pub(super) use cells::grid_cols;
 pub use cells::selected_cells;
@@ -33,6 +34,7 @@ pub use structure::split_targets;
 pub(super) use structure::{col, row};
 use structure::{del_col, del_row, del_table, merge, split, split_table};
 pub(super) use structure::{delete_table_at, selected_table};
+pub(super) use suggested::insert_rows;
 
 fn in_table(s: &Session) -> Option<&'static str> {
     if s.sel.focus.path.cell().is_some() { None } else { Some("the cursor isn't in a table") }

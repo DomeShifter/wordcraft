@@ -242,6 +242,7 @@ fn cut(s: &mut Session, _: &Value) -> CmdResult {
         && let Some(tp) = &whole
     {
         super::table::delete_table_at(s, tp)?;
+        super::review::keep_cut_comments(s)?;
         super::controls::restore_placeholder(s)?;
         return Ok(r);
     }

@@ -4,7 +4,8 @@
 //! A suggestion is every touching added or removed run (and tracked paragraph mark) by one
 //! author, whatever the time between the edits. Comment anchors inside it don't end it. Another
 //! author's run, untouched text, a formatting-only change or one end of a move does. In a table it
-//! goes on into the next cell when the end of the cell is suggested too, so a pasted table is one.
+//! goes on into the next cell when the end of the cell is suggested too, so a pasted table is one; but
+//! not between a row that is suggested itself and one that isn't.
 //! Text one person added and another removed belongs to the remover's suggestion. Settling a suggestion
 //! clears only its added/removed marks: anyone's pending formatting change stays pending, and
 //! rejecting a removal of someone else's pending text leaves that text as their pending addition.
@@ -28,8 +29,8 @@ pub struct Piece {
 }
 
 /// One suggestion: where it starts and ends, whose it is, its newest revision date, the text it
-/// removes (`old`) and adds (`new`), shortened to [`super::DELETION_TEXT_CHARS`], and its pieces in
-/// document order.
+/// removes (`old`) and adds (`new`), shortened to [`super::DELETION_TEXT_CHARS`], how many table rows
+/// its author deletes and adds with it, and its pieces in document order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
     pub start: Pos,
@@ -38,13 +39,15 @@ pub struct Suggestion {
     pub date: String,
     pub old: String,
     pub new: String,
+    pub rows_deleted: usize,
+    pub rows_added: usize,
     pub pieces: Vec<Piece>,
 }
 
 impl Suggestion {
     /// `replace`, `insert` or `delete`.
     pub fn kind(&self) -> &'static str {
-        match (self.old.is_empty(), self.new.is_empty()) {
+        match (self.old.is_empty() && self.rows_deleted == 0, self.new.is_empty() && self.rows_added == 0) {
             (false, false) => "replace",
             (true, _) => "insert",
             (false, true) => "delete",
@@ -93,10 +96,10 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
             let author = rev(del.or(ins)).map(|r| r.author.clone()).unwrap_or_default();
             // On into the next cell of a table, or from the paragraph before it into a new table.
             let next_cell = open.is_some()
-                && out
-                    .last()
-                    .and_then(|g| g.pieces.last())
-                    .is_some_and(|pc| same_table(&pc.path, &path) || (para.mark.ins.is_some() && before_table(&pc.path, &path)));
+                && out.last().and_then(|g| g.pieces.last()).is_some_and(|pc| {
+                    (same_table(&pc.path, &path) && super::rows::may_join(doc, story, &author, &pc.path, &path))
+                        || (para.mark.ins.is_some() && before_table(&pc.path, &path))
+                });
             let joins = (open.as_ref() == Some(&a) || next_cell) && out.last().is_some_and(|g| g.author == author);
             if !joins {
                 out.push(Suggestion {
@@ -106,6 +109,8 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
                     date: String::new(),
                     old: String::new(),
                     new: String::new(),
+                    rows_deleted: 0,
+                    rows_added: 0,
                     pieces: Vec::new(),
                 });
             }
@@ -124,6 +129,16 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
             push_text(if del.is_some() { &mut g.old } else { &mut g.new }, text);
             g.pieces.push(Piece { path: path.clone(), from, to, mark: is_mark, ins, del });
             open = Some(b);
+        }
+    }
+    for g in &mut out {
+        (g.rows_deleted, g.rows_added) = super::rows::count(doc, story, &g.author, &g.pieces);
+        // A whole row isn't shown with the end of its last cell.
+        if g.rows_deleted + g.rows_added > 0 && g.pieces.last().is_some_and(|pc| pc.mark && pc.path.0.len() > 1) {
+            end_cell(&mut g.old);
+            end_cell(&mut g.new);
+            g.old.truncate(g.old.trim_end().len());
+            g.new.truncate(g.new.trim_end().len());
         }
     }
     out
@@ -320,6 +335,7 @@ pub(super) fn list_suggestions(s: &mut Session, _: &Value) -> CmdResult {
                 json!({
                     "kind": g.kind(), "start": pos_json(&g.start), "end": pos_json(&g.end),
                     "author": g.author, "date": g.date, "old": g.old, "new": g.new,
+                    "rowsDeleted": g.rows_deleted, "rowsAdded": g.rows_added,
                 })
             })
             .collect(),
