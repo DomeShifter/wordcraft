@@ -801,7 +801,7 @@ fn glyph_id_above_u16_exports() {
     let mut wide = 0;
     for item in lay.pages.iter_mut().flat_map(|p| p.items.iter_mut()) {
         if let Placed::Lines { para, .. } = item
-            && let Some(g) = Arc::make_mut(para).glyphs.first_mut()
+            && let Some(g) = Arc::make_mut(&mut Arc::make_mut(para).glyphs).first_mut()
         {
             g.gid = 70_000;
             wide += 1;

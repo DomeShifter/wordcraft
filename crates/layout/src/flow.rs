@@ -255,9 +255,11 @@ impl<'a> Flow<'a> {
     }
 
     /// Lay the paragraph out again around the wrap areas `rel`, with its fields on their pages.
-    fn relay(&mut self, ctx: &mut Ctx, rel: &[para::Exclusion]) -> Arc<ParaLayout> {
+    /// `kept`: the line up to which its lines stay as they are.
+    fn relay(&mut self, ctx: &mut Ctx, rel: &[para::Exclusion], kept: Option<usize>) -> Arc<ParaLayout> {
+        let kept = kept.map(|l| (&*self.pl, l));
         let (p, widths, eq_start, label) = (self.p, (self.laid_width, self.width_map.as_slice()), self.eq_start, &self.label);
-        with_page_map(ctx, &mut self.page_map, |ctx| again(ctx, eq_start, |ctx| ctx.para_across(p, widths, None, rel, label.clone())))
+        with_page_map(ctx, &mut self.page_map, |ctx| again(ctx, eq_start, |ctx| ctx.para_across(p, widths, None, rel, label.clone(), kept)))
     }
 
     /// The space before the paragraph, after the one between it and the previous paragraph is
@@ -380,7 +382,7 @@ impl<'a> Flow<'a> {
         }
         ctx.fields.page = self.laid_page;
         let rel = self.rel.clone();
-        let relaid = self.relay(ctx, &rel);
+        let relaid = self.relay(ctx, &rel, Some(l));
         if relaid.lines.get(l).is_some_and(|l| l.start == resume) {
             self.pl = relaid;
         } else {
@@ -438,7 +440,7 @@ impl<'a> Flow<'a> {
         ctx.fields.page = self.laid_page;
         #[cfg(test)]
         WRAP_RELAYS.with(|c| c.set(c.get() + 1));
-        let relaid = self.relay(ctx, &here);
+        let relaid = self.relay(ctx, &here, None);
         // Only if the rest still starts at the same line, at the same height (an outline
         // reaching above it could move the lines before down, and the column's areas with them).
         if let Some(k) = relaid.lines.iter().position(|l| l.start == resume)
@@ -464,7 +466,7 @@ impl<'a> Flow<'a> {
         self.page_map.push((resume, pb.number));
         ctx.fields.page = self.laid_page;
         let rel = self.rel.clone();
-        let relaid = self.relay(ctx, &rel);
+        let relaid = self.relay(ctx, &rel, None);
         match relaid.lines.iter().position(|l| l.start == resume) {
             Some(k) => (self.pl, self.l0) = (relaid, k),
             None => {

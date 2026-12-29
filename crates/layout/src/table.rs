@@ -158,7 +158,7 @@ fn measure_para(p: &wordcraft_doc::Paragraph, env: &crate::para::ParaEnv) -> (f3
     let rp = &pl.rp;
     let indents = rp.indent_left.max(0.0) + rp.indent_right.max(0.0) + rp.indent_first.max(0.0);
     let (mut word, mut min) = (0.0f32, 0.0f32);
-    for c in &pl.clusters {
+    for c in pl.clusters.iter() {
         match c.kind {
             ClKind::Text | ClKind::Object(_) => word += c.adv.max(0.0),
             ClKind::Marker => {}
@@ -1479,7 +1479,7 @@ fn para_content(pl: &ParaLayout) -> (f32, f32) {
     let indents = pl.rp.indent_left.max(0.0) + pl.rp.indent_right.max(0.0) + pl.rp.indent_first.max(0.0);
     let (mut word, mut line, mut spaces) = (0.0f32, 0.0f32, 0.0f32);
     let (mut lo, mut hi) = (0.0f32, 0.0f32);
-    for c in &pl.clusters {
+    for c in pl.clusters.iter() {
         let adv = if c.adv.is_finite() { c.adv.clamp(0.0, UNBOUNDED) } else { 0.0 };
         match c.kind {
             ClKind::Space => {

@@ -36,7 +36,7 @@ fn gaps(d: &Document) -> Vec<f32> {
             continue;
         }
         assert_eq!(on.clusters.len(), off.clusters.len());
-        return on.clusters.iter().zip(&off.clusters).map(|(a, b)| ((a.adv - b.adv) * 100.0).round() / 100.0).collect();
+        return on.clusters.iter().zip(off.clusters.iter()).map(|(a, b)| ((a.adv - b.adv) * 100.0).round() / 100.0).collect();
     }
     panic!("the layouts with and without the automatic space draw with other faces");
 }

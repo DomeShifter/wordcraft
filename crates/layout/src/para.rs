@@ -47,7 +47,7 @@ pub use external::{
 pub use grid::{Exclusion, Grid, is_east_asian};
 #[cfg(test)]
 use lines::break_lines;
-pub(crate) use lines::takes_room;
+pub(crate) use lines::{rebreak, takes_room};
 pub use model::{CellText, ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
 pub use paragraph::layout_para;
 #[cfg(test)]
@@ -62,13 +62,16 @@ pub struct ParaLayout {
     /// it was drawn in instead: a substitute or a fallback face covering its characters.
     pub substituted: Vec<(String, FaceRef)>,
     pub styles: Vec<StyleRun>,
-    pub glyphs: Vec<Glyph>,
-    pub clusters: Vec<Cluster>,
+    /// Shared, as `clusters` is, with the layouts that only break its later lines anew ([`rebreak`]).
+    pub glyphs: Arc<Vec<Glyph>>,
+    pub clusters: Arc<Vec<Cluster>>,
     pub lines: Vec<Line>,
     pub label: Option<Label>,
     /// Sum of line heights (without space before/after).
     pub height: f32,
     pub text_len: usize,
+    /// The paragraph mark's style.
+    mark_style: u32,
     /// Drawing segments that start inside a whole-paragraph grapheme/complex-script cluster.
     /// Font or run formatting can split the drawing, but cannot introduce an edit/wrap stop.
     joined_cluster_starts: Vec<usize>,
@@ -116,6 +119,17 @@ pub struct ParaLayout {
 }
 
 impl ParaLayout {
+    /// About how many bytes it holds, leaving out what it shares with another layout.
+    pub(crate) fn bytes(&self) -> usize {
+        fn of<T>(v: &Vec<T>) -> usize {
+            v.capacity() * std::mem::size_of::<T>()
+        }
+        let shaped = if Arc::strong_count(&self.clusters) > 1 { 0 } else { of(&self.clusters) + of(&self.glyphs) };
+        let lines: usize = self.lines.iter().map(|l| of(&l.xs) + of(&l.leaders) + of(&l.vis)).sum();
+        let rest = of(&self.styles) + of(&self.bidi_levels) + of(&self.hyph_after) + of(&self.auto_space) + of(&self.joined_cluster_starts);
+        std::mem::size_of::<Self>() + shaped + of(&self.lines) + lines + rest
+    }
+
     /// The room a horizontal rule at cluster `k` is placed in, from its left edge to the end of
     /// what the line has left. A first-line indent moves that end along (Word, measured with
     /// 50 % and fixed-width rules beside floats on either side and with first-line and hanging
@@ -382,8 +396,8 @@ mod label_spacing_tests {
         for (i, st) in pl.styles.iter_mut().enumerate() {
             (st.ascent, st.descent) = if i == label_style as usize { label_metrics } else { text_metrics };
         }
-        let mark_style = pl.clusters[0].style;
-        break_lines(&mut pl, &env, mark_style, Some(&level));
+        pl.mark_style = pl.clusters[0].style;
+        break_lines(&mut pl, &env, Some(&level));
         pl.lines
     }
 

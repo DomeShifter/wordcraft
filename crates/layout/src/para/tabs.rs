@@ -1,5 +1,5 @@
 use super::model::Cluster;
-use super::{PTabAlign, PTabBase, ParaLayout, TabAlign, TabLeader, TabStop};
+use super::{Arc, PTabAlign, PTabBase, ParaLayout, TabAlign, TabLeader, TabStop};
 
 /// Next tab stop after `x` (column coordinates): explicit stops, the hanging-indent implicit stop,
 /// then default stops, every `default_tab` from `origin` (the margin, 0, or for an ODF document
@@ -58,7 +58,7 @@ pub(super) fn resolve_tab(pl: &mut ParaLayout, pending: &mut Option<(usize, TabS
     let old = pl.clusters.get(tj).map(|c| c.adv).unwrap_or(0.0);
     let delta = want - old;
     if delta.abs() > 0.001 {
-        if let Some(c) = pl.clusters.get_mut(tj) {
+        if let Some(c) = Arc::make_mut(&mut pl.clusters).get_mut(tj) {
             c.adv = want;
         }
         for v in xs.iter_mut().skip(tj + 1 - c0) {
