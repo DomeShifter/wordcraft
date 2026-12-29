@@ -132,7 +132,7 @@ fn a_break_inside_the_paragraph_takes_the_new_column_s_width() {
 fn indents_and_tab_stops_keep_their_place_in_the_new_column() {
     let mut p = para(&words(90).replace("the next", "the\tnext").replace("into", "\tinto"));
     (p.props.indent_left, p.props.indent_right, p.props.indent_first) = (Some(14.0), Some(9.0), Some(10.0));
-    p.props.tabs = Some(vec![wordcraft_doc::props::TabStop { pos: 60.0, ..Default::default() }]);
+    p.props.tabs = Some(vec![wordcraft_doc::props::TabStop { pos: 60.0, align: Default::default(), leader: Default::default() }]);
     for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
         let got = assert_broken_for_their_columns("tabs", &p, &widths, 150.0);
         for piece in &got {
@@ -284,7 +284,7 @@ fn the_caret_and_a_click_agree_after_the_change_of_width() {
 #[test]
 fn borders_and_shading_are_as_wide_as_each_column() {
     let mut p = para(&words(150));
-    p.props.shading = Some(Rgb { r: 200, g: 220, b: 240 }.into());
+    p.props.shading = Some(Rgb(200, 220, 240));
     let widths = [NARROW, WIDE];
     let l = lay(&doc(p, &widths, 150.0));
     let fills: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Placed::Fill { rect, .. } = i { Some(rect.w) } else { None }).collect();
