@@ -126,12 +126,12 @@ impl Patch {
     }
 }
 
-fn same(a: f32, b: f32) -> bool {
+pub(super) fn same(a: f32, b: f32) -> bool {
     (a - b).abs() <= SAME
 }
 
 /// How long the section's lines are over all its columns; turned text runs down the page.
-fn line_length(x: &SectionProps) -> f32 {
+pub fn line_length(x: &SectionProps) -> f32 {
     if x.text_direction.is_turned() { x.text_height() } else { x.text_width() }
 }
 
@@ -311,7 +311,7 @@ pub fn section_pages(s: &mut Session) -> Vec<Option<(usize, usize)>> {
     out
 }
 
-fn top_block(p: &Pos) -> usize {
+pub(super) fn top_block(p: &Pos) -> usize {
     p.path.0.first().copied().unwrap_or(0) as usize
 }
 
@@ -399,12 +399,18 @@ struct Params {
     patch: Patch,
 }
 
-fn run(s: &mut Session, v: &Value) -> CmdResult {
-    let q: Params = serde_json::from_value(v.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+/// Refuses when `document` or `revision` is given and isn't this one.
+pub(super) fn refuse_other(s: &Session, v: &Value) -> Result<(), CmdError> {
     let other = |key: &str, now: u64| p::u64(v, key).is_some_and(|x| x != now);
     if other("document", s.document_id()) || other("revision", s.rev()) {
         return Err(CmdError::Failed(STALE.into()));
     }
+    Ok(())
+}
+
+fn run(s: &mut Session, v: &Value) -> CmdResult {
+    let q: Params = serde_json::from_value(v.clone()).map_err(|e| CmdError::Params(e.to_string()))?;
+    refuse_other(s, v)?;
     let changed = apply(s, q.target, &q.patch)?;
     Ok(json!({"changed": changed, "sections": s.doc.sections().len()}))
 }

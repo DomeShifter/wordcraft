@@ -22,12 +22,12 @@ use crate::Session;
 
 /// Commands whose formatting edits aren't the author's own changes: accepting or rejecting
 /// changes, comparing documents, undo and redo, and opening or replacing the document. Page
-/// setup and margins aren't suggestions either (StarDocs 0073): only some sections could carry
+/// setup, margins and columns aren't suggestions either (StarDocs 0073): only some sections could carry
 /// one, so rejecting all changes gave back some pages and not others.
 fn records(id: &str) -> bool {
     !(id.starts_with("review.accept")
         || id.starts_with("review.reject")
-        || matches!(id, "review.compare" | "review.combine" | "edit.undo" | "edit.redo" | "layout.applyPage" | "layout.margins")
+        || matches!(id, "review.compare" | "review.combine" | "edit.undo" | "edit.redo" | "layout.applyPage" | "layout.margins" | "layout.columns")
         || id.starts_with("file."))
 }
 
