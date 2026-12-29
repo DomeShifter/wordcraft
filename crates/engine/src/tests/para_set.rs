@@ -33,7 +33,7 @@ fn an_indent_that_is_set_wins_over_one_in_characters() {
     assert_eq!(props(&s).indent_right_chars, Some(1.0), "the one that was not set stays");
     // On a paragraph from right to left the left edge is its end.
     let mut s = with(ParaProps { bidi: Some(true), ..chars() });
-    s.run("para.set", &json!({"onPage": {"left": 30}})).unwrap();
+    s.run("para.set", &json!({"props": {}, "onPage": {"left": 30}})).unwrap();
     assert_eq!((props(&s).indent_right, props(&s).indent_right_chars, props(&s).indent_left_chars), (Some(30.0), Some(0.0), Some(2.0)));
     // Who gives both means both.
     s.run("para.set", &json!({"props": {"indentLeft": 10, "indentLeftChars": 4}})).unwrap();
