@@ -17,6 +17,12 @@ pub fn cur(s: &Session) -> wordcraft_doc::resolve::ResolvedPara {
     s.doc.styles.resolve_para(&props)
 }
 
+/// The selected paragraphs' formatting as it stands on the page, for the Paragraph window.
+pub fn selected_on_page(s: &Session) -> Vec<wordcraft_doc::resolve::ResolvedPara> {
+    let story = s.sel.focus.story;
+    crate::cmd::selected_paths(s).iter().filter_map(|path| wordcraft_layout::para_on_page(&s.doc, story, path)).collect()
+}
+
 pub fn fmt(s: &mut Session, f: &dyn Fn(&mut ParaProps)) -> CmdResult {
     let story = s.sel.focus.story;
     for path in crate::cmd::selected_paths(s) {

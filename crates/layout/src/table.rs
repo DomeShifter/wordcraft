@@ -1359,6 +1359,29 @@ fn region_text(st: &TableStyleProps, region: Region) -> CellText {
     CellText { para, chr }
 }
 
+/// The formatting of the paragraph at `path` as it stands on the page: with its indents in characters as
+/// points, those of its list level, and what the style of the table it is in gives it.
+pub fn para_on_page(doc: &wordcraft_doc::Document, story: StoryRef, path: &wordcraft_doc::Path) -> Option<wordcraft_doc::resolve::ResolvedPara> {
+    let p = doc.para(story, path)?;
+    let table = cell_text_at(doc, story, path);
+    let number = p.props.numbering.or_else(|| doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
+    let level = number.and_then(|n| doc.numbering.level(n.num, n.level));
+    Some(crate::para::props_on_page(doc, p, table.as_ref(), level))
+}
+
+/// What the table's style gives the text of the cell that `path` is in.
+fn cell_text_at(doc: &wordcraft_doc::Document, story: StoryRef, path: &wordcraft_doc::Path) -> Option<CellText> {
+    let (cell, up) = path.parent().split_last()?;
+    let (row, at) = up.split_last()?;
+    let t = doc.table(story, &wordcraft_doc::Path(at.to_vec()))?;
+    let style = doc.styles.table_style(t.props.style.as_deref()?)?;
+    let (row, cell) = (*row as usize, *cell as usize);
+    let cells = &t.rows.get(row)?.cells;
+    let g = t.rows.get(row)?.first_grid() + cells.iter().take(cell).map(|c| c.span()).sum::<usize>();
+    let ncols = grid_cols(t).clamp(1, wordcraft_doc::table::MAX_COLS);
+    Some(region_text(&style, region_of(t, Some(&style), row, g, cells.get(cell)?.span(), ncols)))
+}
+
 /// Each column's narrowest and widest content, cell margins included: its longest word and its
 /// longest line. A cell spanning columns shares what they lack between them; nested tables count
 /// with their own. `None` when every cell is empty.

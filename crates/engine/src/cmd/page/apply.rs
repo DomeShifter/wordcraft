@@ -400,7 +400,7 @@ struct Params {
 }
 
 /// Refuses when `document` or `revision` is given and isn't this one.
-pub(super) fn refuse_other(s: &Session, v: &Value) -> Result<(), CmdError> {
+pub(crate) fn refuse_other(s: &Session, v: &Value) -> Result<(), CmdError> {
     let other = |key: &str, now: u64| p::u64(v, key).is_some_and(|x| x != now);
     if other("document", s.document_id()) || other("revision", s.rev()) {
         return Err(CmdError::Failed(STALE.into()));

@@ -50,6 +50,7 @@ use lines::break_lines;
 pub(crate) use lines::takes_room;
 pub use model::{CellText, ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl};
 pub use paragraph::layout_para;
+pub(crate) use paragraph::props_on_page;
 #[cfg(test)]
 pub(crate) use paragraph::word_widths;
 pub use proof::{MAX_CHECKED, ProofRun, asks_outside, ignore_grammar_at, is_list_item, outside_grammar_checks, paragraph_issues, proof_runs, proof_text};
