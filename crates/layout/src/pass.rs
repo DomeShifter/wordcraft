@@ -708,6 +708,18 @@ const BALANCE_MAX_PAGES: usize = 16;
 /// Passes of the binary search on the column height (enough for well under a point).
 const BALANCE_PASSES: usize = 12;
 
+/// The part of one column's height its text needs at least when spread over all `cols` (offset,
+/// width): an equal part each, or, as text from a narrow column is shorter in a wide one, the
+/// narrowest column's part of the width.
+fn least_share(cols: &[(f32, f32)]) -> f32 {
+    let narrowest = cols.iter().fold(f32::INFINITY, |w, c| w.min(c.1));
+    let widest = cols.iter().fold(0.0_f32, |w, c| w.max(c.1));
+    if widest - narrowest <= 0.5 {
+        return 1.0 / cols.len().max(1) as f32;
+    }
+    narrowest / cols.iter().map(|c| c.1).sum::<f32>()
+}
+
 /// Balance the columns on the last page of a section followed by a continuous break, as Word
 /// does: lay blocks `first..end` out again from `snap` (taken before `first`) with the shortest
 /// columns that still hold that page's text — a binary search on the column height, where a
@@ -718,7 +730,7 @@ const BALANCE_PASSES: usize = 12;
 /// passes thrown away.
 fn balance_columns<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, blocks: (usize, usize), snap: &Snap<'a>, body_top: f32) -> usize {
     let page = pb.pages.len().saturating_sub(1);
-    let ncols = pb.cols.len().max(1) as f32;
+    let share = least_share(&pb.cols);
     let top = pb.top;
     let full = pb.uncapped_bottom() - top;
     let used = pb.content_bottom.min(pb.uncapped_bottom()) - top;
@@ -732,9 +744,9 @@ fn balance_columns<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, blocks: (usize, 
         return 0;
     }
     let pass = |ctx: &mut Ctx, pb: &mut PageBuilder<'a>, h: f32| balance_pass(ctx, pb, snap, blocks, (page, top, h), body_top);
-    // The text on the page fills `ncols` columns at least `used / ncols` high; the original layout
+    // The text on the page fills its columns at least `used * share` high; the original layout
     // (`full`) fits, and so, nearly always, do columns as high as its tallest one.
-    let mut lo = (used / ncols - 1.0).max(0.0);
+    let mut lo = (used * share - 1.0).max(0.0);
     let mut hi = full;
     let mut last = None;
     let discard = |ctx: &Ctx| ctx.boxes.total().saturating_sub(snap.boxes);

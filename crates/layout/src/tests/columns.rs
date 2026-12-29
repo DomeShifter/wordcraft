@@ -1,0 +1,394 @@
+//! Columns of different widths: a paragraph running from one into the next is broken for the
+//! width of each column it goes through.
+use super::rect_shape;
+use crate::*;
+use wordcraft_doc::para::{Anchor, COLUMN_BREAK, Float, PAGE_BREAK, Wrap};
+use wordcraft_doc::props::Rgb;
+use wordcraft_doc::section::{SectionProps, SectionStart};
+use wordcraft_doc::{Pos, para_block};
+
+const GAP: f32 = 20.0;
+const NARROW: f32 = 110.0;
+const WIDE: f32 = 260.0;
+
+fn lay(doc: &Document) -> DocLayout {
+    layout(doc, &mut LayoutCache::new(), &LayoutOptions::default())
+}
+
+/// `n` words of different lengths.
+fn words(n: usize) -> String {
+    let list = ["a", "column", "of", "text", "running", "into", "the", "next", "one", "wide", "or", "narrow"];
+    (0..n).map(|i| list[(i * 7 + i / 5) % list.len()]).collect::<Vec<_>>().join(" ")
+}
+
+/// A section with columns `widths` wide, `height` of text on a page.
+fn section(widths: &[f32], height: f32) -> SectionProps {
+    let mut s = SectionProps::default();
+    s.page_w = s.margin_left + s.margin_right + widths.iter().sum::<f32>() + GAP * (widths.len() - 1) as f32;
+    s.page_h = s.margin_top + s.margin_bottom + height;
+    s.columns.count = widths.len() as u32;
+    s.columns.space = GAP;
+    s.columns.widths = widths.iter().map(|w| (*w, GAP)).collect();
+    s
+}
+
+fn doc(p: Paragraph, widths: &[f32], height: f32) -> Document {
+    crate::test_fonts();
+    let mut d = Document::new();
+    d.last_section = section(widths, height);
+    d.body = vec![para_block(p)];
+    d
+}
+
+fn para(text: &str) -> Paragraph {
+    let mut p = Paragraph::with_text(text, Default::default());
+    p.props.space_after = Some(0.0);
+    p
+}
+
+/// The lines of a paragraph in one column.
+struct Piece {
+    page: usize,
+    col: usize,
+    x: f32,
+    lines: Vec<para::Line>,
+}
+
+/// The pieces of the body's paragraphs, in order, for columns `widths` wide.
+fn pieces(l: &DocLayout, widths: &[f32]) -> Vec<Piece> {
+    let left = SectionProps::default().margin_left;
+    let mut out = Vec::new();
+    for (page, pg) in l.pages.iter().enumerate() {
+        for it in &pg.items {
+            let Placed::Lines { story: StoryRef::Body, para, l0, l1, x, .. } = it else { continue };
+            let mut at = left;
+            let col = widths
+                .iter()
+                .position(|w| {
+                    let here = (*x - at).abs() < 0.5;
+                    at += w + GAP;
+                    here
+                })
+                .expect("in a column");
+            out.push(Piece { page, col, x: *x, lines: para.lines[*l0..*l1].to_vec() });
+        }
+    }
+    out
+}
+
+/// Each piece's lines are those the rest of the text gets in one column of that width, and
+/// together they are the whole text.
+fn assert_broken_for_their_columns(what: &str, p: &Paragraph, widths: &[f32], height: f32) -> Vec<Piece> {
+    let got = pieces(&lay(&doc(p.clone(), widths, height)), widths);
+    let mut at = 0;
+    for (k, piece) in got.iter().enumerate() {
+        let start = piece.lines[0].start;
+        assert_eq!(start, at, "{what}: piece {k} goes on where the last one ended");
+        let mut rest = para(&p.text[start..]);
+        rest.props = p.props.clone();
+        if start > 0 {
+            rest.props.indent_first = Some(0.0);
+        }
+        let alone = pieces(&lay(&doc(rest, &[widths[piece.col]], 5000.0)), &[widths[piece.col]]);
+        let want: Vec<(usize, usize)> = alone.iter().flat_map(|a| &a.lines).map(|l| (l.start + start, l.stop + start)).collect();
+        let have: Vec<(usize, usize)> = piece.lines.iter().map(|l| (l.start, l.stop)).collect();
+        assert_eq!(have, want[..have.len()], "{what}: piece {k}, in column {} on page {}", piece.col, piece.page);
+        // And each letter stands where it does there.
+        for (l, a) in piece.lines.iter().zip(alone.iter().flat_map(|a| &a.lines)) {
+            let same = l.xs.len() == a.xs.len() && l.xs.iter().zip(&a.xs).all(|(x, y)| (x - y).abs() < 0.05);
+            assert!(same, "{what}: piece {k}: {:?}, not {:?}", l.xs, a.xs);
+        }
+        at = piece.lines.last().unwrap().stop;
+    }
+    assert_eq!(at, p.text.len(), "{what}: all of the text is shown");
+    got
+}
+
+#[test]
+fn a_paragraph_running_on_takes_each_column_s_width() {
+    for (what, widths) in [
+        ("narrow to wide", vec![NARROW, WIDE]),
+        ("wide to narrow", vec![WIDE, NARROW]),
+        ("three columns", vec![150.0, 90.0, 220.0]),
+        ("the last two alike", vec![90.0, 200.0, 200.0]),
+    ] {
+        // Enough for three pages: the last column's text goes on in the first of the next page.
+        let got = assert_broken_for_their_columns(what, &para(&words(420)), &widths, 150.0);
+        assert!(got.last().unwrap().page >= 2, "{what}: over three pages");
+        assert!(got.iter().any(|p| p.col == widths.len() - 1), "{what}: every column is used");
+    }
+}
+
+#[test]
+fn a_break_inside_the_paragraph_takes_the_new_column_s_width() {
+    for brk in [COLUMN_BREAK, PAGE_BREAK] {
+        // Narrow, wide and narrow again: each stretch overflows none of its columns.
+        for widths in [[NARROW, WIDE, 80.0], [WIDE, NARROW, WIDE]] {
+            let text = format!("{}{brk}{}{brk}{}", words(12), words(11), words(13));
+            assert_broken_for_their_columns(&format!("{brk:?} {widths:?}"), &para(&text), &widths, 300.0);
+        }
+        // A break, then the text runs on by itself.
+        let text = format!("{}{brk}{}", words(12), words(200));
+        assert_broken_for_their_columns(&format!("{brk:?}, then running on"), &para(&text), &[NARROW, WIDE], 150.0);
+    }
+}
+
+#[test]
+fn indents_and_tab_stops_keep_their_place_in_the_new_column() {
+    let mut p = para(&words(90).replace("the next", "the\tnext").replace("into", "\tinto"));
+    (p.props.indent_left, p.props.indent_right, p.props.indent_first) = (Some(14.0), Some(9.0), Some(10.0));
+    p.props.tabs = Some(vec![wordcraft_doc::props::TabStop { pos: 60.0, align: Default::default(), leader: Default::default() }]);
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        let got = assert_broken_for_their_columns("tabs", &p, &widths, 150.0);
+        for piece in &got {
+            for l in &piece.lines {
+                assert!((l.right - (widths[piece.col] - 9.0)).abs() < 0.01, "column {}: to its own right indent: {}", piece.col, l.right);
+            }
+        }
+    }
+}
+
+/// Lines a column takes and leaves over, by its own lines: never one line alone at the end of a
+/// column or at the start of the next (where the paragraph is long enough to avoid it).
+#[test]
+fn widow_and_orphan_control_counts_the_lines_as_they_are_in_the_next_column() {
+    let mut last_alone = 0;
+    for widths in [[NARROW, WIDE], [WIDE, NARROW], [70.0, 300.0]] {
+        for n in 20..130 {
+            let what = format!("{widths:?}, {n} words");
+            let mut p = para(&words(n));
+            let got = assert_broken_for_their_columns(&what, &p, &widths, 150.0);
+            if got.len() > 1 {
+                assert!(got[0].lines.len() >= 2, "{what}: a first line alone");
+                assert!(got.last().unwrap().lines.len() >= 2, "{what}: a last line alone");
+            }
+            // Without it columns are filled, and the last line may stand alone.
+            p.props.widow_control = Some(false);
+            let free = assert_broken_for_their_columns(&what, &p, &widths, 150.0);
+            last_alone += usize::from(free.len() > 1 && free.last().unwrap().lines.len() == 1);
+            // Up to the first piece it shortens.
+            for (a, b) in got.iter().zip(&free).take_while(|(a, b)| a.lines[0].start == b.lines[0].start) {
+                assert!(a.lines.len() <= b.lines.len(), "{what}: control only takes lines along");
+            }
+        }
+    }
+    assert!(last_alone > 5, "the lengths tried include last lines that would stand alone: {last_alone}");
+}
+
+#[test]
+fn justified_lines_end_at_their_own_column_s_edge() {
+    let mut p = para(&words(150));
+    p.props.align = Some(wordcraft_doc::props::Align::Justify);
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        let got = assert_broken_for_their_columns("justified", &p, &widths, 150.0);
+        for l in got.iter().flat_map(|piece| piece.lines.iter().map(|l| (piece.col, l))).filter(|(_, l)| l.end == para::LineEnd::Wrap) {
+            let (col, l) = l;
+            // The space the line was broken at hangs past the edge.
+            let ink = l.xs[l.xs.len() - 2];
+            assert!((ink - widths[col]).abs() < 0.6, "column {col}: the line ends at {ink}, not {}", widths[col]);
+        }
+    }
+}
+
+#[test]
+fn right_to_left_text_starts_at_its_own_column_s_right_edge() {
+    // `xs` are the letters' left sides: the first one's right side is a letter further.
+    let letter = 12.0;
+    for text in [words(150), "עמודה של טקסט הממשיכה אל הבאה ".repeat(25).trim_end().to_string()] {
+        let mut p = para(&text);
+        p.props.bidi = Some(true);
+        p.props.indent_left = Some(12.0);
+        for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+            let got = assert_broken_for_their_columns("right to left", &p, &widths, 150.0);
+            assert!(got.len() > 1);
+            for piece in &got {
+                for l in &piece.lines {
+                    let (left, right) = (l.xs.iter().copied().fold(f32::MAX, f32::min), l.xs.iter().copied().fold(f32::MIN, f32::max));
+                    let edge = widths[piece.col] - 12.0;
+                    assert!(right < edge + 0.6 && right > edge - letter, "column {}: starts at {right}", piece.col);
+                    assert!(left > -6.0, "column {}: stays inside: {left}", piece.col);
+                }
+            }
+        }
+    }
+}
+
+/// A picture beside the text in the second column: the lines there go around it, those below it
+/// have the column's whole width.
+#[test]
+fn text_goes_around_a_picture_in_a_column_of_another_width() {
+    for (widths, bidi) in [([NARROW, WIDE], false), ([WIDE, 180.0], false), ([NARROW, WIDE], true)] {
+        let mut p = para(&words(170));
+        p.props.bidi = Some(bidi);
+        let mut d = doc(p, &widths, 150.0);
+        let left = d.last_section.margin_left + widths[0] + GAP;
+        let top = d.last_section.margin_top;
+        let f = Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Page, x: left, y: top, ..Default::default() };
+        d.insert_object(&Pos::body(0, 0), rect_shape(80.0, 60.0, f), &Default::default()).unwrap();
+        let l = lay(&d);
+        let got = pieces(&l, &widths);
+        let second = got.iter().find(|p| p.page == 0 && p.col == 1).unwrap();
+        let first_top = second.lines[0].top;
+        let (mut beside, mut below) = (0, 0);
+        for l in &second.lines {
+            assert!((l.right - widths[1]).abs() < 0.01 || bidi, "to the column's edge: {}", l.right);
+            if l.top - first_top < 59.0 {
+                beside += 1;
+                assert!(l.xs.iter().all(|x| *x >= 79.5), "{widths:?} {bidi}: under the picture: {:?}", l.xs);
+            } else {
+                below += 1;
+                assert!(l.left.min(l.right) < 1.0, "{widths:?} {bidi}: below it from the column's edge: {}", l.left);
+            }
+        }
+        assert!(beside >= 3 && below >= 3, "{beside} beside, {below} below");
+        let shown: usize = got.iter().flat_map(|p| &p.lines).map(|l| l.stop - l.start).sum();
+        assert_eq!(shown, d.para(StoryRef::Body, &Path::top(0)).unwrap().len(), "all of the text");
+    }
+}
+
+/// An inline picture in the text goes over with its line, and the lines after it still fit.
+#[test]
+fn an_inline_picture_goes_along() {
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        let mut d = doc(para(&words(170)), &widths, 150.0);
+        for at in [60, 260, 420] {
+            let f = Float { wrap: Wrap::Inline, ..Default::default() };
+            d.insert_object(&Pos::body(0, at), rect_shape(50.0, 30.0, f), &Default::default()).unwrap();
+        }
+        let got = pieces(&lay(&d), &widths);
+        let mut at = 0;
+        for piece in &got {
+            for l in &piece.lines {
+                assert_eq!(l.start, at);
+                at = l.stop;
+                assert!((l.right - widths[piece.col]).abs() < 0.01, "column {}: {}", piece.col, l.right);
+                assert!(l.xs[l.xs.len() - 2] <= widths[piece.col] + 0.5, "column {}: past its edge", piece.col);
+            }
+        }
+        assert_eq!(at, d.para(StoryRef::Body, &Path::top(0)).unwrap().len());
+    }
+}
+
+#[test]
+fn the_caret_and_a_click_agree_after_the_change_of_width() {
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        for bidi in [false, true] {
+            let mut p = para(&words(150));
+            p.props.bidi = Some(bidi);
+            let len = p.text.len();
+            let l = lay(&doc(p, &widths, 150.0));
+            let got = pieces(&l, &widths);
+            for off in 0..=len {
+                let c = l.caret(&Pos::body(0, off)).unwrap();
+                let piece = got.iter().rev().find(|p| p.lines[0].start <= off).unwrap();
+                assert_eq!(c.page, piece.page, "offset {off}");
+                assert!(c.x >= piece.x - 6.0 && c.x <= piece.x + widths[piece.col] + 6.0, "offset {off}: the caret is in column {}", piece.col);
+                let hit = l.hit(c.page, c.x, c.top + c.height / 2.0, StoryRef::Body).unwrap();
+                assert_eq!(hit.off, off, "{widths:?}, right to left {bidi}: a click on the caret");
+            }
+        }
+    }
+}
+
+#[test]
+fn borders_and_shading_are_as_wide_as_each_column() {
+    let mut p = para(&words(150));
+    p.props.shading = Some(Rgb(200, 220, 240));
+    let widths = [NARROW, WIDE];
+    let l = lay(&doc(p, &widths, 150.0));
+    let fills: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Placed::Fill { rect, .. } = i { Some(rect.w) } else { None }).collect();
+    assert_eq!(fills.len(), 2, "{fills:?}");
+    for (have, want) in fills.iter().zip(widths) {
+        assert!((have - want).abs() < 0.5, "{fills:?}");
+    }
+}
+
+/// The last page of a section of columns followed by more text on that page: its columns end level.
+#[test]
+fn balanced_columns_of_different_widths_end_level() {
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        let mut p = para(&words(150));
+        let mut s = section(&widths, 600.0);
+        let page = (s.page_w, s.page_h);
+        s.start = SectionStart::Continuous;
+        p.section = Some(Box::new(s));
+        let mut d = doc(p, &widths, 600.0);
+        d.last_section.columns = Default::default();
+        (d.last_section.page_w, d.last_section.page_h) = page;
+        d.last_section.start = SectionStart::Continuous;
+        d.body.push(para_block(para("After the columns")));
+        let l = lay(&d);
+        let height = |x0: f32| {
+            l.pages[0]
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    Placed::Lines { path, para, l0, l1, x, y, .. } if *path == Path::top(0) && (x - x0).abs() < 0.5 => item_bottom(*y, para, *l0, *l1),
+                    _ => None,
+                })
+                .reduce(f32::max)
+                .unwrap_or(0.0)
+        };
+        let left = d.last_section.margin_left;
+        let (a, b) = (height(left), height(left + widths[0] + GAP));
+        // One line of the wide column is more than two of the narrow one.
+        assert!(b > 0.0 && (a - b).abs() < 50.0, "{widths:?}: the columns end at {a} and {b}");
+    }
+}
+
+/// Columns of one width are laid out as before: every paragraph once, its lines shared by all of
+/// its columns.
+#[test]
+fn equal_columns_lay_each_paragraph_out_once() {
+    crate::test_fonts();
+    for widths in [vec![], vec![(180.0, GAP), (180.0, GAP)]] {
+        let mut d = Document::new();
+        d.last_section = section(&[180.0, 180.0], 150.0);
+        d.last_section.columns.widths = widths;
+        d.body = (0..6).map(|i| para_block(para(&words(120 + i)))).collect();
+        let mut c = LayoutCache::new();
+        let l = layout(&d, &mut c, &LayoutOptions::default());
+        assert!(l.pages.len() > 2);
+        assert_eq!(c.misses, 6, "each paragraph is laid out once");
+    }
+}
+
+/// What takes its whole line (a horizontal rule, a numbered equation) takes that of the column it
+/// is in, not that of the column the paragraph started in.
+#[test]
+fn a_rule_and_a_numbered_equation_are_as_wide_as_their_own_column() {
+    use wordcraft_doc::math::{Math, parse_linear};
+    let mut rule = rect_shape(0.0, 1.5, Default::default());
+    if let InlineObject::Shape { extra, .. } = &mut rule {
+        extra.hr = Some(wordcraft_doc::connector::HorizontalRule { pct: 100.0, align: Default::default(), standard: true });
+    }
+    let math = Math { nodes: parse_linear("a=b#"), ..Default::default() };
+    let equation = InlineObject::Equation { linear: "a=b#".into(), display: true, math };
+    for (what, object) in [("rule", rule), ("equation", equation)] {
+        for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+            let mut d = doc(para(&words(170)), &widths, 150.0);
+            let got = pieces(&lay(&d), &widths);
+            // One in each column of the first page; the later one first, so the other's place holds.
+            let at = [got[0].lines[2].start, got[1].lines[2].start];
+            for n in [at[1], at[0]] {
+                d.insert_object(&Pos::body(0, n), object.clone(), &Default::default()).unwrap();
+            }
+            let mut seen = Vec::new();
+            for it in &lay(&d).pages[0].items {
+                let Placed::Lines { story: StoryRef::Body, para, l0, l1, x, .. } = it else { continue };
+                let col = usize::from(*x > d.last_section.margin_left + 1.0);
+                for l in &para.lines[*l0..*l1] {
+                    for (c, xs) in (l.c0..l.c1).zip(l.xs.windows(2)) {
+                        if matches!(para.clusters[c].kind, para::ClKind::Object(_)) {
+                            seen.push((col, xs[1] - xs[0]));
+                        }
+                    }
+                }
+            }
+            assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1], "{what}, {widths:?}: one in each column");
+            for (col, w) in seen {
+                assert!((w - widths[col]).abs() < 0.5, "{what}, {widths:?}: {w} wide in column {col}");
+            }
+        }
+    }
+}

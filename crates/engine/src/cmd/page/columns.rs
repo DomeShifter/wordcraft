@@ -121,8 +121,12 @@ impl ColumnsPatch {
     }
 }
 
-/// `n` columns of the same width, as far apart as the first two were.
+/// `n` columns of the same width, as far apart as the first two were. The line between them goes
+/// with the others: it would turn up again, unasked for, with a later second column.
 fn equal(c: &mut Columns, n: u32) {
+    if n < 2 {
+        c.separator = false;
+    }
     c.space = space_of(c);
     c.widths.clear();
     c.count = n;

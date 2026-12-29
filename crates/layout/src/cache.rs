@@ -13,6 +13,8 @@ pub(crate) struct Key {
     pub(crate) page: Option<(u32, u32, u32, u32, u64, wordcraft_doc::section::NumFormat)>,
     /// The pages a split paragraph's fields are on after its first (`FieldCtx::page_from`).
     pub(crate) page_from: u64,
+    /// The columns of other widths it runs into (`ParaEnv::width_from`), 0 for none.
+    pub(crate) width_from: u64,
     pub(crate) table: u64,
     pub(crate) notes: u64,
     pub(crate) excl: u64,

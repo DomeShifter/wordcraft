@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::bidi::{even_row, reorder_line};
 use super::grid::{Exclusion, Grid};
 use super::justify::{HYPHENATION_ZONE, hyphen_glyph, shrink_line_spaces, space_room};
@@ -15,7 +17,9 @@ struct Breaker<'e> {
     level: Option<&'e Level>,
     rp: wordcraft_doc::resolve::ResolvedPara,
     mark_style: u32,
-    exclusions: &'e [Exclusion],
+    env: &'e ParaEnv<'e>,
+    /// The objects' areas, mirrored across the line's width when the paragraph runs right to left.
+    exclusions: Cow<'e, [Exclusion]>,
     n: usize,
     width: f32,
     base_right: f32,
@@ -51,6 +55,8 @@ struct Breaker<'e> {
     /// The label is drawn on line 0 or, after an opening page break, line 1. Apply that
     /// line's alignment once both lines are known, before mirroring right-to-left labels.
     label_shifts: [f32; 2],
+    /// The widths of the lines `label_shifts` is for.
+    label_widths: [f32; 2],
     /// The first cluster of the next line.
     i: usize,
     top: f32,
@@ -148,10 +154,7 @@ fn mirrored_exclusions(exclusions: &[Exclusion], width: f32) -> Vec<Exclusion> {
 /// Break a paragraph into lines, measure each line, apply the paragraph's alignment and place
 /// the list label. Fills `pl.lines`, `pl.height` and the label's position.
 pub(super) fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, level: Option<&Level>) {
-    let width = env.width.max(MIN_LINE_WIDTH);
-    let mirrored = pl.rp.bidi.then(|| mirrored_exclusions(env.exclusions, width));
-    let exclusions = mirrored.as_deref().unwrap_or(env.exclusions);
-    let mut bk = Breaker::new(pl, (env, exclusions), mark_style, level);
+    let mut bk = Breaker::new(pl, env, mark_style, level);
     loop {
         let mut sc = bk.begin_line(pl);
         sc.scan(&mut bk, pl);
@@ -168,7 +171,7 @@ pub(super) fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, l
 }
 
 impl<'e> Breaker<'e> {
-    fn new(pl: &ParaLayout, (env, exclusions): (&'e ParaEnv<'e>, &'e [Exclusion]), mark_style: u32, level: Option<&'e Level>) -> Self {
+    fn new(pl: &ParaLayout, env: &'e ParaEnv<'e>, mark_style: u32, level: Option<&'e Level>) -> Self {
         let rp = pl.rp.clone();
         let width = env.width.max(MIN_LINE_WIDTH);
         let settings = &env.doc.settings;
@@ -181,7 +184,8 @@ impl<'e> Breaker<'e> {
         Breaker {
             level,
             mark_style,
-            exclusions,
+            env,
+            exclusions: if rp.bidi { Cow::Owned(mirrored_exclusions(env.exclusions, width)) } else { Cow::Borrowed(env.exclusions) },
             n: pl.clusters.len(),
             width,
             base_right: (width - rp.indent_right).max(1.0),
@@ -206,6 +210,7 @@ impl<'e> Breaker<'e> {
             hcache: Vec::new(),
             lines: Vec::new(),
             label_shifts: [0.0; 2],
+            label_widths: [width; 2],
             i: 0,
             top: 0.0,
             first: true,
@@ -213,6 +218,26 @@ impl<'e> Breaker<'e> {
             row_first: 0,
             skipped: 0,
             wrapped_tab: None,
+        }
+    }
+
+    /// A line starting at text offset `off` is broken for the column it is in: columns can have
+    /// widths of their own, and the paragraph run from one into the next.
+    fn take_width(&mut self, off: usize) {
+        if self.env.width_from.is_empty() {
+            return;
+        }
+        let width = self.env.width_at(off).max(MIN_LINE_WIDTH);
+        if width == self.width {
+            return;
+        }
+        self.width = width;
+        self.base_right = (width - self.rp.indent_right).max(1.0);
+        if self.rtl_para {
+            self.exclusions = Cow::Owned(mirrored_exclusions(self.env.exclusions, width));
+        }
+        for w in self.label_widths.iter_mut().skip(self.lines.len()) {
+            *w = width;
         }
     }
 
@@ -236,7 +261,7 @@ impl<'e> Breaker<'e> {
         let mut guard = 0;
         loop {
             let lo = self.row_left(pl);
-            match row_spans(self.exclusions, self.top, self.est_h, self.table_h, lo, self.base_right).map(|mut spans| (spans.pop_front(), spans)) {
+            match row_spans(&self.exclusions, self.top, self.est_h, self.table_h, lo, self.base_right).map(|mut spans| (spans.pop_front(), spans)) {
                 Ok((Some((a, b)), rest)) => {
                     let narrowed = !rest.is_empty() || a > lo || b < self.base_right;
                     self.row_rest = rest;
@@ -257,6 +282,9 @@ impl<'e> Breaker<'e> {
 
     /// The start of a line: its span, and the list label if it is the first.
     fn begin_line(&mut self, pl: &mut ParaLayout) -> Scan {
+        if self.row_rest.is_empty() {
+            self.take_width(pl.clusters.get(self.i).map_or(pl.text_len, |c| c.start));
+        }
         let beside = !self.row_rest.is_empty() && self.lines.len() > self.row_first;
         let row_lo = if self.first { self.first_left } else { self.rp.indent_left };
         let (left, right_edge, narrowed) = self.next_span(pl);
@@ -605,6 +633,7 @@ impl<'e> Breaker<'e> {
     }
 
     fn empty_last_line(&mut self, pl: &ParaLayout) {
+        self.take_width(pl.text_len);
         let rp = &self.rp;
         let grid = self.grid.as_ref();
         let (asc, desc) = pl.styles.get(self.mark_style as usize).map(|s| (s.ascent, s.descent)).unwrap_or((10.0, 3.0));
@@ -680,11 +709,13 @@ impl<'e> Breaker<'e> {
         self.hang_drop_cap(pl);
         pl.height = self.top;
         pl.lines = std::mem::take(&mut self.lines);
-        let label_shift = self.label_shifts.get(pl.label_line()).copied().unwrap_or(0.0);
+        let line = pl.label_line();
+        let label_shift = self.label_shifts.get(line).copied().unwrap_or(0.0);
+        let width = self.label_widths.get(line).copied().unwrap_or(self.width);
         if let Some(lab) = pl.label.as_mut() {
             lab.x += label_shift;
             if self.rtl_para {
-                lab.x = self.width - lab.x - lab.width;
+                lab.x = width - lab.x - lab.width;
             }
         }
     }

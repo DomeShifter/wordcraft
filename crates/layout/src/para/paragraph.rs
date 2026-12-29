@@ -441,7 +441,7 @@ impl<'a> Shaped<'a> {
         {
             // A picture wider than the line keeps its size, as in Word: it runs past
             // the margin and the page edge clips it (see `ParaEnv::fit_objects`).
-            let maxw = (env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(18.0);
+            let maxw = (env.width_at(slot.start) - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(18.0);
             let h = env.fitted.iter().find(|(i, _)| *i == k).map_or(saved_h, |(_, h)| *h);
             // A horizontal rule takes its whole line; display draws it at its share. Measured for
             // a table column (an unbounded line) a share of its line asks for no width, following
@@ -559,7 +559,7 @@ impl<'a> Shaped<'a> {
     }
 
     fn equation(&mut self, cx: &Cx, k: usize, slot: Slot, rc: &Arc<ResolvedChar>, (linear, display, math): (&str, bool, &wordcraft_doc::math::Math)) {
-        let avail = (cx.env.width - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(12.0);
+        let avail = (cx.env.width_at(slot.start) - cx.rp.indent_left.max(0.0) - cx.rp.indent_right.max(0.0)).max(12.0);
         let ml = crate::math::layout_equation(math, linear, rc, display, avail, &cx.math_props, &mut self.eq_counter);
         // The line is at least as tall as the text around it.
         let (a, d) = self.b.styles.get(slot.style as usize).map(|s| (s.ascent, s.descent)).unwrap_or((0.0, 0.0));

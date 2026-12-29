@@ -191,8 +191,7 @@ pub(super) fn tab(s: &mut Session, _: &Value) -> CmdResult {
         let row_len = t.rows.get(r).map(|x| x.cells.len()).unwrap_or(0);
         let (nr, nc) = if c + 1 < row_len { (r, c + 1) } else { (r + 1, 0) };
         if nr >= t.rows.len() {
-            let t = s.doc.table_mut(story, &tpath)?;
-            t.insert_row(nr, r);
+            crate::cmd::table::insert_rows(s, story, &tpath, nr, r, 1)?;
         }
         let mut path = tpath.0.clone();
         path.extend([nr as u32, nc as u32, 0]);

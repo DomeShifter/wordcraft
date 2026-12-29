@@ -20,7 +20,7 @@ fn marks(m: &str) -> String {
         .collect()
 }
 
-fn words(m: &str, text: &str) -> String {
+pub(super) fn words(m: &str, text: &str) -> String {
     let t = if m.contains('-') { "delText" } else { "t" };
     let mut out = format!(r#"<w:r><w:{t} xml:space="preserve">{text}</w:{t}></w:r>"#);
     for x in m.split_whitespace().rev() {
@@ -30,25 +30,25 @@ fn words(m: &str, text: &str) -> String {
     out
 }
 
-fn para(end: &str, words: &str) -> String {
+pub(super) fn para(end: &str, words: &str) -> String {
     format!("<w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr>{words}</w:p>", marks(end))
 }
 
-fn cell(blocks: &str) -> String {
+pub(super) fn cell(blocks: &str) -> String {
     format!("<w:tc><w:tcPr/>{blocks}</w:tc>")
 }
 
-fn row(m: &str, cells: &str) -> String {
+pub(super) fn row(m: &str, cells: &str) -> String {
     format!("<w:tr><w:trPr>{}</w:trPr>{cells}</w:tr>", marks(m))
 }
 
 /// A row of two cells as Word marks it: the row, the text and the end of each cell.
-fn whole(m: &str, a: &str, b: &str) -> String {
+pub(super) fn whole(m: &str, a: &str, b: &str) -> String {
     let one = |t: &str| cell(&para(m, &if t.is_empty() { String::new() } else { words(m, t) }));
     row(m, &(one(a) + &one(b)))
 }
 
-fn table(rows: &[String]) -> String {
+pub(super) fn table(rows: &[String]) -> String {
     format!("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{}</w:tbl>", rows.concat())
 }
 
@@ -64,7 +64,7 @@ fn file(body: &str) -> Vec<u8> {
 }
 
 /// The document of `body`, opened by Ana.
-fn open(body: &str) -> Session {
+pub(super) fn open(body: &str) -> Session {
     let mut s = Session::new(wordcraft_docx::read(&file(body)).unwrap());
     s.view.proofing = false;
     s.author = "Ana".into();
@@ -72,17 +72,17 @@ fn open(body: &str) -> Session {
 }
 
 /// `Before.`, a table of `rows`, `After.`
-fn with_table(rows: &[String]) -> Session {
+pub(super) fn with_table(rows: &[String]) -> Session {
     open(&format!("{}{}{}", para("", &words("", "Before.")), table(rows), para("", &words("", "After."))))
 }
 
-fn run(s: &mut Session, id: &str, v: Value) {
+pub(super) fn run(s: &mut Session, id: &str, v: Value) {
     s.run(id, &v).unwrap_or_else(|e| panic!("{id} {v}: {e}"));
 }
 
 /// What the saved file has of every table row, the outer one before the rows in it: its marks, a
 /// colon and its words up to the next row.
-fn rows(doc: &Document) -> Vec<String> {
+pub(super) fn rows(doc: &Document) -> Vec<String> {
     let bytes = wordcraft_docx::write(doc).unwrap();
     let mut xml = String::new();
     zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
@@ -103,7 +103,7 @@ fn rows(doc: &Document) -> Vec<String> {
 }
 
 /// Accept or reject the suggestions of `author`, one card after the other.
-fn settle(s: &mut Session, author: &str, accept: bool) {
+pub(super) fn settle(s: &mut Session, author: &str, accept: bool) {
     let mut any = false;
     while let Some(g) = crate::cmd::review::suggestion_groups(s, StoryRef::Body).into_iter().find(|g| g.author == author) {
         run(s, if accept { "review.accept" } else { "review.reject" }, json!({"pos": serde_json::to_value(&g.start).unwrap()}));
@@ -280,7 +280,7 @@ fn the_selection_settles_the_row_it_covers() {
     }
 }
 
-fn select(s: &mut Session, a: (&[u32], usize), b: (&[u32], usize)) {
+pub(super) fn select(s: &mut Session, a: (&[u32], usize), b: (&[u32], usize)) {
     run(s, "select.range", json!({"anchor": {"story": "body", "path": a.0, "off": a.1}, "focus": {"story": "body", "path": b.0, "off": b.1}}));
 }
 
@@ -325,7 +325,7 @@ fn a_selection_that_ends_with_the_row_settles_it() {
 }
 
 /// The comments of the saved file, each with one start and one end, and the text between them.
-fn commented(doc: &Document) -> Vec<String> {
+pub(super) fn commented(doc: &Document) -> Vec<String> {
     use wordcraft_doc::{InlineObject, para::OBJ};
     let back = wordcraft_docx::read(&wordcraft_docx::write(doc).unwrap()).unwrap();
     let (mut out, mut open) = (std::collections::BTreeMap::<u32, String>::new(), Vec::new());
@@ -504,7 +504,7 @@ fn a_pdf_has_the_rows_of_reject_all() {
     assert_eq!(rows(&s.for_output(false).unwrap().doc), [":"], "the row was there, empty");
 }
 
-fn caret(s: &mut Session, path: &[u32]) {
+pub(super) fn caret(s: &mut Session, path: &[u32]) {
     run(s, "select.range", json!({"anchor": {"story": "body", "path": path, "off": 0}, "focus": {"story": "body", "path": path, "off": 0}}));
 }
 

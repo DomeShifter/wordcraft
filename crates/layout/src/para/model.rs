@@ -367,6 +367,9 @@ pub struct ParaEnv<'a> {
     pub doc: &'a Document,
     /// Column width, points.
     pub width: f32,
+    /// Where a paragraph runs into columns of another width: from text offset `.0` on, its lines
+    /// are broken for a column `.1` wide (ascending offsets). Empty for one in equal columns.
+    pub width_from: &'a [(usize, f32)],
     pub label: Option<(String, Level)>,
     pub fields: &'a FieldCtx,
     pub show_hidden: bool,
@@ -398,4 +401,11 @@ pub struct ParaEnv<'a> {
     /// Heights of the paragraph's inline text boxes that resize to fit their text, by object
     /// index: they take these instead of their saved heights.
     pub fitted: &'a [(usize, f32)],
+}
+
+impl ParaEnv<'_> {
+    /// The width of the column the text at offset `off` is in.
+    pub(super) fn width_at(&self, off: usize) -> f32 {
+        self.width_from.iter().rev().find(|(from, _)| *from <= off).map_or(self.width, |(_, w)| *w)
+    }
 }

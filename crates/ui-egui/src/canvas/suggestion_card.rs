@@ -1,6 +1,6 @@
 //! The suggestion card (StarDocs card 360): a real click on a suggestion's removed or added
 //! text opens one card beside the page for the whole suggestion, like a comment's card: who,
-//! when, and one line ("Replace: old with new", "Add: new", "Delete: old"). A tick accepts the
+//! when, and one line ("Replace: old with new", "Add: new", "Delete: old", "Add 2 rows: new"). A tick accepts the
 //! whole suggestion, a cross rejects it. Someone who may not change the document (viewing,
 //! commenting, a protected document) sees the same card without the buttons.
 //!
@@ -56,13 +56,50 @@ fn rgb(r: u8, g: u8, b: u8) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
 
+/// A piece of the card's line: what is done, and to which text.
+struct Part<'a> {
+    /// "Add 2 rows"; "with" goes on from the part before it.
+    label: String,
+    goes_on: bool,
+    text: &'a str,
+    removed: bool,
+}
+
+/// What the card says, in order.
+fn parts(g: &Suggestion) -> Vec<Part<'_>> {
+    let part = |label: String, text, removed| Part { label, goes_on: false, text, removed };
+    let rows = |one: &str, more: &str, n: usize| if n == 1 { one.to_string() } else { crate::i18n::fmt(more, &[("n", &n.to_string())]) };
+    let kind = g.kind();
+    if kind == "replace" && g.rows_deleted + g.rows_added == 0 {
+        return vec![part(tl!("Replace").to_string(), &g.old, true), Part { goes_on: true, ..part(tl!("with").to_string(), &g.new, false) }];
+    }
+    let mut out = Vec::new();
+    if kind != "insert" {
+        let label = if g.rows_deleted == 0 { tl!("Delete").to_string() } else { rows(tl!("Delete row"), tl!("Delete {n} rows"), g.rows_deleted) };
+        out.push(part(label, &g.old, true));
+    }
+    if kind != "delete" {
+        let label = if g.rows_added == 0 { tl!("Add").to_string() } else { rows(tl!("Add row"), tl!("Add {n} rows"), g.rows_added) };
+        out.push(part(label, &g.new, false));
+    }
+    out
+}
+
 /// The card's one line of text, as shown (and as its accessible label).
 pub fn card_line(g: &Suggestion) -> String {
-    match g.kind() {
-        "replace" => format!("{}: {} {} {}", tl!("Replace"), g.old, tl!("with"), g.new),
-        "insert" => format!("{}: {}", tl!("Add"), g.new),
-        _ => format!("{}: {}", tl!("Delete"), g.old),
+    let mut line = String::new();
+    for p in parts(g) {
+        if !line.is_empty() {
+            line.push_str(if p.goes_on { " " } else { "; " });
+        }
+        line.push_str(&p.label);
+        // An empty row has no text to name.
+        if !p.text.is_empty() || g.rows_deleted + g.rows_added == 0 {
+            line.push_str(if p.goes_on { " " } else { ": " });
+            line.push_str(p.text);
+        }
     }
+    line
 }
 
 /// A real primary click on the page: opens the card when it landed on a suggestion's removed or
@@ -165,11 +202,6 @@ pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
         ui.add_space(4.0);
         // As the approved mockup draws it: a bold label, the removed text struck out on a rounded red
         // chip, the added text on a rounded green chip, the words between plain.
-        let (label, with) = match g.kind() {
-            "replace" => (tl!("Replace"), true),
-            "insert" => (tl!("Add"), false),
-            _ => (tl!("Delete"), false),
-        };
         let (dim, red, red_bg, green, green_bg) = if t.dark {
             (rgb(0x9A, 0xA0, 0xA6), rgb(0xF2, 0xB8, 0xB5), rgb(0x5C, 0x2B, 0x29), rgb(0x81, 0xC9, 0x95), rgb(0x1E, 0x46, 0x20))
         } else {
@@ -188,15 +220,14 @@ pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
         let line = card_line(g);
         let row = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.add(egui::Label::new(egui::RichText::new(format!("{label}:")).font(crate::theme::semibold(size)).color(dim)).selectable(false));
-            if !g.old.is_empty() {
-                chip(ui, &g.old, red, red_bg, true);
-            }
-            if with {
-                ui.add(egui::Label::new(egui::RichText::new(tl!("with")).font(look.text_font.clone()).color(dim)).selectable(false));
-            }
-            if !g.new.is_empty() {
-                chip(ui, &g.new, green, green_bg, false);
+            for p in parts(g) {
+                let colon = if p.goes_on || (p.text.is_empty() && g.rows_deleted + g.rows_added > 0) { "" } else { ":" };
+                let font = if p.goes_on { look.text_font.clone() } else { crate::theme::semibold(size) };
+                ui.add(egui::Label::new(egui::RichText::new(format!("{}{colon}", p.label)).font(font).color(dim)).selectable(false));
+                if !p.text.is_empty() {
+                    let (color, bg) = if p.removed { (red, red_bg) } else { (green, green_bg) };
+                    chip(ui, p.text, color, bg, p.removed);
+                }
             }
         });
         // The line as one label: what the card says, for a screen reader and for tests.

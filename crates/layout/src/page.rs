@@ -434,6 +434,10 @@ impl PageBuilder<'_> {
     pub(crate) fn col_w(&self) -> f32 {
         self.cols.get(self.col).map(|c| c.1).unwrap_or_else(|| self.sect.text_width())
     }
+    /// The width of the column [`Self::advance`] goes to: the next one, or a new page's first.
+    pub(crate) fn next_col_w(&self) -> f32 {
+        self.cols.get(self.col + 1).or(self.cols.first()).map_or_else(|| self.sect.text_width(), |c| c.1)
+    }
     pub(crate) fn at_top(&self) -> bool {
         self.y <= self.top + 0.01
     }

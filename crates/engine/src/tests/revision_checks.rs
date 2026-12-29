@@ -249,25 +249,21 @@ fn tracked_unlink_keeps_the_result_as_plain_text() {
 }
 
 #[test]
-fn tracked_delete_table_removes_a_table_with_no_live_text() {
-    // Delete, Accept All (an empty grid is left), Delete again: the table goes.
+fn a_deleted_table_goes_when_that_is_accepted_and_stays_until_then() {
     let mut s = table_session();
     run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "table.deleteTable", json!({}));
-    run(&mut s, "review.acceptAll", json!({}));
     assert!(table(&s).is_some());
-    caret_in(&mut s, 0, 0, 0);
-    run(&mut s, "table.deleteTable", json!({}));
-    assert!(table(&s).is_none(), "an empty table can't be deleted under Track Changes");
-    assert!(s.doc.revisions.is_empty(), "no unused revision");
-    // A fresh empty table too.
+    run(&mut s, "review.acceptAll", json!({}));
+    assert!(table(&s).is_none(), "no empty grid is left");
+    // An empty table is somebody's too: it is suggested, and gone after Accept.
     let mut s = Session::new(wordcraft_doc::Document::new());
-    run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
-    let revs = s.doc.revisions.len();
+    run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "table.deleteTable", json!({}));
+    assert!(table(&s).is_some_and(|t| t.rows.iter().all(|r| r.props.del.is_some())));
+    run(&mut s, "review.acceptAll", json!({}));
     assert!(table(&s).is_none());
-    assert_eq!(s.doc.revisions.len(), revs);
 }
 
 /// A 2×2 table whose first row is one cell "Title" across both columns; A | B below; caret in A.
