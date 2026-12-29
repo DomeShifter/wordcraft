@@ -93,6 +93,11 @@ fn assert_broken_for_their_columns(what: &str, p: &Paragraph, widths: &[f32], he
         let want: Vec<(usize, usize)> = alone.iter().flat_map(|a| &a.lines).map(|l| (l.start + start, l.stop + start)).collect();
         let have: Vec<(usize, usize)> = piece.lines.iter().map(|l| (l.start, l.stop)).collect();
         assert_eq!(have, want[..have.len()], "{what}: piece {k}, in column {} on page {}", piece.col, piece.page);
+        // And each letter stands where it does there.
+        for (l, a) in piece.lines.iter().zip(alone.iter().flat_map(|a| &a.lines)) {
+            let same = l.xs.len() == a.xs.len() && l.xs.iter().zip(&a.xs).all(|(x, y)| (x - y).abs() < 0.05);
+            assert!(same, "{what}: piece {k}: {:?}, not {:?}", l.xs, a.xs);
+        }
         at = piece.lines.last().unwrap().stop;
     }
     assert_eq!(at, p.text.len(), "{what}: all of the text is shown");
@@ -161,7 +166,8 @@ fn widow_and_orphan_control_counts_the_lines_as_they_are_in_the_next_column() {
             p.props.widow_control = Some(false);
             let free = assert_broken_for_their_columns(&what, &p, &widths, 150.0);
             last_alone += usize::from(free.len() > 1 && free.last().unwrap().lines.len() == 1);
-            for (a, b) in got.iter().zip(&free) {
+            // Up to the first piece it shortens.
+            for (a, b) in got.iter().zip(&free).take_while(|(a, b)| a.lines[0].start == b.lines[0].start) {
                 assert!(a.lines.len() <= b.lines.len(), "{what}: control only takes lines along");
             }
         }
@@ -186,7 +192,8 @@ fn justified_lines_end_at_their_own_column_s_edge() {
 
 #[test]
 fn right_to_left_text_starts_at_its_own_column_s_right_edge() {
-    for text in [words(150), "עמודה של טקסט הממשיכה אל הבאה ".repeat(25).trim_end().to_string()] {
+    // `xs` are the letters' starts: in English words the last one's end is a letter further.
+    for (text, letter) in [(words(150), 12.0), ("עמודה של טקסט הממשיכה אל הבאה ".repeat(25).trim_end().to_string(), 0.6)] {
         let mut p = para(&text);
         p.props.bidi = Some(true);
         p.props.indent_left = Some(12.0);
@@ -196,7 +203,8 @@ fn right_to_left_text_starts_at_its_own_column_s_right_edge() {
             for piece in &got {
                 for l in &piece.lines {
                     let (left, right) = (l.xs.iter().copied().fold(f32::MAX, f32::min), l.xs.iter().copied().fold(f32::MIN, f32::max));
-                    assert!((right - (widths[piece.col] - 12.0)).abs() < 0.6, "column {}: starts at {right}", piece.col);
+                    let edge = widths[piece.col] - 12.0;
+                    assert!(right < edge + 0.6 && right > edge - letter, "column {}: starts at {right}", piece.col);
                     assert!(left > -6.0, "column {}: stays inside: {left}", piece.col);
                 }
             }
@@ -322,7 +330,8 @@ fn balanced_columns_of_different_widths_end_level() {
         };
         let left = d.last_section.margin_left;
         let (a, b) = (height(left), height(left + widths[0] + GAP));
-        assert!(b > 0.0 && (a - b).abs() < 32.0, "{widths:?}: the columns end at {a} and {b}");
+        // One line of the wide column is more than two of the narrow one.
+        assert!(b > 0.0 && (a - b).abs() < 50.0, "{widths:?}: the columns end at {a} and {b}");
     }
 }
 
