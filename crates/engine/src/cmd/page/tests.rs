@@ -262,11 +262,11 @@ fn unequal_columns_with_a_line_between() {
 #[test]
 fn one_column_takes_the_line_between_away() {
     let mut s = doc();
-    s.run("layout.columns", &json!({"count": 2, "separator": true})).unwrap();
-    s.run("layout.columns", &json!({"count": 3})).unwrap();
+    s.run("layout.columns", &json!({"patch": {"count": 2, "separator": true}})).unwrap();
+    s.run("layout.columns", &json!({"patch": {"count": 3}})).unwrap();
     assert!(sect(&s).columns.separator, "another number keeps it");
-    s.run("layout.columns", &json!({"count": 1})).unwrap();
-    s.run("layout.columns", &json!({"count": 2})).unwrap();
+    s.run("layout.columns", &json!({"patch": {"count": 1}})).unwrap();
+    s.run("layout.columns", &json!({"patch": {"count": 2}})).unwrap();
     assert_eq!((sect(&s).columns.count, sect(&s).columns.separator), (2, false));
 }
 
