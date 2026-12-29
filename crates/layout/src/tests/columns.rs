@@ -352,3 +352,43 @@ fn equal_columns_lay_each_paragraph_out_once() {
         assert_eq!(c.misses, 6, "each paragraph is laid out once");
     }
 }
+
+/// What takes its whole line (a horizontal rule, a numbered equation) takes that of the column it
+/// is in, not that of the column the paragraph started in.
+#[test]
+fn a_rule_and_a_numbered_equation_are_as_wide_as_their_own_column() {
+    use wordcraft_doc::math::{Math, parse_linear};
+    let mut rule = rect_shape(0.0, 1.5, Default::default());
+    if let InlineObject::Shape { extra, .. } = &mut rule {
+        extra.hr = Some(wordcraft_doc::connector::HorizontalRule { pct: 100.0, align: Default::default(), standard: true });
+    }
+    let math = Math { nodes: parse_linear("a=b#"), ..Default::default() };
+    let equation = InlineObject::Equation { linear: "a=b#".into(), display: true, math };
+    for (what, object) in [("rule", rule), ("equation", equation)] {
+        for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+            let mut d = doc(para(&words(170)), &widths, 150.0);
+            let got = pieces(&lay(&d), &widths);
+            // One in each column of the first page; the later one first, so the other's place holds.
+            let at = [got[0].lines[2].start, got[1].lines[2].start];
+            for n in [at[1], at[0]] {
+                d.insert_object(&Pos::body(0, n), object.clone(), &Default::default()).unwrap();
+            }
+            let mut seen = Vec::new();
+            for it in &lay(&d).pages[0].items {
+                let Placed::Lines { story: StoryRef::Body, para, l0, l1, x, .. } = it else { continue };
+                let col = usize::from(*x > d.last_section.margin_left + 1.0);
+                for l in &para.lines[*l0..*l1] {
+                    for (c, xs) in (l.c0..l.c1).zip(l.xs.windows(2)) {
+                        if matches!(para.clusters[c].kind, para::ClKind::Object(_)) {
+                            seen.push((col, xs[1] - xs[0]));
+                        }
+                    }
+                }
+            }
+            assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1], "{what}, {widths:?}: one in each column");
+            for (col, w) in seen {
+                assert!((w - widths[col]).abs() < 0.5, "{what}, {widths:?}: {w} wide in column {col}");
+            }
+        }
+    }
+}
