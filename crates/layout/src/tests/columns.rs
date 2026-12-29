@@ -392,3 +392,43 @@ fn a_rule_and_a_numbered_equation_are_as_wide_as_their_own_column() {
         }
     }
 }
+
+/// A levelling pass stops at the first paragraph that spills onto another page; when no height
+/// fitted, as a note took the room, the paragraphs after it were on no page at all.
+#[test]
+fn levelling_columns_never_leaves_a_paragraph_out() {
+    use wordcraft_doc::PartKind;
+    use wordcraft_doc::para::NoteKind;
+    let words = |n: usize| vec!["word"; n].join(" ");
+    // With the space after a paragraph as it is by default.
+    let para = |text: &str| Paragraph::with_text(text, Default::default());
+    // Widths, height; words of both paragraphs, each with the words of its footnote.
+    let cases = [
+        ([170.0, 170.0], 100.0, [(15, 0), (6, 27)]),
+        ([170.0, 170.0], 100.0, [(30, 0), (3, 27)]),
+        ([170.0, 170.0], 100.0, [(16, 0), (16, 30)]),
+        ([180.0, 80.0], 100.0, [(10, 0), (3, 26)]),
+        ([120.0, 100.0], 100.0, [(12, 24), (5, 0)]),
+        ([100.0, 80.0], 150.0, [(8, 16), (6, 13)]),
+    ];
+    let mut lost = Vec::new();
+    for (case, (widths, height, texts)) in cases.into_iter().enumerate() {
+        let mut d = doc(para(&words(texts[0].0)), &widths, height);
+        let mut end = para(&words(texts[1].0));
+        end.section = Some(Box::new(d.last_section.clone()));
+        d.last_section.start = SectionStart::Continuous;
+        d.body.extend([para_block(end), para_block(para("After."))]);
+        for (i, (n, note)) in texts.into_iter().enumerate().filter(|t| t.1.1 > 0) {
+            let id = d.add_part(PartKind::Footnote, vec![para_block(para(&words(note)))]);
+            let note = InlineObject::NoteRef { kind: NoteKind::Footnote, id, custom: String::new() };
+            d.insert_object(&Pos { story: StoryRef::Body, path: Path::top(i), off: words(n).len() }, note, &Default::default()).unwrap();
+        }
+        let l = lay(&d);
+        let shown = |i: usize| {
+            let mut items = l.pages.iter().flat_map(|p| &p.items);
+            items.any(|it| matches!(it, Placed::Lines { story: StoryRef::Body, path, .. } if *path == Path::top(i)))
+        };
+        lost.extend((0..d.body.len()).filter(|i| !shown(*i)).map(|i| (case, i)));
+    }
+    assert!(lost.is_empty(), "(case, paragraph on no page): {lost:?}");
+}

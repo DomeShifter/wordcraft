@@ -672,30 +672,38 @@ impl<'a> Snap<'a> {
     }
 }
 
-/// One balancing pass: blocks `first..end` laid out again from `snap` with the columns on `page`
-/// ending `h` below `top`; true if the page's text fits them.
-fn balance_pass<'a>(
-    ctx: &mut Ctx,
-    pb: &mut PageBuilder<'a>,
-    snap: &Snap<'a>,
-    (first, end): (usize, usize),
-    (page, top, h): (usize, f32, f32),
-    body_top: f32,
-) -> bool {
+/// Blocks `first..end` laid out again from `snap`: all of them, or, given a `balance` (a page and
+/// the height of its columns), until one spills onto another page: too short, so there is no need
+/// to lay out the rest.
+fn lay_again<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, snap: &Snap<'a>, (first, end): (usize, usize), balance: Option<(usize, f32)>, body_top: f32) {
     snap.restore(pb, ctx);
-    pb.balance = Some((page, h));
-    pb.cap_columns();
+    pb.balance = balance;
+    if balance.is_some() {
+        pb.cap_columns();
+    }
     for block in first..end {
         match ctx.doc.body.get(block).map(|b| &**b) {
             Some(Block::Para(p)) => place_para(ctx, pb, p, block, body_top),
             Some(Block::Table(t)) => place_table(ctx, pb, t, block, body_top),
             None => break,
         }
-        // Spilled onto another page: too short (and no need to lay out the rest).
-        if pb.pages.len() > page + 1 {
+        if balance.is_some_and(|(page, _)| pb.pages.len() > page + 1) {
             break;
         }
     }
+}
+
+/// One balancing pass: blocks laid out again from `snap` with the columns on `page` ending `h`
+/// below `top`; true if the page's text fits them. If not, blocks may be missing.
+fn balance_pass<'a>(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder<'a>,
+    snap: &Snap<'a>,
+    blocks: (usize, usize),
+    (page, top, h): (usize, f32, f32),
+    body_top: f32,
+) -> bool {
+    lay_again(ctx, pb, snap, blocks, Some((page, h)), body_top);
     pb.balance = None;
     pb.cap_columns();
     pb.pages.len() == page + 1 && pb.content_bottom <= top + h + 0.5
@@ -775,9 +783,16 @@ fn balance_columns<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, blocks: (usize, 
     // End on the best height (the full column, as laid out first, when none was shorter).
     if last != Some((hi, true)) {
         thrown = discard(ctx);
-        if !pass(ctx, pb, hi) && hi < full {
+        let mut ok = pass(ctx, pb, hi);
+        if !ok && hi < full {
             thrown = discard(ctx);
-            pass(ctx, pb, full);
+            ok = pass(ctx, pb, full);
+        }
+        // Notes can take the room a pass counted on. A pass that didn't fit stopped early, so
+        // lay everything out as it was at first: uneven columns, but no paragraph left out.
+        if !ok {
+            thrown = discard(ctx);
+            lay_again(ctx, pb, snap, blocks, None, body_top);
         }
     }
     thrown
