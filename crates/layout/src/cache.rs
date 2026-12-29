@@ -33,10 +33,19 @@ pub(crate) struct Key {
     pub(crate) grammar: u64,
 }
 
+/// How many bytes of paragraph layouts are made before those no longer in use are dropped. Every
+/// letter typed leaves one behind (several for a paragraph running through columns of different
+/// widths), and a browser tab has 4 GB at most and never gives memory back. This holds the last
+/// hundreds of letters typed in an ordinary paragraph (some 70 bytes a character), for undo and
+/// redo; more would not make anything faster.
+pub(crate) const MAX_UNUSED_BYTES: usize = 64 << 20;
+
 /// Memoised paragraph layouts.
 #[derive(Default)]
 pub struct LayoutCache {
     pub(crate) paras: HashMap<Key, Arc<ParaLayout>>,
+    /// The bytes of the layouts made since unused ones were last dropped.
+    pub(crate) made: usize,
     /// Narrowest and widest content of paragraphs measured for table autofit ([`Ctx::para_measured`]).
     pub(crate) measures: HashMap<Key, (f32, f32)>,
     /// Outlines of pictures' opaque pixels (Tight and Through wrapping), by media key, the
@@ -66,9 +75,29 @@ impl LayoutCache {
     }
     pub fn clear(&mut self) {
         self.paras.clear();
+        self.made = 0;
         self.measures.clear();
         self.outlines.clear();
         self.styleref = None;
+    }
+
+    /// Keep a layout just made.
+    pub(crate) fn keep(&mut self, key: Key, pl: ParaLayout) -> Arc<ParaLayout> {
+        self.made += pl.bytes();
+        let pl = Arc::new(pl);
+        self.paras.insert(key, pl.clone());
+        pl
+    }
+
+    /// Drop the layouts the last pass didn't use, once there are many of them or they are large.
+    pub(crate) fn evict_unused(&mut self) {
+        let many = self.paras.len() + self.measures.len() > 4 * self.used.len().max(1024);
+        if many || self.made > MAX_UNUSED_BYTES {
+            let used = &self.used;
+            self.paras.retain(|k, _| used.contains(k));
+            self.measures.retain(|k, _| used.contains(k));
+            self.made = 0;
+        }
     }
 
     /// The STYLEREF style index for `doc`, rebuilt only when the body or the styles changed.

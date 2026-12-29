@@ -54,6 +54,7 @@ fn reset_cache(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) {
     let env = env_hash(doc, opts);
     if env != cache.env {
         cache.paras.clear();
+        cache.made = 0;
         cache.measures.clear();
         cache.env = env;
     }
@@ -492,16 +493,6 @@ fn fill_headers_footers(
     None
 }
 
-/// Evict paragraph layouts that weren't used this pass if the cache grew large.
-fn evict_unused(cache: &mut LayoutCache) {
-    if cache.paras.len() + cache.measures.len() > 4 * cache.used.len().max(1024) {
-        let used = std::mem::take(&mut cache.used);
-        cache.paras.retain(|k, _| used.contains(k));
-        cache.measures.retain(|k, _| used.contains(k));
-        cache.used = used;
-    }
-}
-
 fn index_lines(pages: &[Page]) -> HashMap<(StoryRef, Path), Vec<(usize, usize)>> {
     let mut index: HashMap<(StoryRef, Path), Vec<(usize, usize)>> = HashMap::new();
     for (pi, p) in pages.iter().enumerate() {
@@ -607,7 +598,7 @@ pub(crate) fn layout_pass(
     {
         return Pass::Again(found);
     }
-    evict_unused(ctx.cache);
+    ctx.cache.evict_unused();
     let mut lay = DocLayout { index: index_lines(&pages), pages, ms: 0.0, text_boxes: 0 };
     if opts.comment_balloons && !mode.web {
         balloons::add(&mut ctx, &mut lay);

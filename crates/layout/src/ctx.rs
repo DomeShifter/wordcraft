@@ -260,11 +260,12 @@ impl Ctx<'_> {
         exclusions: &[para::Exclusion],
         label: Option<(String, Level)>,
     ) -> Arc<ParaLayout> {
-        self.para_across(p, (width, &[]), table, exclusions, label)
+        self.para_across(p, (width, &[]), table, exclusions, label, None)
     }
 
     /// [`Ctx::para_labelled`] for a paragraph that starts in a column `width` wide and runs into
-    /// columns of other widths ([`para::ParaEnv::width_from`]).
+    /// columns of other widths ([`para::ParaEnv::width_from`]). `kept`: it as laid out so far, and
+    /// the line from which on the widths differ from that ([`para::rebreak`]).
     pub(crate) fn para_across(
         &mut self,
         p: &Paragraph,
@@ -272,6 +273,7 @@ impl Ctx<'_> {
         table: Option<&para::CellText>,
         exclusions: &[para::Exclusion],
         label: Option<(String, Level)>,
+        kept: Option<(&ParaLayout, usize)>,
     ) -> Arc<ParaLayout> {
         let fitted = self.fitted_boxes(p);
         let (mut key, eq_number) = self.para_key(p, width, table, exclusions, label.as_ref(), &fitted);
@@ -285,12 +287,9 @@ impl Ctx<'_> {
         }
         self.cache.misses += 1;
         let typing = key.typing;
-        let pl = Arc::new(para::layout_para(
-            p,
-            &self.para_env(ParaEnvInput { width, width_from, label, table, exclusions, eq_number, typing_word: typing, fitted: &fitted }),
-        ));
-        self.cache.paras.insert(key, pl.clone());
-        pl
+        let env = self.para_env(ParaEnvInput { width, width_from, label, table, exclusions, eq_number, typing_word: typing, fitted: &fitted });
+        let pl = kept.and_then(|(old, l)| para::rebreak(old, l, &env)).unwrap_or_else(|| para::layout_para(p, &env));
+        self.cache.keep(key, pl)
     }
 
     /// `p` laid out on its own, as the paragraph after a kept one is measured before it is placed
@@ -318,12 +317,11 @@ impl Ctx<'_> {
             return Some(pl.clone());
         }
         self.cache.misses += 1;
-        let pl = Arc::new(para::layout_para(
+        let pl = para::layout_para(
             p,
             &self.para_env(ParaEnvInput { width, width_from: &[], label, table: None, exclusions: &[], eq_number, typing_word: None, fitted: &[] }),
-        ));
-        self.cache.paras.insert(key, pl.clone());
-        Some(pl)
+        );
+        Some(self.cache.keep(key, pl))
     }
 
     /// What `measure` reads from `p` laid out as [`Ctx::para_labelled`] would, remembering only

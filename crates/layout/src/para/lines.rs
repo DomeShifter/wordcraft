@@ -16,7 +16,6 @@ const MIN_LINE_WIDTH: f32 = 1.0;
 struct Breaker<'e> {
     level: Option<&'e Level>,
     rp: wordcraft_doc::resolve::ResolvedPara,
-    mark_style: u32,
     env: &'e ParaEnv<'e>,
     /// The objects' areas, mirrored across the line's width when the paragraph runs right to left.
     exclusions: Cow<'e, [Exclusion]>,
@@ -153,37 +152,69 @@ fn mirrored_exclusions(exclusions: &[Exclusion], width: f32) -> Vec<Exclusion> {
 
 /// Break a paragraph into lines, measure each line, apply the paragraph's alignment and place
 /// the list label. Fills `pl.lines`, `pl.height` and the label's position.
-pub(super) fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, level: Option<&Level>) {
-    let mut bk = Breaker::new(pl, env, mark_style, level);
-    loop {
-        let mut sc = bk.begin_line(pl);
-        sc.scan(&mut bk, pl);
-        if sc.skip {
-            bk.skip_row(&sc);
-            continue;
-        }
-        let end = bk.close_line(pl, sc);
-        if bk.next_line(pl, end) {
-            break;
-        }
-    }
+pub(super) fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, level: Option<&Level>) {
+    let mut bk = Breaker::new(pl, env, level);
+    bk.run(pl);
     bk.finish(pl);
 }
 
+/// `old` with its lines from `l` on broken anew for the widths of `env` ([`ParaEnv::width_from`]),
+/// which differ from those it was laid out with only from that line on. The same layout as
+/// [`super::layout_para`] makes, without shaping the text again: a long paragraph is broken anew
+/// for every column it runs into. `None` where the text's own measures depend on the line it is on
+/// (tabs, objects) or on the lines before (a drop cap, page fields), or wraps around objects.
+pub(crate) fn rebreak(old: &ParaLayout, l: usize, env: &ParaEnv) -> Option<ParaLayout> {
+    let (last, line) = (old.lines.get(l.checked_sub(1)?)?, old.lines.get(l)?);
+    // The list label is on one of the first two lines.
+    let plain = l >= 2 && last.start < line.start && old.height > 0.0 && old.drop_cap.is_none() && !old.has_page_fields && env.exclusions.is_empty();
+    let rest = old.clusters.get(line.c0..)?;
+    if !plain || rest.iter().any(|c| matches!(c.kind, ClKind::Tab | ClKind::Object(_))) {
+        return None;
+    }
+    let mut pl = old.clone();
+    let mut bk = Breaker::new(&pl, env, None);
+    bk.lines = std::mem::take(&mut pl.lines);
+    bk.lines.truncate(l);
+    (bk.i, bk.top, bk.first) = (line.c0, line.top, false);
+    if bk.i < bk.n {
+        bk.run(&mut pl);
+    } else {
+        bk.empty_last_line(&pl);
+    }
+    (pl.lines, pl.height) = (bk.lines, bk.top);
+    Some(pl)
+}
+
 impl<'e> Breaker<'e> {
-    fn new(pl: &ParaLayout, env: &'e ParaEnv<'e>, mark_style: u32, level: Option<&'e Level>) -> Self {
+    /// Break the lines from the present one to the last.
+    fn run(&mut self, pl: &mut ParaLayout) {
+        while !self.line(pl) {}
+    }
+
+    /// Break one line, or skip a span with no room for it. True after the last line.
+    fn line(&mut self, pl: &mut ParaLayout) -> bool {
+        let mut sc = self.begin_line(pl);
+        sc.scan(self, pl);
+        if sc.skip {
+            self.skip_row(&sc);
+            return false;
+        }
+        let end = self.close_line(pl, sc);
+        self.next_line(pl, end)
+    }
+
+    fn new(pl: &ParaLayout, env: &'e ParaEnv<'e>, level: Option<&'e Level>) -> Self {
         let rp = pl.rp.clone();
         let width = env.width.max(MIN_LINE_WIDTH);
         let settings = &env.doc.settings;
         let est_h = pl
             .styles
-            .get(mark_style as usize)
+            .get(pl.mark_style as usize)
             .map(|st| (st.ascent + st.descent) * if let LineSpacing::Multiple(m) = rp.line_spacing { m } else { 1.0 })
             .unwrap_or(14.0)
             .max(1.0);
         Breaker {
             level,
-            mark_style,
             env,
             exclusions: if rp.bidi { Cow::Owned(mirrored_exclusions(env.exclusions, width)) } else { Cow::Borrowed(env.exclusions) },
             n: pl.clusters.len(),
@@ -489,7 +520,7 @@ impl<'e> Breaker<'e> {
             ex.text |= math || check_box || !matches!(c.kind, ClKind::Object(_) | ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak);
         }
         if (!any || (ex.asc == 0.0 && ex.desc == 0.0))
-            && let Some(st) = pl.styles.get(self.mark_style as usize)
+            && let Some(st) = pl.styles.get(pl.mark_style as usize)
         {
             ex.asc = st.ascent;
             ex.desc = st.descent;
@@ -636,7 +667,7 @@ impl<'e> Breaker<'e> {
         self.take_width(pl.text_len);
         let rp = &self.rp;
         let grid = self.grid.as_ref();
-        let (asc, desc) = pl.styles.get(self.mark_style as usize).map(|s| (s.ascent, s.descent)).unwrap_or((10.0, 3.0));
+        let (asc, desc) = pl.styles.get(pl.mark_style as usize).map(|s| (s.ascent, s.descent)).unwrap_or((10.0, 3.0));
         let natural = asc + desc;
         let h = match (rp.line_spacing, grid) {
             (LineSpacing::Multiple(m), Some(g)) => g.snap_height(natural) * m,
@@ -696,8 +727,9 @@ impl<'e> Breaker<'e> {
         if short {
             self.top = self.top.max(l0.top + l0.height * dl as f32);
         }
-        for c in pl.clusters.get(..nc).unwrap_or(&[]).to_vec() {
-            for g in pl.glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
+        let glyphs = Arc::make_mut(&mut pl.glyphs);
+        for c in pl.clusters.get(..nc).unwrap_or(&[]) {
+            for g in glyphs.get_mut(c.g0 as usize..c.g1 as usize).into_iter().flatten() {
                 g.dy -= dy;
                 g.dx -= dx;
             }
@@ -861,7 +893,7 @@ impl Scan {
             if bk.wrapped_tab == Some(j) {
                 // Still past the right indent on the line it wrapped to: it takes no
                 // room, and its text starts at the indent rather than on a line of its own.
-                if let Some(c) = pl.clusters.get_mut(j) {
+                if let Some(c) = Arc::make_mut(&mut pl.clusters).get_mut(j) {
                     c.adv = 0.0;
                 }
                 self.last_break = Some(j);
@@ -882,7 +914,7 @@ impl Scan {
         match stop.align {
             TabAlign::Left | TabAlign::Bar | TabAlign::Clear => {
                 let w = (stop.pos - self.x).max(0.0);
-                if let Some(c) = pl.clusters.get_mut(j) {
+                if let Some(c) = Arc::make_mut(&mut pl.clusters).get_mut(j) {
                     c.adv = w;
                 }
                 self.x += w;
@@ -987,7 +1019,7 @@ impl Scan {
         let old = pl.clusters.get(tj).map(|c| c.adv).unwrap_or(0.0);
         if (shift - old).abs() > 0.001 {
             let delta = shift - old;
-            if let Some(c) = pl.clusters.get_mut(tj) {
+            if let Some(c) = Arc::make_mut(&mut pl.clusters).get_mut(tj) {
                 c.adv = shift;
             }
             let from = tj + 1 - self.c0;

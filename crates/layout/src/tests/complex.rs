@@ -54,7 +54,7 @@ fn myanmar_without_spaces_wraps_between_syllables() {
     assert!(pl.lines.len() > 1, "a long Myanmar paragraph wraps");
     let breaks = wordcraft_doc::cluster::myanmar_breaks(&text);
     // A line may end before each syllable: before မာ and စာ, never before န် (a final).
-    for c in &pl.clusters {
+    for c in pl.clusters.iter() {
         assert_eq!(c.break_after, breaks.contains(&c.end), "break after {}", c.end);
     }
     assert!(pl.clusters.iter().any(|c| c.break_after && c.end == 12) && !pl.clusters.iter().any(|c| c.break_after && c.end == 6));

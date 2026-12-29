@@ -7764,7 +7764,7 @@ fn formats_past_65536_in_a_paragraph_keep_their_own_style() {
     };
     assert!(para.styles.len() > n, "{} styles for {n} formats", para.styles.len());
     let mut last = 0;
-    for c in &para.clusters {
+    for c in para.clusters.iter() {
         let i = c.start / 3;
         let rc = &para.styles[c.style as usize].rc;
         let want = props(i);
@@ -10179,7 +10179,7 @@ fn east_asian_text_takes_the_asian_font_and_latin_text_the_latin_font() {
     let para =
         l.pages.iter().flat_map(|p| p.items.iter()).find_map(|it| if let Placed::Lines { para, .. } = it { Some(para) } else { None }).unwrap();
     let (latin_face, asian_face) = (resolve(latin).face.id(), resolve(&asian).face.id());
-    for c in &para.clusters {
+    for c in para.clusters.iter() {
         let Some(ch) = text.get(c.start..c.end).and_then(|s| s.chars().next()).filter(|ch| !ch.is_whitespace()) else { continue };
         let face = para.styles[c.style as usize].face.id();
         let want = if ch.is_ascii() { latin_face } else { asian_face };
@@ -13147,7 +13147,7 @@ fn cell_breaks_take_no_height() {
             .unwrap();
         assert_eq!(para.lines.len(), 1);
         assert!(!para.clusters.iter().any(|c| c.kind == para::ClKind::PageBreak));
-        for c in &para.clusters {
+        for c in para.clusters.iter() {
             assert!(text.is_char_boundary(c.start) && text.is_char_boundary(c.end));
             if text.get(c.start..c.end) == Some("\u{000c}") {
                 assert_eq!(c.kind, para::ClKind::Marker);

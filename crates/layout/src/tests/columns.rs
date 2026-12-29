@@ -2,8 +2,8 @@
 //! width of each column it goes through.
 use super::rect_shape;
 use crate::*;
-use wordcraft_doc::para::{Anchor, COLUMN_BREAK, Float, PAGE_BREAK, Wrap};
-use wordcraft_doc::props::Rgb;
+use wordcraft_doc::para::{Anchor, COLUMN_BREAK, Float, OBJ, PAGE_BREAK, Wrap};
+use wordcraft_doc::props::{LineSpacing, Rgb};
 use wordcraft_doc::section::{SectionProps, SectionStart};
 use wordcraft_doc::{Pos, para_block};
 
@@ -431,4 +431,159 @@ fn levelling_columns_never_leaves_a_paragraph_out() {
         lost.extend((0..d.body.len()).filter(|i| !shown(*i)).map(|i| (case, i)));
     }
     assert!(lost.is_empty(), "(case, paragraph on no page): {lost:?}");
+}
+
+/// A row of text both sides of a picture stays together. When a footnote pushes the right half of
+/// the only row left in a column on, the left half goes along, and is broken for its new column
+/// too, though the text after it was broken for that column already.
+#[test]
+fn a_row_moving_on_whole_is_broken_for_its_new_column() {
+    use wordcraft_doc::PartKind;
+    use wordcraft_doc::para::NoteKind;
+    let widths = [NARROW, WIDE, 90.0];
+    for at in 1..120 {
+        let mut p = para(&words(60));
+        p.props.widow_control = Some(false);
+        let mut d = doc(p, &widths, 60.0);
+        // A section above leaves room for one row on the first page.
+        let mut above = para("Above.");
+        above.props.line_spacing = Some(LineSpacing::Exactly(35.0));
+        above.section = Some(Box::new(d.last_section.clone()));
+        d.last_section.start = SectionStart::Continuous;
+        d.body.insert(0, para_block(above));
+        // In the middle of the second column, as high as the page.
+        let (x, y) = (d.last_section.margin_left + NARROW + GAP + 100.0, d.last_section.margin_top);
+        let f = Float { wrap: Wrap::Square, h_rel: Anchor::Page, v_rel: Anchor::Page, x, y, ..Default::default() };
+        d.insert_object(&Pos::body(1, 0), rect_shape(60.0, 58.0, f), &Default::default()).unwrap();
+        let id = d.add_part(PartKind::Footnote, vec![para_block(para("Note."))]);
+        let note = InlineObject::NoteRef { kind: NoteKind::Footnote, id, custom: String::new() };
+        let at = OBJ.len_utf8() + at;
+        d.insert_object(&Pos::body(1, at), note, &Default::default()).unwrap();
+        let pieces = pieces(&lay(&d), &widths);
+        // The note is in the right half: the left half fits in the third column, once it
+        // is broken for it.
+        if (43..53).contains(&at) {
+            let first: Vec<usize> = pieces.iter().filter(|p| p.page == 0).map(|p| p.col).collect();
+            assert_eq!(first, [0, 0, 2], "note at {at}: the columns with text on the first page");
+        }
+        for piece in &pieces {
+            for l in &piece.lines {
+                let width = widths[piece.col];
+                let what = format!("note at {at}: line {}..{} in column {} on page {}", l.start, l.stop, piece.col, piece.page);
+                assert!(l.right <= width + 0.01, "{what}: broken for {}", l.right);
+                if piece.col != 1 {
+                    assert!((l.right - width).abs() < 0.01, "{what}: broken for {}", l.right);
+                }
+            }
+        }
+    }
+}
+
+/// The empty line after a column break at the paragraph's end is where an empty paragraph of that
+/// column has it: the caret stands at that column's middle or right edge.
+#[test]
+fn an_empty_last_line_is_as_wide_as_its_own_column() {
+    use wordcraft_doc::props::Align;
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        for (align, bidi) in [(Align::Center, false), (Align::Right, false), (Align::Left, true), (Align::Center, true)] {
+            // One line before the break, and several.
+            for n in [2, 40] {
+                let mut p = para(&format!("{}{COLUMN_BREAK}", words(n)));
+                (p.props.align, p.props.bidi) = (Some(align), Some(bidi));
+                let mut empty = para("");
+                empty.props = p.props.clone();
+                let last = |p: Paragraph, widths: &[f32]| {
+                    let piece = pieces(&lay(&doc(p, widths, 300.0)), widths).pop().unwrap();
+                    let l = piece.lines.last().unwrap().clone();
+                    (piece.col, l.start == l.stop, l.xs[0], l.left, l.right)
+                };
+                let (col, is_empty, x, left, right) = last(p, &widths);
+                assert_eq!((col, is_empty), (1, true));
+                let (.., want_x, want_left, want_right) = last(empty, &widths[1..]);
+                let off = (x - want_x).abs().max((left - want_left).abs()).max((right - want_right).abs());
+                assert!(off < 0.01, "{widths:?} {align:?} {bidi} {n}: at {x} in {left}..{right}, not {want_x} in {want_left}..{want_right}");
+            }
+        }
+    }
+}
+
+/// A right-to-left list paragraph opening with a page break has its number on the next page, at
+/// the right edge of the column there.
+#[test]
+fn a_right_to_left_number_after_a_page_break_is_at_its_own_column_s_edge() {
+    for widths in [[NARROW, WIDE], [WIDE, NARROW]] {
+        let item = |text: String, widths: &[f32], before: &str| {
+            let mut d = doc(para(before), widths, 150.0);
+            d.body.push(para_block(para(&text)));
+            let id = std::sync::Arc::make_mut(&mut d.numbering).add_list(wordcraft_doc::ListKind::Numbered);
+            let p = d.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
+            p.props.numbering = Some(wordcraft_doc::props::NumRef { num: id, level: 0 });
+            p.props.bidi = Some(true);
+            let l = lay(&d);
+            let placed = l.pages.iter().enumerate().flat_map(|(n, pg)| pg.items.iter().map(move |i| (n, i)));
+            let found: Vec<(usize, f32)> = placed
+                .filter_map(|(n, i)| match i {
+                    Placed::Lines { path, para, l0, l1, .. } if *path == Path::top(1) && (*l0..*l1).contains(&para.label_line()) => {
+                        Some((n, para.label.as_ref().unwrap().x))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(found.len(), 1);
+            found[0]
+        };
+        // It starts in the second column; its text is in the first of the next page.
+        let (page, x) = item(format!("{PAGE_BREAK}{}", words(6)), &widths, &format!("{}{COLUMN_BREAK}", words(3)));
+        let (_, want) = item(words(6), &widths[..1], "Before");
+        assert_eq!(page, 1);
+        assert!((x - want).abs() < 0.01, "{widths:?}: the number is at {x}, not {want}");
+    }
+}
+
+fn layouts_of<'a>(l: &'a DocLayout, block: usize) -> Vec<&'a std::sync::Arc<ParaLayout>> {
+    let items = l.pages.iter().flat_map(|p| p.items.iter());
+    items.filter_map(|i| if let Placed::Lines { path, para, .. } = i { (*path == Path::top(block)).then_some(para) } else { None }).collect()
+}
+
+/// A long paragraph's text is shaped once however many columns it runs through: only its later
+/// lines are broken again, and those layouts share the text.
+#[test]
+fn a_long_paragraph_is_shaped_once_for_all_its_columns() {
+    let mut c = LayoutCache::new();
+    let l = layout(&doc(para(&words(900)), &[NARROW, WIDE], 150.0), &mut c, &LayoutOptions::default());
+    assert!(l.pages.len() > 4 && c.len() > 8, "{} pages, {} layouts", l.pages.len(), c.len());
+    let texts: std::collections::HashSet<_> = c.paras.values().map(|pl| std::sync::Arc::as_ptr(&pl.clusters)).collect();
+    assert_eq!(texts.len(), 1, "of {} layouts", c.len());
+}
+
+/// Old layouts are dropped by their size, not only by their number; those of the text shown stay.
+#[test]
+fn layouts_no_longer_shown_are_dropped_before_they_fill_the_memory() {
+    let widths = [NARROW, WIDE];
+    let mut d = doc(para(&words(900)), &widths, 150.0);
+    d.body.push(para_block(para(&words(50))));
+    let len = d.para(StoryRef::Body, &Path::top(0)).unwrap().len();
+    let mut c = LayoutCache::new();
+    let mut type_one = |c: &mut LayoutCache| {
+        d.insert_text(&Pos::body(0, 40), "x", &Default::default()).unwrap();
+        layout(&d, c, &LayoutOptions::default())
+    };
+    type_one(&mut c);
+    let (one, made) = (c.len(), c.made);
+    assert!(made > len * std::mem::size_of::<para::Cluster>(), "{made} bytes counted for {len} characters");
+    for _ in 0..4 {
+        type_one(&mut c);
+    }
+    assert!(c.len() > 4 * (one - 2), "the last letters' layouts are kept: {} of {one} each", c.len());
+    assert!(c.made > 4 * (made - made / 4), "and counted: {} bytes, {made} for the first", c.made);
+    // As after so many letters more.
+    c.made = crate::cache::MAX_UNUSED_BYTES;
+    let l = type_one(&mut c);
+    assert!(c.len() <= one + 1, "{} layouts, {one} in use", c.len());
+    assert_eq!(c.made, 0);
+    for block in [0, 1] {
+        for pl in layouts_of(&l, block) {
+            assert!(c.paras.values().any(|k| std::sync::Arc::ptr_eq(k, pl)), "a layout shown stays");
+        }
+    }
 }

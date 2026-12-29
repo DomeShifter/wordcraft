@@ -797,13 +797,14 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         rp,
         substituted: b.substituted,
         styles: b.styles,
-        glyphs: b.glyphs,
-        clusters: b.clusters,
+        glyphs: Arc::new(b.glyphs),
+        clusters: Arc::new(b.clusters),
         shown: b.shown,
         lines: Vec::new(),
         label,
         height: 0.0,
         text_len: p.text.len(),
+        mark_style,
         joined_cluster_starts,
         has_page_fields,
         notes,
@@ -832,7 +833,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     let gone = mark_left_out && (p.text.is_empty() || left.first() == Some(&(0..p.text.len())));
     pl.left_out = left;
     keep_graphemes_whole(&mut pl);
-    break_lines(&mut pl, env, mark_style, env.label.as_ref().map(|(_, l)| l));
+    break_lines(&mut pl, env, env.label.as_ref().map(|(_, l)| l));
     if gone {
         collapse(&mut pl);
     }
@@ -841,12 +842,13 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
 
 /// Neither ordinary nor hyphenated wrapping may split a drawing group inside a grapheme.
 fn keep_graphemes_whole(pl: &mut ParaLayout) {
-    for c in &mut pl.clusters {
+    let clusters = Arc::make_mut(&mut pl.clusters);
+    for c in clusters.iter_mut() {
         c.break_after &= pl.joined_cluster_starts.binary_search(&c.end).is_err();
     }
-    pl.hyph_after.retain(|&k| pl.clusters.get(k as usize).is_some_and(|c| pl.joined_cluster_starts.binary_search(&c.end).is_err()));
+    pl.hyph_after.retain(|&k| clusters.get(k as usize).is_some_and(|c| pl.joined_cluster_starts.binary_search(&c.end).is_err()));
     for k in pl.hyph_after.clone() {
-        if let Some(c) = pl.clusters.get_mut(k as usize) {
+        if let Some(c) = clusters.get_mut(k as usize) {
             c.break_after = true;
         }
     }
