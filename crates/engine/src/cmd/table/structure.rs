@@ -1,6 +1,7 @@
 use super::cells::{cell, selected_cells};
 use super::clear::{cell_prefix, guard_delete, text_spans};
 use super::layout::{fix_caret, sync_cell_widths};
+use super::suggested::{delete_rows, insert_rows};
 use super::{Block, CmdError, CmdResult, Paragraph, Pos, Selection, Session, Value, json, p, sel_result};
 use wordcraft_doc::Path;
 
@@ -9,10 +10,7 @@ pub(in crate::cmd) fn row(s: &mut Session, below: bool) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let cells = selected_cells(s);
     let n = cells.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len().max(1);
-    let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
-    for _ in 0..n {
-        t.insert_row(if below { r + 1 } else { r }, r);
-    }
+    insert_rows(s, s.sel.focus.story, &tp, if below { r + 1 } else { r }, r, n)?;
     fix_caret(s, &tp, if below { r + 1 } else { r }, c)
 }
 
@@ -43,15 +41,7 @@ pub(super) fn del_row(s: &mut Session, _: &Value) -> CmdResult {
     if rows.len() >= s.doc.table(story, &tp).map_or(0, |t| t.rows.len()) {
         return del_table(s, &Value::Null);
     }
-    let prefixes: Vec<Vec<u32>> = rows.iter().map(|rr| tp.0.iter().copied().chain([*rr as u32]).collect()).collect();
-    let spans = text_spans(s, story, &prefixes);
-    if let Some(done) = guard_delete(s, &spans)? {
-        return Ok(done);
-    }
-    for row in prefixes.into_iter().rev() {
-        crate::cmd::review::remove_row(s, story, &Path(row))?;
-    }
-    fix_caret(s, &tp, r, 0)
+    if delete_rows(s, story, &tp, &rows)? { sel_result(s) } else { fix_caret(s, &tp, r, 0) }
 }
 
 pub(super) fn del_col(s: &mut Session, _: &Value) -> CmdResult {
@@ -122,14 +112,11 @@ pub(in crate::cmd) fn selected_table(s: &Session) -> Option<Path> {
 
 /// Delete Table for the table at `tp` (in the selection's story): tracked when Track Changes is on.
 pub(in crate::cmd) fn delete_table_at(s: &mut Session, tp: &Path) -> CmdResult {
-    let tp = tp.clone();
     let story = s.sel.focus.story;
-    let spans = text_spans(s, story, std::slice::from_ref(&tp.0));
-    if let Some(done) = guard_delete(s, &spans)? {
-        return Ok(done);
+    let rows = (0..s.doc.table(story, tp).map_or(0, |t| t.rows.len())).collect();
+    if !delete_rows(s, story, tp, &rows)? {
+        s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp.clone(), off: 0 }));
     }
-    s.doc.remove_block(story, &tp)?;
-    s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp, off: 0 }));
     sel_result(s)
 }
 

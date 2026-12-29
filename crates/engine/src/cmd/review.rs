@@ -34,7 +34,7 @@ use proofing::{
     add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
 };
 pub(crate) use refuse::refuse_all;
-pub(crate) use rows::{Settling, remove_row};
+pub(crate) use rows::{Settling, is_own_row, remove_row, remove_table};
 pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestion_groups};
 use suggestions::{list_suggestions, resolve_then};
 

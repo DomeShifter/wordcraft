@@ -5,7 +5,7 @@
 //! keeps the row, and when all of it went the row goes too. A selection over the whole row, or
 //! settling everything, settles the mark as well. Only a row with nothing left in it goes: words
 //! nobody suggested, or somebody else's open suggestion, keep it as an ordinary row, so no text
-//! goes unseen.
+//! goes unseen. An added row whose last words go with somebody's accepted deletion goes with them.
 //!
 //! The price: when that other suggestion is refused later, an empty row stays, which settling all
 //! at once would have taken away. The file has no place to say that a row is waiting.
@@ -105,7 +105,10 @@ impl Settling {
                 (*accept, done(ins, &t.ins_by, *accept, &left.open.ins_by), done(del, &t.del_by, !*accept, &left.open.del_by))
             }
         };
-        if (if accept { deleted } else { added }) && left.is_nothing() {
+        // An addition that lost its last words to an accepted deletion, after the rest of it was
+        // refused, has no card left to settle it by.
+        let emptied = ins.is_some() && matches!(self, Settling::Some { rows, .. } if rows.get(path).is_some_and(|t| !t.del_by.is_empty()));
+        if (if accept { deleted || emptied } else { added }) && left.is_nothing() {
             return Ok(true);
         }
         let table = Path(path.0[..path.0.len() - 1].to_vec());
@@ -120,26 +123,39 @@ impl Settling {
 /// what was in it goes too; one that began or ended there does so at the nearest text before the
 /// row (or at the start of the text). Returns the path of what went.
 pub(crate) fn remove_row(s: &mut Session, story: StoryRef, path: &Path) -> Result<Path, CmdError> {
-    let comments: BTreeSet<u32> = if s.doc.comments.is_empty() { BTreeSet::new() } else { comments_in(&s.doc, story, path) };
     let table = Path(path.0[..path.0.len() - 1].to_vec());
-    let t = s.doc.table_mut(story, &table)?;
-    let gone = if t.rows.len() > 1 {
-        t.delete_row(path.last());
-        path.clone()
-    } else {
-        s.doc.remove_block(story, &table)?;
-        table
-    };
-    if !comments.is_empty() {
-        let before = s.doc.para_paths(story).into_iter().rfind(|p| *p < gone);
-        let at = before.map_or_else(|| s.doc.start_of(story), |path| Pos { story, off: s.doc.para(story, &path).map_or(0, Paragraph::len), path });
-        super::drop_emptied_comments(s, &comments, at)?;
+    if s.doc.table(story, &table).is_none_or(|t| t.rows.len() <= 1) {
+        remove_table(s, story, &table)?;
+        return Ok(table);
     }
-    Ok(gone)
+    let comments = comments_in(&s.doc, story, path);
+    s.doc.table_mut(story, &table)?.delete_row(path.last());
+    mend_comments(s, story, &comments, path)?;
+    Ok(path.clone())
 }
 
-/// The comments that begin or end in the row at `path`.
+/// Take out the whole table at `path`, with its comments as [`remove_row`] does.
+pub(crate) fn remove_table(s: &mut Session, story: StoryRef, path: &Path) -> Result<(), CmdError> {
+    let comments = comments_in(&s.doc, story, path);
+    s.doc.remove_block(story, path)?;
+    mend_comments(s, story, &comments, path)
+}
+
+/// The comments that began or ended in what went from `gone`: see [`remove_row`].
+fn mend_comments(s: &mut Session, story: StoryRef, comments: &BTreeSet<u32>, gone: &Path) -> Result<(), CmdError> {
+    if !comments.is_empty() {
+        let before = s.doc.para_paths(story).into_iter().rfind(|p| p < gone);
+        let at = before.map_or_else(|| s.doc.start_of(story), |path| Pos { story, off: s.doc.para(story, &path).map_or(0, Paragraph::len), path });
+        super::drop_emptied_comments(s, comments, at)?;
+    }
+    Ok(())
+}
+
+/// The comments that begin or end in the row or table at `path`.
 fn comments_in(doc: &Document, story: StoryRef, path: &Path) -> BTreeSet<u32> {
+    if doc.comments.is_empty() {
+        return BTreeSet::new();
+    }
     let paras = doc.para_paths(story).into_iter().filter(|p| p.0.starts_with(&path.0));
     paras
         .filter_map(|p| doc.para(story, &p))
@@ -151,11 +167,50 @@ fn comments_in(doc: &Document, story: StoryRef, path: &Path) -> BTreeSet<u32> {
         .collect()
 }
 
+/// Whether the row at `path` is `who`'s own suggestion with everything in it: the text, the ends of
+/// the cells, the rows of inner tables. Somebody else's deletion of any of it doesn't change that.
+pub(crate) fn is_own_row(doc: &Document, story: StoryRef, path: &Path, who: &str) -> bool {
+    row_at(doc, story, path).is_some_and(|row| {
+        let left = Left::of(doc, row);
+        row.props.ins.is_some_and(|r| author(doc, r) == who) && !left.old && left.open.ins_by.iter().all(|a| a == who)
+    })
+}
+
+/// How many rows `who` deleted and how many they added among `pieces` of their suggestion. An inner
+/// table's rows go with the row it is in.
+pub(super) fn count(doc: &Document, story: StoryRef, who: &str, pieces: &[super::Piece]) -> (usize, usize) {
+    let (mut deleted, mut added) = (BTreeSet::new(), BTreeSet::new());
+    for pc in pieces {
+        let by = |row: &Row| {
+            let mark = if pc.del.is_some() { row.props.del } else { row.props.ins };
+            mark.is_some_and(|r| author(doc, r) == who)
+        };
+        if let Some(path) = rows_around(&pc.path).filter(|p| row_at(doc, story, p).is_some_and(by)).last() {
+            if pc.del.is_some() { &mut deleted } else { &mut added }.insert(path);
+        }
+    }
+    (deleted.len(), added.len())
+}
+
+/// Whether a suggestion of `who` may go on from the text at `a` to the text at `b`: not from a row
+/// they added or deleted into one that only has words of theirs, nor the other way round. All that is in one
+/// such row goes together, inner tables too.
+pub(super) fn may_join(doc: &Document, story: StoryRef, who: &str, a: &Path, b: &Path) -> bool {
+    let in_theirs = |path: &Path| {
+        rows_around(path)
+            .filter_map(|r| row_at(doc, story, &r))
+            .any(|row| [row.props.ins, row.props.del].into_iter().flatten().any(|r| author(doc, r) == who))
+    };
+    in_theirs(a) == in_theirs(b)
+}
+
 /// What a row holds.
 #[derive(Default)]
 struct Left {
     /// Words, a picture, a note or a table that nobody suggested.
     words: bool,
+    /// Anything at all that nobody added: also blanks, the end of a cell, an inner table's row.
+    old: bool,
     /// What is still suggested, and by whom.
     open: Touched,
 }
@@ -174,7 +229,7 @@ impl Left {
                     Block::Para(p) => left.para(doc, p),
                     Block::Table(t) => {
                         for row in &t.rows {
-                            left.add(doc, row.props.ins, row.props.del, true);
+                            left.add(doc, row.props.ins, row.props.del, true, true);
                             rows.push(row);
                         }
                     }
@@ -187,18 +242,18 @@ impl Left {
     fn para(&mut self, doc: &Document, p: &Paragraph) {
         for (r, c) in p.run_ranges() {
             let start = r.start;
-            let any = p.text.get(r).unwrap_or("").char_indices().any(|(i, ch)| match ch {
-                OBJ => p.object_at(start + i).is_some_and(|o| !is_anchor(o)),
-                ch => !ch.is_whitespace(),
-            });
-            self.add(doc, c.ins, c.del, any);
+            let mut real =
+                p.text.get(r).unwrap_or("").char_indices().filter(|(i, ch)| *ch != OBJ || p.object_at(start + i).is_some_and(|o| !is_anchor(o)));
+            let some = real.clone().next().is_some();
+            self.add(doc, c.ins, c.del, real.any(|(_, ch)| !ch.is_whitespace()), some);
         }
-        self.add(doc, p.mark.ins, p.mark.del, false);
+        self.add(doc, p.mark.ins, p.mark.del, false, true);
     }
 
-    fn add(&mut self, doc: &Document, ins: Option<u32>, del: Option<u32>, any: bool) {
+    fn add(&mut self, doc: &Document, ins: Option<u32>, del: Option<u32>, words: bool, some: bool) {
         self.open.add(doc, ins, del);
-        self.words |= any && ins.is_none() && del.is_none();
+        self.old |= some && ins.is_none();
+        self.words |= words && ins.is_none() && del.is_none();
     }
 }
 

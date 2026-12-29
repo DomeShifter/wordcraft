@@ -125,7 +125,7 @@ fn was_numbered(doc: &Document, p: &Paragraph) -> bool {
 struct Words {
     suggested: bool,
     kept: bool,
-    /// The row says itself whether it was there before the suggestions, or one of the table does.
+    /// The row says itself whether it was there before the suggestions.
     marked: bool,
 }
 
@@ -166,8 +166,8 @@ fn is_row(path: &Path) -> bool {
 
 /// The tables and rows of `story` with suggested words and no others, in document order. A row
 /// that takes part in a merged cell only goes with its whole table. This is a guess from the
-/// words, for rows without a mark of their own: a marked row goes or stays by its mark, and a table
-/// with one goes when its last row does.
+/// words, for rows without a mark of their own: a marked row goes or stays by its mark. A table put
+/// in has no marks, so it goes by its other rows, whatever was added to it since.
 fn suggested_tables(doc: &Document, story: StoryRef, notes: &BTreeSet<u32>) -> BTreeSet<Path> {
     let mut tables: BTreeMap<Path, BTreeMap<u32, Words>> = BTreeMap::new();
     for path in doc.para_paths(story) {
@@ -176,18 +176,17 @@ fn suggested_tables(doc: &Document, story: StoryRef, notes: &BTreeSet<u32>) -> B
         for at in (1..path.0.len()).step_by(3).rev() {
             let row = tables.entry(Path(path.0[..at].to_vec())).or_default().entry(path.0[at]).or_default();
             row.add(doc, p, notes);
-            // A deleted row was there, and what it is in too.
-            row.kept |= in_old_row;
             if let Some(props) = row_at(doc, story, &Path(path.0[..=at].to_vec())).map(|r| &r.props) {
                 row.marked |= props.is_marked();
                 in_old_row |= props.del.is_some() && props.ins.is_none();
             }
+            // A deleted row was there, and what it is in too.
+            row.kept |= in_old_row;
         }
     }
     let mut out = BTreeSet::new();
     for (path, rows) in tables {
-        let whole =
-            Words { suggested: rows.values().any(|w| w.suggested), kept: rows.values().any(|w| w.kept), marked: rows.values().any(|w| w.marked) };
+        let whole = Words { suggested: rows.values().any(|w| w.suggested && !w.marked), kept: rows.values().any(|w| w.kept), marked: false };
         if whole.go() {
             out.insert(path);
             continue;

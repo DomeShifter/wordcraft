@@ -163,10 +163,16 @@ fn row_to_text(row: wordcraft_doc::Row, sep: Option<char>, out: &mut Vec<Block>)
         return;
     };
     let mut line: Option<Paragraph> = None;
+    let suggested = row.props.is_marked();
+    let mut end = wordcraft_doc::CharProps::default();
     for (ci, cell) in row.cells.into_iter().enumerate() {
         if ci > 0 {
             // The separator takes no formatting from the text before it.
-            line.get_or_insert_with(Paragraph::new).append(Paragraph::with_text(sep.encode_utf8(&mut [0; 4]), Default::default()));
+            line.get_or_insert_with(Paragraph::new).append(Paragraph::with_text(sep.encode_utf8(&mut [0; 4]), std::mem::take(&mut end)));
+        }
+        // In a suggested row it stands for the end of the cell, and is as much a suggestion.
+        if let Some(Block::Para(p)) = cell.blocks.last().map(|b| &**b).filter(|_| suggested) {
+            (end.ins, end.del) = (p.mark.ins, p.mark.del);
         }
         let mut first = true;
         for b in cell.blocks {
