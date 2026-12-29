@@ -192,8 +192,9 @@ fn justified_lines_end_at_their_own_column_s_edge() {
 
 #[test]
 fn right_to_left_text_starts_at_its_own_column_s_right_edge() {
-    // `xs` are the letters' starts: in English words the last one's end is a letter further.
-    for (text, letter) in [(words(150), 12.0), ("עמודה של טקסט הממשיכה אל הבאה ".repeat(25).trim_end().to_string(), 0.6)] {
+    // `xs` are the letters' left sides: the first one's right side is a letter further.
+    let letter = 12.0;
+    for text in [words(150), "עמודה של טקסט הממשיכה אל הבאה ".repeat(25).trim_end().to_string()] {
         let mut p = para(&text);
         p.props.bidi = Some(true);
         p.props.indent_left = Some(12.0);
