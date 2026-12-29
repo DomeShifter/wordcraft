@@ -59,7 +59,7 @@ fn columns_patch_writes_only_what_is_given() {
 #[test]
 fn columns_patch_leaves_a_files_own_numbers() {
     // More columns than the command makes, and widths that don't fit the text.
-    let wide = own(&[(300.0, 20.0), (300.0, 0.0)]);
+    let wide = own(&[(300.0, 20.0), (200.0, 0.0)]);
     let mut s = sections(&[cols(20, 5.0, false), wide.clone()]);
     patch(&mut s, "document", json!({"separator": true})).unwrap();
     assert_eq!(now(&s), [cols(20, 5.0, true), wide.clone()]);
