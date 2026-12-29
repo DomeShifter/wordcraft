@@ -1,3 +1,4 @@
+use super::rows::Settling;
 use super::{CmdError, CmdResult, InlineObject, Paragraph, Pos, Selection, Session, StoryRef, Value, fmt_revisions, json, p, pos_json, sel_result};
 
 /// Accept or reject the tracked formatting and text of `from..to` in one paragraph (not its mark).
@@ -191,9 +192,11 @@ fn resolve_loose_blocks(blocks: &mut wordcraft_doc::Blocks, accept: bool) -> Res
 fn resolve_all(s: &mut Session, accept: bool) -> CmdResult {
     let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k))).collect();
     for st in stories {
-        for path in s.doc.para_paths(st).into_iter().rev() {
-            let len = s.doc.para(st, &path).map(|p| p.len()).unwrap_or(0);
-            resolve_para(s, st, &path, (0, len), (true, true), accept)?;
+        let paths = s.doc.para_paths(st);
+        for (i, path) in paths.iter().enumerate().rev() {
+            let len = s.doc.para(st, path).map(|p| p.len()).unwrap_or(0);
+            resolve_para(s, st, path, (0, len), (true, true), accept)?;
+            Settling::All { accept }.settled(s, st, path, i.checked_sub(1).map(|k| &paths[k]))?;
         }
     }
     resolve_rest(s, accept)?;
@@ -307,17 +310,32 @@ fn resolve_sel(s: &mut Session, accept: bool, next: bool) -> CmdResult {
     };
     // Moves with an end in the range: their other ends go with them.
     let moves = crate::cmd::moves::names_in(s, &a, &b, caret_mark.as_ref());
-    for path in s.doc.paths_between(&a, &b).into_iter().rev() {
-        let len = s.doc.para(a.story, &path).map(|p| p.len()).unwrap_or(0);
-        let from = if path == a.path { a.off } else { 0 };
-        let to = if path == b.path { b.off } else { len };
-        // A paragraph's mark is in the selection when the selection goes on past it.
-        let mark = path != b.path || caret_mark.as_ref() == Some(&path);
-        let props = (ranged && (path != b.path || to > from)) || caret_props.as_ref() == Some(&path);
-        resolve_para(s, a.story, &path, (from, to), (mark, props), accept)?;
-        if ranged {
-            resolve_cell(s, a.story, &path, accept)?;
+    let paths = s.doc.paths_between(&a, &b);
+    // What of the paragraph at `path` the selection has, and whether its mark, which it has when
+    // it goes on past it.
+    let part = |p: &Paragraph, path: &wordcraft_doc::Path| {
+        let (from, to) = (if *path == a.path { a.off } else { 0 }, if *path == b.path { b.off } else { p.len() });
+        (from, to, *path != b.path || caret_mark.as_ref() == Some(path))
+    };
+    let mut rows = Settling::some(accept);
+    for path in &paths {
+        let Some(p) = s.doc.para(a.story, path) else { continue };
+        let (from, to, mark) = part(p, path);
+        for (_, c) in p.run_ranges().filter(|(r, _)| r.end > from && r.start < to) {
+            rows.touch(&s.doc, a.story, path, c.ins, c.del);
         }
+        if mark {
+            rows.touch(&s.doc, a.story, path, p.mark.ins, p.mark.del);
+        }
+    }
+    for (i, path) in paths.iter().enumerate().rev() {
+        let (from, to, mark) = s.doc.para(a.story, path).map_or((0, 0, false), |p| part(p, path));
+        let props = (ranged && (*path != b.path || to > from)) || caret_props.as_ref() == Some(path);
+        resolve_para(s, a.story, path, (from, to), (mark, props), accept)?;
+        if ranged {
+            resolve_cell(s, a.story, path, accept)?;
+        }
+        rows.settled(s, a.story, path, i.checked_sub(1).map(|k| &paths[k]))?;
     }
     crate::cmd::moves::resolve(s, &moves, accept)?;
     s.sel = Selection::caret(a);

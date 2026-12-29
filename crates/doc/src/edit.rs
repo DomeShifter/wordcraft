@@ -427,6 +427,9 @@ impl Relink<'_> {
                     }
                     for row in t.rows.iter_mut() {
                         self.shift_change(&mut row.props.fmt_change);
+                        for mark in [&mut row.props.ins, &mut row.props.del] {
+                            *mark = mark.and_then(|r| self.rev_id(r));
+                        }
                         for cell in row.cells.iter_mut() {
                             self.shift_change(&mut cell.props.fmt_change);
                             todo.extend(cell.blocks.iter_mut().map(Arc::make_mut));
@@ -973,6 +976,7 @@ impl Document {
         let mut blocks = self.copy_blocks(a, b);
         // Half a content control (one marker without the other) isn't copied.
         crate::control::balance_blocks(&mut blocks);
+        crate::table::unmark_rows(&mut blocks);
         let parts = self.text_box_parts(&blocks);
         Fragment { blocks, parts }
     }
@@ -995,6 +999,7 @@ impl Document {
     /// `blocks` as a fragment: half content controls dropped, text boxes copied along.
     fn fragment_of(&self, mut blocks: Vec<Block>) -> Fragment {
         crate::control::balance_blocks(&mut blocks);
+        crate::table::unmark_rows(&mut blocks);
         let parts = self.text_box_parts(&blocks);
         Fragment { blocks, parts }
     }

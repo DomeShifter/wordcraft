@@ -15,7 +15,9 @@ const DATE: &str = r#"w:date="2026-03-01T10:00:00Z""#;
 
 /// The empty elements for the marks `m`, as they stand in `w:trPr` and in an end mark's `w:rPr`.
 fn marks(m: &str) -> String {
-    m.split_whitespace().map(|x| format!(r#"<w:{} w:id="9" w:author="{}" {DATE}/>"#, if x.starts_with('+') { "ins" } else { "del" }, &x[1..])).collect()
+    m.split_whitespace()
+        .map(|x| format!(r#"<w:{} w:id="9" w:author="{}" {DATE}/>"#, if x.starts_with('+') { "ins" } else { "del" }, &x[1..]))
+        .collect()
 }
 
 fn words(m: &str, text: &str) -> String {
@@ -85,12 +87,16 @@ fn rows(doc: &Document) -> Vec<String> {
     let mut xml = String::new();
     zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
     let text = |x: &str| -> String {
-        let words = |t: &str| ["t>", "t ", "delText>", "delText "].iter().any(|n| t.starts_with(n)).then(|| t.split(['>', '<']).nth(1).unwrap_or("").to_string());
+        let words = |t: &str| {
+            ["t>", "t ", "delText>", "delText "].iter().any(|n| t.starts_with(n)).then(|| t.split(['>', '<']).nth(1).unwrap_or("").to_string())
+        };
         x.split("<w:").filter_map(words).collect::<Vec<_>>().join(" ")
     };
     let mark = |x: &str| -> String {
         let pr = x.split("<w:tc>").next().unwrap_or("").split("<w:trPr>").nth(1).unwrap_or("").split("<w:trPrChange").next().unwrap_or("");
-        let one = |el: &str, sign: &str| pr.split(el).nth(1).and_then(|a| a.split("w:author=\"").nth(1)).and_then(|a| a.split('"').next()).map(|a| format!("{sign}{a}"));
+        let one = |el: &str, sign: &str| {
+            pr.split(el).nth(1).and_then(|a| a.split("w:author=\"").nth(1)).and_then(|a| a.split('"').next()).map(|a| format!("{sign}{a}"))
+        };
         [one("<w:ins ", "+"), one("<w:del ", "-")].into_iter().flatten().collect::<Vec<_>>().join(" ")
     };
     xml.split("<w:tr>").skip(1).map(|r| r.split("</w:tbl>").next().unwrap_or("")).map(|r| format!("{}:{}", mark(r), text(r))).collect()
@@ -127,10 +133,9 @@ fn rows_added_and_deleted_in_word_keep_their_marks() {
 
 #[test]
 fn accept_all_and_reject_all_settle_the_rows() {
-    for (all, left) in [
-        ("review.acceptAll", vec![":Plant Count", ":Fern 3", ":", ":Ivy 9"]),
-        ("review.rejectAll", vec![":Plant Count", ":Moss 7", ":", ":Ivy 9"]),
-    ] {
+    for (all, left) in
+        [("review.acceptAll", vec![":Plant Count", ":Fern 3", ":", ":Ivy 9"]), ("review.rejectAll", vec![":Plant Count", ":Moss 7", ":", ":Ivy 9"])]
+    {
         let mut s = every_kind();
         let before = serde_json::to_value(&s.doc).unwrap();
         run(&mut s, all, json!({}));
@@ -255,7 +260,11 @@ fn a_table_goes_with_its_last_row() {
     for (m, accept, all) in [("+Ana", false, "review.rejectAll"), ("-Ana", true, "review.acceptAll")] {
         for by_card in [false, true] {
             let mut s = with_table(&rows_of(m));
-            if by_card { settle(&mut s, "Ana", accept) } else { run(&mut s, all, json!({})) }
+            if by_card {
+                settle(&mut s, "Ana", accept)
+            } else {
+                run(&mut s, all, json!({}))
+            }
             assert_eq!(s.doc.plain_text(StoryRef::Body), "Before.\nAfter.", "{m}, by card: {by_card}");
             assert!(s.doc.table(StoryRef::Body, &Path(vec![1])).is_none());
         }
@@ -395,4 +404,24 @@ fn the_inspector_sees_an_empty_marked_row() {
     let mut s = with_table(&[whole("", "Plant", "Count"), whole("+Ana", "", "")]);
     let found = s.run("file.inspect", &json!({})).unwrap();
     assert_eq!(found["found"]["revisions"], 1, "{found}");
+}
+
+/// Whatever is left in the list of suggestions, printing never asks for the settled copy twice: a
+/// table deeper than the text goes, and a list no text belongs to.
+#[test]
+fn printing_ends_whatever_is_left_in_the_list() {
+    let mut inner = whole("+Ana", "Fern", "3");
+    for _ in 0..24 {
+        inner = row("+Ana", &(cell(&(table(&[inner]) + &para("+Ana", ""))) + &cell(&para("+Ana", ""))));
+    }
+    let deep = with_table(&[whole("", "Plant", "Count"), inner]);
+    let mut left = with_table(&[whole("", "Plant", "Count")]);
+    left.doc.revisions = deep.doc.revisions.clone();
+    for s in [&deep, &left] {
+        assert!(!s.doc.revisions.is_empty());
+        // `print_settled` is the end of the way: it prints with the list as it is.
+        for (pdf, _) in [s.print_pdf(&json!({})).unwrap(), s.print_settled(&json!({}), true).unwrap()] {
+            assert!(pdf.starts_with(b"%PDF"));
+        }
+    }
 }

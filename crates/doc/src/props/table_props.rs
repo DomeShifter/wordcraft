@@ -245,9 +245,28 @@ pub struct RowProps {
     pub grid_after: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub w_after: Option<f32>,
+    /// The revision that added this row (`w:ins`) and the one that deleted it (`w:del`): the row
+    /// itself, not its text, which has marks of its own. Formatting changes and copies of the row
+    /// leave them out ([`Self::unmarked`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ins: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub del: Option<u32>,
     /// Tracked formatting change (`w:trPrChange`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fmt_change: Option<Box<PropChange<RowProps>>>,
+}
+
+impl RowProps {
+    /// Whether the row is a suggested addition or deletion.
+    pub fn is_marked(&self) -> bool {
+        self.ins.is_some() || self.del.is_some()
+    }
+
+    /// These properties for another row: one made from this one wasn't added or deleted with it.
+    pub fn unmarked(&self) -> RowProps {
+        RowProps { ins: None, del: None, ..self.clone() }
+    }
 }
 
 fn is_zero(v: &u32) -> bool {

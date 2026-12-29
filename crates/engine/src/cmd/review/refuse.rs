@@ -9,6 +9,7 @@ use wordcraft_doc::para::{InlineObject, OBJ};
 use wordcraft_doc::{Document, Paragraph, Part, PartKind, Path, Pos, StoryRef, props::VMerge};
 
 use super::changes::{resolve_para, resolve_rest};
+use super::rows::{Settling, row_at};
 use crate::{CmdError, Selection, Session};
 
 /// Refuse every open suggestion in `s`.
@@ -33,13 +34,15 @@ pub(crate) fn refuse_all(s: &mut Session) -> Result<(), CmdError> {
     }
     s.doc.parts.retain(|id, _| !notes.contains(id));
     for story in stories(&s.doc) {
-        for path in s.doc.para_paths(story).into_iter().rev() {
-            let Some(p) = s.doc.para(story, &path) else { continue };
+        let paths = s.doc.para_paths(story);
+        for (i, path) in paths.iter().enumerate().rev() {
             // Paragraphs nobody suggested anything in stay the same ones.
-            if !is_marked(p) && !p.objects.iter().any(|o| is_note(o, &notes)) {
-                continue;
+            if s.doc.para(story, path).is_some_and(|p| is_marked(p) || p.objects.iter().any(|o| is_note(o, &notes))) {
+                refuse_para(s, story, path, &notes, &mut kept)?;
             }
-            refuse_para(s, story, &path, &notes, &mut kept)?;
+            for gone in (Settling::All { accept: false }).settled(s, story, path, i.checked_sub(1).map(|k| &paths[k]))? {
+                kept.gone(story, &gone);
+            }
         }
     }
     resolve_rest(s, false)?;
@@ -89,7 +92,7 @@ fn hand_on_anchors(s: &mut Session, story: StoryRef, path: &Path) -> Result<usiz
     Ok(len)
 }
 
-fn is_anchor(o: &InlineObject) -> bool {
+pub(super) fn is_anchor(o: &InlineObject) -> bool {
     matches!(
         o,
         InlineObject::BookmarkStart { .. } | InlineObject::BookmarkEnd { .. } | InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }
@@ -117,11 +120,13 @@ fn was_numbered(doc: &Document, p: &Paragraph) -> bool {
     props.numbering.or_else(|| doc.styles.resolve_para(props).numbering).is_some_and(|n| n.num != 0)
 }
 
-/// What a paragraph holds besides blanks, anchors and the numbers of notes that go.
+/// What a paragraph or row holds besides blanks, anchors and the numbers of notes that go.
 #[derive(Clone, Copy, Default)]
 struct Words {
     suggested: bool,
     kept: bool,
+    /// The row says itself whether it was there before the suggestions, or one of the table does.
+    marked: bool,
 }
 
 impl Words {
@@ -138,7 +143,7 @@ impl Words {
         }
     }
     fn go(self) -> bool {
-        self.suggested && !self.kept
+        self.suggested && !self.kept && !self.marked
     }
 }
 
@@ -160,19 +165,29 @@ fn is_row(path: &Path) -> bool {
 }
 
 /// The tables and rows of `story` with suggested words and no others, in document order. A row
-/// that takes part in a merged cell only goes with its whole table.
+/// that takes part in a merged cell only goes with its whole table. This is a guess from the
+/// words, for rows without a mark of their own: a marked row goes or stays by its mark, and a table
+/// with one goes when its last row does.
 fn suggested_tables(doc: &Document, story: StoryRef, notes: &BTreeSet<u32>) -> BTreeSet<Path> {
     let mut tables: BTreeMap<Path, BTreeMap<u32, Words>> = BTreeMap::new();
     for path in doc.para_paths(story) {
         let Some(p) = doc.para(story, &path).filter(|_| path.0.len() > 3) else { continue };
-        for at in (1..path.0.len()).step_by(3) {
+        let mut in_old_row = false;
+        for at in (1..path.0.len()).step_by(3).rev() {
             let row = tables.entry(Path(path.0[..at].to_vec())).or_default().entry(path.0[at]).or_default();
             row.add(doc, p, notes);
+            // A deleted row was there, and what it is in too.
+            row.kept |= in_old_row;
+            if let Some(props) = row_at(doc, story, &Path(path.0[..=at].to_vec())).map(|r| &r.props) {
+                row.marked |= props.is_marked();
+                in_old_row |= props.del.is_some() && props.ins.is_none();
+            }
         }
     }
     let mut out = BTreeSet::new();
     for (path, rows) in tables {
-        let whole = Words { suggested: rows.values().any(|w| w.suggested), kept: rows.values().any(|w| w.kept) };
+        let whole =
+            Words { suggested: rows.values().any(|w| w.suggested), kept: rows.values().any(|w| w.kept), marked: rows.values().any(|w| w.marked) };
         if whole.go() {
             out.insert(path);
             continue;

@@ -14,6 +14,7 @@ mod comments;
 mod findings;
 mod proofing;
 mod refuse;
+mod rows;
 mod suggestions;
 
 pub use changes::{

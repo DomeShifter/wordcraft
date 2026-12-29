@@ -8,7 +8,9 @@
 //! Text one person added and another removed belongs to the remover's suggestion. Settling a suggestion
 //! clears only its added/removed marks: anyone's pending formatting change stays pending, and
 //! rejecting a removal of someone else's pending text leaves that text as their pending addition.
+//! A table row its author added or deleted is settled with that text ([`super::rows`]).
 
+use super::rows::Settling;
 use super::{CmdError, CmdResult, Selection, Session, StoryRef, Value, json, p, pos_json, sel_result};
 use wordcraft_doc::Pos;
 use wordcraft_doc::para::InlineObject;
@@ -186,6 +188,11 @@ pub fn suggestion_at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usi
 /// text before its mark), so the earlier pieces' places stay right.
 fn resolve(s: &mut Session, g: &Suggestion, accept: bool) -> Result<(), CmdError> {
     let story = g.start.story;
+    let mut rows = Settling::some(accept);
+    for pc in &g.pieces {
+        // Text one person added and another deleted is the second one's.
+        rows.touch(&s.doc, story, &pc.path, pc.ins.filter(|_| pc.del.is_none()), pc.del);
+    }
     let mut i = g.pieces.len();
     while i > 0 {
         let path = g.pieces[i - 1].path.clone();
@@ -209,6 +216,7 @@ fn resolve(s: &mut Session, g: &Suggestion, accept: bool) -> Result<(), CmdError
         if chunk.iter().any(|pc| pc.mark) {
             resolve_mark(s, story, &path, accept)?;
         }
+        rows.settled(s, story, &path, j.checked_sub(1).map(|k| &g.pieces[k].path))?;
         i = j;
     }
     Ok(())

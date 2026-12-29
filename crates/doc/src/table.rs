@@ -1,11 +1,13 @@
 //! Tables: a column grid, rows and cells (cells hold block lists). Merges follow OOXML: a cell
 //! spans `span` grid columns; vertical merges are `Restart` + `Continue` cells.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::control::ControlWrap;
 use crate::props::{CellProps, RowProps, TableProps, VMerge};
-use crate::{Blocks, Paragraph, para_block};
+use crate::{Block, Blocks, Paragraph, para_block};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Cell {
@@ -78,6 +80,19 @@ pub const MAX_COLS: usize = 63;
 /// paragraph and the richest content measured (#3618). The DOCX reader and writer keep 24.
 pub const MAX_TABLE_DEPTH: usize = 18;
 
+/// Take the marks off every row of the tables in `blocks`: a copy of them is no suggestion.
+pub fn unmark_rows(blocks: &mut [Block]) {
+    let mut todo: Vec<&mut Block> = blocks.iter_mut().collect();
+    while let Some(b) = todo.pop() {
+        let Block::Table(t) = b else { continue };
+        for row in &mut t.rows {
+            (row.props.ins, row.props.del) = (None, None);
+            let tables = row.cells.iter_mut().flat_map(|c| &mut c.blocks).filter(|b| matches!(&***b, Block::Table(_)));
+            todo.extend(tables.map(Arc::make_mut));
+        }
+    }
+}
+
 impl Table {
     /// Grid columns `lo..hi` that [`Table::slice`] copies for `rows`/`cols` (widened over merged cells),
     /// and whether any cell touches them (Cut clears the same cells it copies).
@@ -130,7 +145,7 @@ impl Table {
                 g = end;
             }
             if !cells.is_empty() {
-                out_rows.push(Row { props: row.props.clone(), cells, controls: ControlWrap::default() });
+                out_rows.push(Row { props: row.props.unmarked(), cells, controls: ControlWrap::default() });
             }
         }
         if let Some(first) = out_rows.first_mut() {
@@ -211,7 +226,7 @@ impl Table {
         if self.rows.len() >= MAX_ROWS {
             return;
         }
-        let mut row = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
+        let mut row = Row { props: src.props.unmarked(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
         row.props.header = false;
         for c in &src.cells {
             let mut nc = Cell::empty();
@@ -580,7 +595,7 @@ impl Table {
             }
         } else if k == 1 && rows > 1 {
             let Some(src) = self.rows.get_mut(top) else { return false };
-            let mut like = Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
+            let mut like = Row { props: src.props.unmarked(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default() };
             like.props.header = false;
             for (i, cell) in src.cells.iter_mut().enumerate() {
                 let mut nc = Cell::empty();
