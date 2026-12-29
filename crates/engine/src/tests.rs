@@ -24,6 +24,7 @@ mod paste_table;
 mod paste_hidden;
 mod paste_mso_list;
 mod revision_checks;
+mod row_marks;
 mod stardocs;
 mod suggest_insert;
 mod typing;
