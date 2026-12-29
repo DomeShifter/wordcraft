@@ -357,6 +357,7 @@ mod label_spacing_tests {
             doc: &doc,
             fields: &fields,
             width: 100.0,
+            width_from: &[],
             label: Some(("•".into(), level.clone())),
             show_hidden: false,
             hide_deleted: Default::default(),

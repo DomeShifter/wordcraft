@@ -81,6 +81,7 @@ pub(crate) struct Ctx<'a> {
 
 struct ParaEnvInput<'a> {
     width: f32,
+    width_from: &'a [(usize, f32)],
     label: Option<(String, Level)>,
     table: Option<&'a para::CellText>,
     exclusions: &'a [para::Exclusion],
@@ -212,6 +213,7 @@ impl Ctx<'_> {
         let env = para::ParaEnv {
             doc: self.doc,
             width: 60.0,
+            width_from: &[],
             label: None,
             fields: &self.fields,
             show_hidden: false,
@@ -258,8 +260,24 @@ impl Ctx<'_> {
         exclusions: &[para::Exclusion],
         label: Option<(String, Level)>,
     ) -> Arc<ParaLayout> {
+        self.para_across(p, (width, &[]), table, exclusions, label)
+    }
+
+    /// [`Ctx::para_labelled`] for a paragraph that starts in a column `width` wide and runs into
+    /// columns of other widths ([`para::ParaEnv::width_from`]).
+    pub(crate) fn para_across(
+        &mut self,
+        p: &Paragraph,
+        (width, width_from): (f32, &[(usize, f32)]),
+        table: Option<&para::CellText>,
+        exclusions: &[para::Exclusion],
+        label: Option<(String, Level)>,
+    ) -> Arc<ParaLayout> {
         let fitted = self.fitted_boxes(p);
-        let (key, eq_number) = self.para_key(p, width, table, exclusions, label.as_ref(), &fitted);
+        let (mut key, eq_number) = self.para_key(p, width, table, exclusions, label.as_ref(), &fitted);
+        if !width_from.is_empty() {
+            key.width_from = hash_of(&width_from.iter().map(|(from, w)| (*from, w.to_bits())).collect::<Vec<_>>());
+        }
         self.cache.used.insert(key.clone());
         if let Some(pl) = self.cache.paras.get(&key) {
             self.cache.hits += 1;
@@ -269,7 +287,7 @@ impl Ctx<'_> {
         let typing = key.typing;
         let pl = Arc::new(para::layout_para(
             p,
-            &self.para_env(ParaEnvInput { width, label, table, exclusions, eq_number, typing_word: typing, fitted: &fitted }),
+            &self.para_env(ParaEnvInput { width, width_from, label, table, exclusions, eq_number, typing_word: typing, fitted: &fitted }),
         ));
         self.cache.paras.insert(key, pl.clone());
         pl
@@ -302,7 +320,7 @@ impl Ctx<'_> {
         self.cache.misses += 1;
         let pl = Arc::new(para::layout_para(
             p,
-            &self.para_env(ParaEnvInput { width, label, table: None, exclusions: &[], eq_number, typing_word: None, fitted: &[] }),
+            &self.para_env(ParaEnvInput { width, width_from: &[], label, table: None, exclusions: &[], eq_number, typing_word: None, fitted: &[] }),
         ));
         self.cache.paras.insert(key, pl.clone());
         Some(pl)
@@ -330,7 +348,7 @@ impl Ctx<'_> {
         let typing = key.typing;
         let m = measure(&para::layout_para(
             p,
-            &self.para_env(ParaEnvInput { width, label, table, exclusions: &[], eq_number, typing_word: typing, fitted: &fitted }),
+            &self.para_env(ParaEnvInput { width, width_from: &[], label, table, exclusions: &[], eq_number, typing_word: typing, fitted: &fitted }),
         ));
         self.cache.measures.insert(key, m);
         m
@@ -404,6 +422,7 @@ impl Ctx<'_> {
             label: label.map(|(t, l)| format!("{t}|{}|{}|{:?}|{:?}|{:?}|{:?}", l.indent, l.hanging, l.suffix, l.align, l.tab, l.chr)),
             page_from: if page.is_some() && !self.fields.page_from.is_empty() { hash_of(&self.fields.page_from) } else { 0 },
             page,
+            width_from: 0,
             table: table.map(|t| self.table_key(t)).unwrap_or(0),
             notes: if p.objects.iter().any(|o| matches!(o, InlineObject::NoteRef { .. })) { self.notes_hash } else { 0 },
             excl: if exclusions.is_empty() { 0 } else { hash_of(&format!("{exclusions:?}")) },
@@ -436,10 +455,11 @@ impl Ctx<'_> {
     }
 
     fn para_env<'b>(&'b self, input: ParaEnvInput<'b>) -> para::ParaEnv<'b> {
-        let ParaEnvInput { width, label, table, exclusions, eq_number, typing_word, fitted } = input;
+        let ParaEnvInput { width, width_from, label, table, exclusions, eq_number, typing_word, fitted } = input;
         para::ParaEnv {
             doc: self.doc,
             width,
+            width_from,
             label,
             fields: &self.fields,
             show_hidden: self.opts.show_hidden,

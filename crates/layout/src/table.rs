@@ -217,6 +217,7 @@ pub fn measure_table_columns(doc: &wordcraft_doc::Document, t: &Table) -> Vec<(f
             let env = crate::para::ParaEnv {
                 doc,
                 width: MEASURE_WIDE,
+                width_from: &[],
                 label: None,
                 fields: &fields,
                 show_hidden: false,

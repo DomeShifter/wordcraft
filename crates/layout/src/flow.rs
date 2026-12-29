@@ -104,6 +104,14 @@ pub(crate) fn again<T>(ctx: &mut Ctx, eq_start: u32, f: impl FnOnce(&mut Ctx) ->
 /// columns and pages it runs onto (#1374).
 const MAX_WRAP_RELAYS: usize = 64;
 
+/// How many times one body paragraph may run into a column of another width (each breaks it again).
+const MAX_WIDTHS: usize = 64;
+
+/// Whether columns `a` and `b` wide take the same lines (column widths are rounded).
+fn same_width(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.5
+}
+
 /// Run `f` with `map` as the field context's page map (`FieldCtx::page_from`), then take it back.
 fn with_page_map<T>(ctx: &mut Ctx, map: &mut Vec<(usize, u32)>, f: impl FnOnce(&mut Ctx) -> T) -> T {
     ctx.fields.page_from = std::mem::take(map);
@@ -150,7 +158,6 @@ struct Flow<'a> {
     p: &'a Paragraph,
     block: usize,
     body_top: f32,
-    width: f32,
     label: Option<(String, Level)>,
     /// Where it was expected to start; floats anchored here are placed again if it starts elsewhere.
     guess: f32,
@@ -163,6 +170,8 @@ struct Flow<'a> {
     /// The page its fields were laid out for, and the width.
     laid_page: u32,
     laid_width: f32,
+    /// The columns of other widths it runs into after its first (`ParaEnv::width_from`).
+    width_map: Vec<(usize, f32)>,
     /// The anchor paragraph's top (above its space before) the floats were placed from.
     anchor_y: f32,
     /// The pages this paragraph's fields are on after its first (`FieldCtx::page_from`), kept here
@@ -188,7 +197,6 @@ struct Flow<'a> {
 
 impl<'a> Flow<'a> {
     fn new(ctx: &mut Ctx, pb: &mut PageBuilder, p: &'a Paragraph, (block, body_top): (usize, f32)) -> Self {
-        let width = pb.col_w();
         // Floating objects anchored here join the page's wrap areas before the text is laid out; if
         // the paragraph then starts somewhere else (another column or page, or contextual spacing
         // drops its space before), they are placed again there.
@@ -203,7 +211,6 @@ impl<'a> Flow<'a> {
             p,
             block,
             body_top,
-            width,
             label,
             guess,
             excl_mark,
@@ -213,6 +220,7 @@ impl<'a> Flow<'a> {
             rel,
             laid_page: pb.number,
             laid_width: pb.col_w(),
+            width_map: Vec::new(),
             anchor_y: pb.y,
             page_map: Vec::new(),
             page_relays: 0,
@@ -243,12 +251,13 @@ impl<'a> Flow<'a> {
         (self.float_rects, self.pl, self.rel) = (rects, pl, rel);
         self.late = LateFloats::new(&late);
         (self.laid_page, self.laid_width) = (pb.number, pb.col_w());
+        self.width_map.clear();
     }
 
     /// Lay the paragraph out again around the wrap areas `rel`, with its fields on their pages.
     fn relay(&mut self, ctx: &mut Ctx, rel: &[para::Exclusion]) -> Arc<ParaLayout> {
-        let (p, width, eq_start, label) = (self.p, self.laid_width, self.eq_start, &self.label);
-        with_page_map(ctx, &mut self.page_map, |ctx| again(ctx, eq_start, |ctx| ctx.para_labelled(p, width, None, rel, label.clone())))
+        let (p, widths, eq_start, label) = (self.p, (self.laid_width, self.width_map.as_slice()), self.eq_start, &self.label);
+        with_page_map(ctx, &mut self.page_map, |ctx| again(ctx, eq_start, |ctx| ctx.para_across(p, widths, None, rel, label.clone())))
     }
 
     /// The space before the paragraph, after the one between it and the previous paragraph is
@@ -345,7 +354,7 @@ impl<'a> Flow<'a> {
         if !(rp.keep_lines || (rp.keep_next && pb.y + height <= pb.bottom + 0.01)) {
             return before;
         }
-        let need = height + if rp.keep_next { next_first_line(ctx, self.block, self.width, 0, &mut ctx.counters.clone()) } else { 0.0 };
+        let need = height + if rp.keep_next { next_first_line(ctx, self.block, pb.col_w(), 0, &mut ctx.counters.clone()) } else { 0.0 };
         // (Against the whole column: balanced columns grow to hold it.)
         // With the 0.01 pt of slack the other fit checks take.
         if pb.y + need > pb.bottom + 0.01 && !pb.fresh() && need <= pb.next_room(self.body_top) {
@@ -356,6 +365,63 @@ impl<'a> Flow<'a> {
         before
     }
 
+    /// Columns of different widths: break the lines from `l` on (and only those: the lines before
+    /// them stay as they were) for a column `width` wide.
+    fn break_rest(&mut self, ctx: &mut Ctx, l: usize, width: f32) {
+        let Some(resume) = self.pl.lines.get(l).map(|l| l.start) else { return };
+        let before = self.width_map.clone();
+        self.width_map.retain(|(from, _)| *from < resume);
+        if !same_width(self.rest_width(), width) {
+            if self.width_map.len() >= MAX_WIDTHS {
+                self.width_map = before;
+                return;
+            }
+            self.width_map.push((resume, width));
+        }
+        ctx.fields.page = self.laid_page;
+        let rel = self.rel.clone();
+        let relaid = self.relay(ctx, &rel);
+        if relaid.lines.get(l).is_some_and(|l| l.start == resume) {
+            self.pl = relaid;
+        } else {
+            self.width_map = before;
+        }
+    }
+
+    /// The width its last lines are broken for.
+    fn rest_width(&self) -> f32 {
+        self.width_map.last().map_or(self.laid_width, |e| e.1)
+    }
+
+    /// The lines from `l0` on are broken for the column they go into (Word), whether the text ran
+    /// on there by itself or after a break. Nothing to do in columns of one width.
+    fn fit_column(&mut self, ctx: &mut Ctx, pb: &PageBuilder) {
+        let Some(resume) = self.pl.lines.get(self.l0).map(|l| l.start) else { return };
+        // The lines after these may be broken for the next column already ([`Flow::settle`]).
+        let ahead = self.width_map.last().is_some_and(|(from, _)| *from > resume);
+        if !pb.web && (ahead || !same_width(self.rest_width(), pb.col_w())) {
+            self.break_rest(ctx, self.l0, pb.col_w());
+        }
+    }
+
+    /// [`Flow::settled_end`]; when the lines after go into a column of another width, they are
+    /// broken for it first, as it is there that a single last line would be left.
+    fn settle(&mut self, ctx: &mut Ctx, pb: &PageBuilder, fit: &mut Fit) -> usize {
+        let next = pb.next_col_w();
+        let narrower_or_wider = !pb.web && fit.forced.is_none() && !same_width(next, pb.col_w());
+        loop {
+            if narrower_or_wider && fit.l1 > self.l0 && fit.l1 < self.n() {
+                self.break_rest(ctx, fit.l1, next);
+            }
+            let l1 = self.settled_end(pb, fit);
+            if !narrower_or_wider || l1 == fit.l1 || l1 <= self.l0 {
+                return l1;
+            }
+            // Lines taken along are broken again with the rest, which may leave one line again.
+            fit.l1 = l1;
+        }
+    }
+
     /// The lines going into a new column (or page) were broken around the wrap areas where the
     /// paragraph started: break them again around this column's (the lines before stay as they
     /// were, and so do the paragraph's own floating objects), when they differ (#1374).
@@ -364,7 +430,7 @@ impl<'a> Flow<'a> {
             return;
         }
         let Some((resume, t)) = self.pl.lines.get(self.l0).map(|l| (l.start, l.top)) else { return };
-        let here = continued_exclusions(&self.rel, &body_wraps(ctx, pb), pb.col_x(), pb.y, t, self.laid_width);
+        let here = continued_exclusions(&self.rel, &body_wraps(ctx, pb), pb.col_x(), pb.y, t, pb.col_w());
         if here == self.rel {
             return;
         }
@@ -537,7 +603,7 @@ impl<'a> Flow<'a> {
         {
             edges.up = (y - end).max(0.0);
         }
-        let end = push_para(&mut items, (StoryRef::Body, &[self.block as u32]), &self.pl, (l0, l1), (x, y), self.width, edges);
+        let end = push_para(&mut items, (StoryRef::Body, &[self.block as u32]), &self.pl, (l0, l1), (x, y), pb.col_w(), edges);
         pb.para_end = Some((pb.pages.len(), pb.col, end));
         // Late floats whose anchor line came here after all are placed with these lines.
         self.late.piece = (pb.pages.len(), pb.col);
@@ -549,7 +615,7 @@ impl<'a> Flow<'a> {
         // Pictures, shapes and text boxes in these lines (web view: floats placed by this piece).
         let at = ObjFrame {
             page: Some(PageFrame { sect: pb.sect, margin_top: None, origin: (0.0, 0.0), number: pb.number, mirror: ctx.mirror }),
-            col: (x, self.width),
+            col: (x, pb.col_w()),
             para_y: if pb.web { y } else { self.anchor_y },
             table_chr: None,
             pinned: None,
@@ -581,7 +647,7 @@ impl<'a> Flow<'a> {
     }
 
     /// Start the next page or column if the lines just placed end one, or are not the last.
-    fn after_lines(&mut self, ctx: &mut Ctx, pb: &mut PageBuilder, forced: Option<LineEnd>, mark_with_break: bool) {
+    fn after_lines(&mut self, pb: &mut PageBuilder, forced: Option<LineEnd>, mark_with_break: bool) {
         let (block, body_top) = (self.block, self.body_top);
         // A paragraph that starts with a page break starts on the new page, its space before
         // there (Word).
@@ -603,31 +669,9 @@ impl<'a> Flow<'a> {
             Some(LineEnd::ColumnBreak) => {
                 pb.col_break_page = Some(pb.pages.len().saturating_sub(1));
                 pb.advance(block, body_top);
-                self.rewidth_after_column_break(ctx, pb);
             }
             _ if self.l0 < self.n() => pb.advance(block, body_top),
             _ => {}
-        }
-    }
-
-    /// Unequal columns: the text after a column break is broken for its own column's width (Word),
-    /// not the width of the column it started in.
-    fn rewidth_after_column_break(&mut self, ctx: &mut Ctx, pb: &mut PageBuilder) {
-        if (pb.col_w() - self.width).abs() <= 0.5 {
-            return;
-        }
-        let Some(resume) = self.pl.lines.get(self.l0).map(|l| l.start) else { return };
-        let y0 = pb.y;
-        // The floats were placed and drawn with the first piece: they stay there.
-        let (p, block, excl_mark, eq_start, label) = (self.p, self.block, self.excl_mark, self.eq_start, &self.label);
-        let (rects, relaid, relaid_rel, _) = with_page_map(ctx, &mut self.page_map, |ctx| {
-            again(ctx, eq_start, |ctx| anchor_floats(ctx, pb, FloatAnchor { p, block, y0, before: 0.0, excl_mark, label, place: false }, &[]))
-        });
-        if let Some(k) = relaid.lines.iter().position(|l| l.start == resume) {
-            (self.float_rects, self.pl, self.rel) = (rects, relaid, relaid_rel);
-            (self.laid_page, self.laid_width) = (pb.number, pb.col_w());
-            self.anchor_y = y0;
-            self.l0 = k;
         }
     }
 
@@ -845,6 +889,7 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
     }
     while f.l0 < f.n() {
         f.place_due_late(ctx, pb);
+        f.fit_column(ctx, pb);
         f.relay_wrap(ctx, pb);
         f.relay_pages(ctx, pb);
         // What is laid out for these lines from here (their footnotes) is on this page.
@@ -854,7 +899,7 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         let lead = if f.l0 == 0 { first.top.max(0.0) + rooms.top } else { 0.0 };
         let notes = para_notes(ctx.doc, p, &f.pl);
         let mut fit = f.fit_lines(ctx, pb, &notes, lead);
-        fit.l1 = f.settled_end(pb, &fit);
+        fit.l1 = f.settle(ctx, pb, &mut fit);
         if f.settle_late(pb, fit.l1) {
             continue;
         }
@@ -870,7 +915,7 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         }
         let (forced, mark_with_break) = (fit.forced, fit.mark_with_break);
         f.emit(ctx, pb, rooms, (lead, fit, &notes));
-        f.after_lines(ctx, pb, forced, mark_with_break);
+        f.after_lines(pb, forced, mark_with_break);
     }
     f.finish(pb, rooms);
 }
@@ -1013,6 +1058,7 @@ fn next_first_line(ctx: &mut Ctx, block: usize, width: f32, depth: usize, counte
                     let env = para::ParaEnv {
                         doc: ctx.doc,
                         width,
+                        width_from: &[],
                         label,
                         fields: &ctx.fields,
                         show_hidden: ctx.opts.show_hidden,
