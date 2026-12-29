@@ -18,7 +18,7 @@ pub(super) fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
     let hidden = hidden_text(&s.doc);
     let report = json!({
         "comments": s.doc.comments.len(),
-        "revisions": s.doc.para_paths(StoryRef::Body).iter().filter(|p| s.doc.para(StoryRef::Body, p).is_some_and(|x| x.runs.iter().any(|r| r.props.ins.is_some() || r.props.del.is_some()))).count(),
+        "revisions": s.doc.para_paths(StoryRef::Body).iter().filter(|p| s.doc.para(StoryRef::Body, p).is_some_and(|x| x.runs.iter().any(|r| r.props.ins.is_some() || r.props.del.is_some()))).count() + marked_rows(&s.doc.body),
         "properties": !s.doc.core.creator.is_empty() || !s.doc.core.last_modified_by.is_empty(),
         "hiddenText": !hidden.is_empty(),
         "hiddenCount": hidden.len(),
@@ -303,4 +303,25 @@ fn tables_hiding_text(doc: &Document, story: StoryRef, blocks: &wordcraft_doc::B
             }
         }
     }
+}
+
+/// Rows added or deleted as a suggestion with no suggested text in them: the count of paragraphs
+/// with suggestions doesn't have those.
+fn marked_rows(blocks: &wordcraft_doc::Blocks) -> usize {
+    let mut n = 0;
+    let mut todo = vec![blocks];
+    while let Some(blocks) = todo.pop() {
+        for t in blocks.iter().filter_map(|b| if let Block::Table(t) = &**b { Some(t) } else { None }) {
+            for row in &t.rows {
+                let text = row
+                    .cells
+                    .iter()
+                    .flat_map(|c| &c.blocks)
+                    .any(|b| matches!(&**b, Block::Para(p) if p.runs.iter().any(|r| r.props.ins.is_some() || r.props.del.is_some())));
+                n += usize::from(row.props.is_marked() && !text);
+                todo.extend(row.cells.iter().map(|c| &c.blocks));
+            }
+        }
+    }
+    n
 }

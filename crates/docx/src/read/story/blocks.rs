@@ -339,6 +339,10 @@ impl Reader<'_> {
                 let old = ch.child("w:trPr").map(trpr).unwrap_or_default();
                 row.props.fmt_change = PropChange::boxed(self.revision(RevisionKind::Format, ch), old);
             }
+            if let Some(p) = tr.child("w:trPr") {
+                row.props.ins = p.child("w:ins").map(|e| self.revision(RevisionKind::Insert, e));
+                row.props.del = p.child("w:del").map(|e| self.revision(RevisionKind::Delete, e));
+            }
             let mut tcs = Vec::new();
             collect(tr, "w:tc", &mut tcs, &mut Vec::new(), 0);
             for (tc, cell_controls) in tcs.into_iter().take(MAX_COLS) {

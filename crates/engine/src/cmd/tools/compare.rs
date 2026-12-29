@@ -85,6 +85,16 @@ pub(super) fn compare(s: &mut Session, v: &Value) -> CmdResult {
     } else {
         revised.body.clone()
     };
+    // The rows' marks are numbers in the revised document's own list.
+    let new: Vec<Arc<Block>> = new
+        .into_iter()
+        .map(|mut b| {
+            if matches!(&*b, Block::Table(_)) {
+                wordcraft_doc::table::unmark_rows(std::slice::from_mut(Arc::make_mut(&mut b)));
+            }
+            b
+        })
+        .collect();
     s.doc.revisions.push(wordcraft_doc::Revision { kind: RevisionKind::Insert, author: author.clone(), date: date.clone(), move_name: None });
     let ins = (s.doc.revisions.len() - 1) as u32;
     s.doc.revisions.push(wordcraft_doc::Revision { kind: RevisionKind::Delete, author: author.clone(), date: date.clone(), move_name: None });

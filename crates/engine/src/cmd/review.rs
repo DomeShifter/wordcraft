@@ -14,6 +14,7 @@ mod comments;
 mod findings;
 mod proofing;
 mod refuse;
+mod rows;
 mod suggestions;
 
 pub use changes::{
@@ -33,6 +34,7 @@ use proofing::{
     add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
 };
 pub(crate) use refuse::refuse_all;
+pub(crate) use rows::{Settling, remove_row};
 pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestion_groups};
 use suggestions::{list_suggestions, resolve_then};
 

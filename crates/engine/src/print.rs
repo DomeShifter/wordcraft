@@ -217,9 +217,15 @@ impl Session {
         if !v.is_object() {
             return Err(CmdError::Params("print settings must be an object".into()));
         }
-        if !self.doc.revisions.is_empty() {
-            return self.for_output(false)?.print_pdf_with(v, links);
+        if self.doc.revisions.is_empty() {
+            return self.print_settled(v, links);
         }
+        self.for_output(false)?.print_settled(v, links)
+    }
+
+    /// This document as it stands. It never looks for open suggestions again, so whatever a
+    /// settled copy may still have in its list, printing ends.
+    pub(crate) fn print_settled(&self, v: &Value, links: bool) -> Result<(Vec<u8>, PrintPlan), CmdError> {
         // Print Markup (File › Print) decides whether tracked changes and comments print.
         let markup = crate::cmd::file::export_options(self, v);
         let out = crate::cmd::references::output_fields(&self.doc);
