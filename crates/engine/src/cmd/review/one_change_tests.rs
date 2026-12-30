@@ -5,12 +5,13 @@ use std::io::Write;
 use std::sync::Arc;
 
 use serde_json::json;
-use wordcraft_doc::props::{Align, PropChange};
+use wordcraft_doc::props::{Align, Border, Borders, CellProps, PropChange, VAlign};
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, SectionProps, StoryRef};
 
 use super::open_changes_tests::{KINDS, Kind, by, change, fixture, letters, revision, revision_of, run, table, tracked};
 use super::{go_to_next_other, open_changes};
 use crate::cmd::{fmt_revisions, pos_json};
+use crate::io::{open_bytes, save_bytes};
 use crate::{Selection, Session};
 
 fn command(accept: bool) -> &'static str {
@@ -125,6 +126,90 @@ fn go_to_tells_formatting_from_the_words_in_the_same_place() {
         let open = open_changes(&s);
         assert_eq!((open.cards.len(), open.others.len()), (1, 0), "accept {accept}: the words stay open");
         assert_eq!((para(&s, 0).text.as_str(), para(&s, 0).props.align), ("One line.", accept.then_some(Align::Center)));
+    }
+}
+
+/// Bo's words fill the first paragraph; Ana formatted the paragraph, or its last letters.
+fn formatted_words(letters_only: bool) -> Session {
+    let mut s = tracked("One line.\nTwo lines.");
+    let words = revision(&mut s.doc, RevisionKind::Insert, "Bo", None);
+    let format = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
+    let p = para_mut(&mut s, 0);
+    let len = p.len();
+    p.format(0, len, &|c| c.ins = Some(words)).unwrap();
+    if letters_only {
+        letters(p, &|c| {
+            c.bold = Some(true);
+            c.fmt_change = PropChange::boxed(format, Default::default());
+        });
+    } else {
+        p.props.align = Some(Align::Center);
+        p.props.fmt_change = PropChange::boxed(format, Default::default());
+    }
+    p.touch();
+    s
+}
+
+/// "Next suggestion", "Previous suggestion" and the menu where there is nothing to settle select
+/// the formatting inside somebody's words: Accept and Reject settle that, and never the words.
+#[test]
+fn next_and_previous_tell_formatting_from_the_words_in_the_same_place() {
+    let to = |s: &mut Session, block: usize, off: usize| run(s, "caret.set", json!({"pos": {"block": block, "off": off}}));
+    for accept in [true, false] {
+        for (way, letters_only) in [("next", false), ("previous", true), ("nothing here", false)] {
+            let mut s = formatted_words(letters_only);
+            match way {
+                "next" => {
+                    to(&mut s, 0, 0);
+                    run(&mut s, "review.nextChange", json!({}));
+                }
+                "previous" => {
+                    to(&mut s, 1, 4);
+                    run(&mut s, "review.previousChange", json!({}));
+                }
+                _ => {
+                    to(&mut s, 1, 4);
+                    settle(&mut s, accept);
+                    assert_eq!(total(&s), 2, "nothing is settled there");
+                }
+            }
+            let from = if letters_only { 6 } else { 0 };
+            assert_eq!(s.sel.ordered(), (Pos::body(0, from), Pos::body(0, 9)), "{way}: the formatting is selected");
+            settle(&mut s, accept);
+            let open = open_changes(&s);
+            assert_eq!((open.cards.len(), open.others.len()), (1, 0), "{way}, accept {accept}: only the formatting is settled");
+            assert_eq!(para(&s, 0).text, "One line.", "{way}, accept {accept}");
+        }
+    }
+}
+
+/// "Go to" showed the formatting; the menu then goes on to the words, which cover the same place.
+#[test]
+fn after_go_to_previous_can_show_the_words_in_the_same_place() {
+    let mut s = formatted_words(false);
+    go_to(&mut s);
+    let shown = s.sel.clone();
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "review.previousChange", json!({}));
+    assert!(s.sel == shown, "the same selection");
+    settle(&mut s, false);
+    let open = open_changes(&s);
+    assert_eq!((open.cards.len(), para(&s, 0).text.contains("One")), (0, false), "the words are refused");
+}
+
+/// The words first and then the formatting on them comes to the same as all at once.
+#[test]
+fn the_words_and_then_the_formatting_on_them() {
+    for letters_only in [true, false] {
+        let mut s = formatted_words(letters_only);
+        let all = all_at_once(&s, true);
+        run(&mut s, "review.accept", json!({"pos": pos_json(&Pos::body(0, 3))}));
+        let open = open_changes(&s);
+        assert_eq!((open.cards.len(), open.others.len()), (0, 1), "the formatting is still open");
+        go_to(&mut s);
+        settle(&mut s, true);
+        assert_eq!(total(&s), 0);
+        assert!(content(&s).same_content(&all));
     }
 }
 
@@ -284,6 +369,25 @@ fn settling_a_move_leaves_the_next_paragraphs_style() {
     }
 }
 
+#[test]
+fn one_undo_brings_a_settled_move_or_row_back() {
+    for accept in [true, false] {
+        let mut moved = moved_headings(2);
+        run(&mut moved, "caret.set", json!({"pos": {"block": 0, "off": 3}}));
+        let (mut row, _) = fixture();
+        let rev = revision_of(&mut row.doc, Kind::RowAdded, "Ana");
+        change(&mut row.doc.body, Kind::RowAdded, rev);
+        go_to(&mut row);
+        for (what, mut s) in [("move", moved), ("row", row)] {
+            let before = s.doc.clone();
+            settle(&mut s, accept);
+            assert_eq!(total(&s), 0, "{what}, accept {accept}");
+            run(&mut s, "edit.undo", json!({}));
+            assert!(s.doc.same_content(&before), "{what}, accept {accept}");
+        }
+    }
+}
+
 /// The moved paragraph ended a section: the section goes on to the next one, as all at once.
 #[test]
 fn settling_a_move_with_a_section_break_is_as_all_at_once() {
@@ -419,6 +523,210 @@ fn a_second_person_undoing_the_formatting_leaves_no_change() {
         assert_eq!(total(&s), 0, "{at:?}: it is as it was");
         assert!(content(&s).same_content(&clean), "{at:?}");
     }
+}
+
+/// `who` formats while Track Changes is off: that is no suggestion.
+fn directly(s: &mut Session, who: &str, at: Format, second: bool, on: bool) {
+    s.doc.settings.track_changes = false;
+    formats(s, who, at, second, on);
+    s.doc.settings.track_changes = true;
+}
+
+/// Ana suggests one setting and Bo sets another one, in either order: refusing Ana's leaves Bo's.
+#[test]
+fn a_direct_change_stays_whatever_becomes_of_the_suggestion_there() {
+    for at in FORMATS {
+        for ana_first in [true, false] {
+            for accept in [true, false] {
+                let what = format!("{at:?}, Ana first {ana_first}, accept {accept}");
+                let mut s = plain();
+                if ana_first {
+                    formats(&mut s, "Ana", at, false, true);
+                    directly(&mut s, "Bo", at, true, true);
+                } else {
+                    directly(&mut s, "Bo", at, true, true);
+                    formats(&mut s, "Ana", at, false, true);
+                }
+                assert_eq!(total(&s), 1, "{what}: Ana's change is open");
+                assert_eq!(s.doc.revisions.last().map(|r| r.author.as_str()), Some("Ana"), "{what}: under her name");
+                go_to(&mut s);
+                settle(&mut s, accept);
+                let mut want = plain();
+                set(&mut want, at, false, accept);
+                set(&mut want, at, true, true);
+                assert_eq!(total(&s), 0, "{what}");
+                assert!(content(&s).same_content(&content(&want)), "{what}");
+            }
+        }
+    }
+}
+
+/// Both changed the same setting: Bo's counts, and nothing is suggested for it any more.
+#[test]
+fn a_direct_change_of_the_same_setting_ends_the_suggestion_for_it() {
+    for at in FORMATS {
+        let mut s = plain();
+        let clean = content(&s);
+        formats(&mut s, "Ana", at, false, true);
+        directly(&mut s, "Bo", at, false, false);
+        assert_eq!(total(&s), 0, "{at:?}: nothing is left of it");
+        assert!(content(&s).same_content(&clean), "{at:?}");
+        for accept in [true, false] {
+            let mut s = plain();
+            formats(&mut s, "Ana", at, false, true);
+            formats(&mut s, "Ana", at, true, true);
+            directly(&mut s, "Bo", at, false, false);
+            assert_eq!(total(&s), 1, "{at:?}: Ana's other setting is still a suggestion");
+            go_to(&mut s);
+            settle(&mut s, accept);
+            let mut want = plain();
+            set(&mut want, at, true, accept);
+            assert!(content(&s).same_content(&content(&want)), "{at:?}, accept {accept}");
+        }
+    }
+}
+
+/// What a command formats, as a test asks for it.
+type Shows = fn(&Session) -> bool;
+
+/// Ana's command, Bo's command, and whether each one's formatting shows.
+type Pair = ((&'static str, serde_json::Value, Shows), (&'static str, serde_json::Value, Shows));
+
+fn first_cell(s: &Session) -> &wordcraft_doc::Cell {
+    let table = s.doc.body.iter().find_map(|b| if let Block::Table(t) = &**b { Some(t) } else { None });
+    &table.unwrap().rows[0].cells[0]
+}
+
+fn pairs() -> Vec<Pair> {
+    let bold: Shows = |s| para(s, 0).runs[0].props.bold == Some(true);
+    let red: Shows = |s| para(s, 0).runs[0].props.color.is_some();
+    let centred: Shows = |s| para(s, 0).props.align == Some(Align::Center);
+    let spaced: Shows = |s| para(s, 0).props.space_before == Some(12.0);
+    let heading: Shows = |s| para(s, 0).props.style.as_deref() == Some("Heading1");
+    let shaded: Shows = |s| first_cell(s).props.shading.is_some();
+    let lower: Shows = |s| first_cell(s).props.valign == Some(VAlign::Bottom);
+    let bold = ("format.bold", json!({"value": true}), bold);
+    let red = ("format.color", json!({"color": "FF0000"}), red);
+    let centred = ("para.alignCenter", json!({}), centred);
+    let spaced = ("para.spacing", json!({"before": 12}), spaced);
+    let heading = ("para.style", json!({"style": "Heading 1"}), heading);
+    let shaded = ("table.shading", json!({"color": "FFFF00"}), shaded);
+    let lower = ("table.cellAlign", json!({"value": "bottomLeft"}), lower);
+    vec![
+        (bold.clone(), red.clone()),
+        (red, bold),
+        (centred.clone(), spaced.clone()),
+        (spaced.clone(), centred.clone()),
+        (centred, heading.clone()),
+        (heading, spaced),
+        (shaded.clone(), lower.clone()),
+        (lower, shaded),
+    ]
+}
+
+/// The commands themselves: one Undo takes Bo's back whole, and a saved file still knows.
+#[test]
+fn a_direct_change_over_a_suggestion_can_be_undone_and_saved() {
+    for ((suggest, how, hers), (direct, with, his)) in pairs() {
+        let what = format!("{suggest}, then {direct}");
+        let mut s = tracked("One line.\nTwo lines.");
+        s.doc.body.insert(1, Arc::new(table()));
+        if suggest.starts_with("table") {
+            s.sel = Selection::caret(Pos { story: StoryRef::Body, path: Path(vec![1, 0, 0, 0]), off: 0 });
+        } else {
+            run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 9}}));
+        }
+        run(&mut s, suggest, how);
+        assert_eq!(total(&s), 1, "{what}: Ana's change");
+        s.author = "Bo".into();
+        run(&mut s, "review.trackChanges", json!({"value": false}));
+        let before = s.doc.clone();
+        run(&mut s, direct, with);
+        assert!(his(&s), "{what}: Bo's shows");
+        assert_eq!(total(&s), 1, "{what}: Ana's is still open");
+        let bytes = save_bytes("a.docx", &s.doc).unwrap();
+        for accept in [true, false] {
+            let mut again = Session::new(open_bytes("a.docx", &bytes).unwrap());
+            again.view.proofing = false;
+            for (how, mut s) in [("as it is", Session::new(s.doc.clone())), ("saved and opened", again)] {
+                run(&mut s, if accept { "review.acceptAll" } else { "review.rejectAll" }, json!({}));
+                assert_eq!((hers(&s), his(&s)), (accept, true), "{what}, accept {accept}, {how}");
+            }
+        }
+        run(&mut s, "edit.undo", json!({}));
+        assert!(s.doc.same_content(&before), "{what}: one Undo takes Bo's back whole");
+        run(&mut s, "review.rejectAll", json!({}));
+        assert!(!hers(&s) && !his(&s), "{what}: and then nothing is left");
+    }
+}
+
+/// A command that changes the text and the paragraph's formatting at once.
+#[test]
+fn a_direct_change_of_text_and_formatting_stays_too() {
+    let mut s = tracked(" One line.\nTwo lines.");
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "para.alignCenter", json!({}));
+    run(&mut s, "review.trackChanges", json!({"value": false}));
+    run(&mut s, "para.spacesToIndent", json!({}));
+    assert_eq!((para(&s, 0).text.as_str(), para(&s, 0).props.indent_first), ("One line.", Some(72.0)));
+    run(&mut s, "review.rejectAll", json!({}));
+    assert_eq!((para(&s, 0).props.align, para(&s, 0).props.indent_first), (None, Some(72.0)));
+}
+
+/// Page setup is never a suggestion, also while Suggesting: a suggestion in the file keeps it.
+#[test]
+fn page_setup_over_a_suggested_section_change_stays() {
+    for tracking in [true, false] {
+        let mut s = tracked("One line.");
+        let section = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
+        s.doc.last_section.title_page = true;
+        s.doc.last_section.fmt_change = PropChange::boxed(section, SectionProps::default());
+        run(&mut s, "review.trackChanges", json!({"value": tracking}));
+        run(&mut s, "layout.margins", json!({"top": 100, "bottom": 100, "left": 100, "right": 100}));
+        assert_eq!(total(&s), 1);
+        run(&mut s, "review.rejectAll", json!({}));
+        assert_eq!((s.doc.last_section.title_page, s.doc.last_section.margin_top), (false, 100.0), "tracking {tracking}");
+    }
+}
+
+/// Each side of a border is a setting of its own.
+#[test]
+fn a_direct_border_beside_a_suggested_one_stays_alone() {
+    let mut s = plain();
+    let line = Border::default();
+    let borders = |top: Option<Border>, bottom: Option<Border>| Some(Borders { top, bottom, ..Default::default() });
+    let before = s.doc.clone();
+    para_mut(&mut s, 0).props.borders = borders(Some(line), None);
+    para_mut(&mut s, 0).touch();
+    fmt_revisions::record(&mut s, "x", &before);
+    s.doc.settings.track_changes = false;
+    let before = s.doc.clone();
+    para_mut(&mut s, 0).props.borders = borders(Some(line), Some(line));
+    para_mut(&mut s, 0).touch();
+    fmt_revisions::record(&mut s, "x", &before);
+    assert_eq!(total(&s), 1);
+    run(&mut s, "review.rejectAll", json!({}));
+    assert_eq!(para(&s, 0).props.borders, borders(None, Some(line)));
+}
+
+/// Rows that trade places aren't formatted: each keeps its own suggestion.
+#[test]
+fn moving_rows_directly_leaves_their_suggestions() {
+    let mut s = plain();
+    let shaded = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
+    let rows = |s: &mut Session, f: &dyn Fn(&mut Vec<wordcraft_doc::Row>)| f(&mut s.doc.table_mut(StoryRef::Body, &Path::top(1)).unwrap().rows);
+    rows(&mut s, &|rows| {
+        rows[0].cells[0].props.no_wrap = true;
+        rows[0].cells[0].props.fmt_change = PropChange::boxed(shaded, CellProps { span: 1, ..Default::default() });
+        rows[1].cells[0].props.hide_mark = true;
+        rows[1].cells[0].props.fmt_change = PropChange::boxed(shaded, CellProps { span: 1, ..Default::default() });
+    });
+    s.doc.settings.track_changes = false;
+    let before = s.doc.clone();
+    rows(&mut s, &|rows| rows.swap(0, 1));
+    let moved = s.doc.clone();
+    fmt_revisions::record(&mut s, "x", &before);
+    assert!(s.doc.same_content(&moved));
 }
 
 /// Compare Documents measures against how the original looks, whatever was open in it.
