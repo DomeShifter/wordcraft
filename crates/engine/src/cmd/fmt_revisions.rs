@@ -8,10 +8,16 @@
 //! Later changes to the same text keep the formatting before the first one, also when somebody else
 //! makes them (then under the last person's name): nobody accepted the first one yet, and a file
 //! has room for one change. Formatting changed back to what it was stops being a change.
+//!
+//! Formatting changed directly (Track Changes off) is nobody's suggestion. Where it meets an open
+//! one it goes into the formatting that change holds from before, so that rejecting the change
+//! leaves it; a property both set is as the direct change made it, and no longer suggested.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wordcraft_doc::props::VMerge;
 use wordcraft_doc::props::{CellProps, CharProps, ParaProps, PropChange, RowProps, TableProps};
@@ -22,14 +28,23 @@ use wordcraft_doc::{Block, Blocks, Document, Paragraph, Path, Revision, Revision
 use crate::Session;
 
 /// Commands whose formatting edits aren't the author's own changes: accepting or rejecting
-/// changes, comparing documents, undo and redo, and opening or replacing the document. Page
-/// setup, margins and columns aren't suggestions either (StarDocs 0073): only some sections could carry
-/// one, so rejecting all changes gave back some pages and not others.
+/// changes, comparing documents, undo and redo, and opening or replacing the document.
 fn records(id: &str) -> bool {
     !(id.starts_with("review.accept")
         || id.starts_with("review.reject")
-        || matches!(id, "review.compare" | "review.combine" | "edit.undo" | "edit.redo" | "layout.applyPage" | "layout.margins" | "layout.columns")
+        || matches!(id, "review.compare" | "review.combine" | "edit.undo" | "edit.redo")
         || id.starts_with("file."))
+}
+
+/// Page setup, margins and columns are always direct changes (StarDocs 0073): only some sections
+/// could carry a suggestion, so rejecting all changes gave back some pages and not others.
+fn always_direct(id: &str) -> bool {
+    matches!(id, "layout.applyPage" | "layout.margins" | "layout.columns")
+}
+
+/// Whether formatting becomes a suggestion now.
+fn suggesting(s: &Session) -> bool {
+    s.doc.settings.track_changes && s.prefs.markup.track_formatting
 }
 
 /// Tables nested deeper than this aren't compared (hostile documents).
@@ -42,6 +57,8 @@ type Slot<T> = Option<Box<PropChange<T>>>;
 struct Replacement<T>(Slot<T>);
 
 struct Recorder<'a> {
+    /// The command's formatting is no suggestion: it only goes into the changes that are open.
+    direct: bool,
     author: String,
     date: String,
     /// The revisions before the command; `None` when two documents are compared, whose own open
@@ -75,7 +92,16 @@ impl Recorder<'_> {
 
     /// The tracked change `after` should carry, given the props `before` the command (`f` strips
     /// everything that isn't formatting); `None` when it already carries the right one.
-    fn change<T: Clone + PartialEq>(&mut self, before: &T, after: &T, f: fn(&T) -> T, get: fn(&T) -> &Slot<T>) -> Option<Replacement<T>> {
+    fn change<T: Clone + PartialEq + Serialize + DeserializeOwned>(
+        &mut self,
+        before: &T,
+        after: &T,
+        f: fn(&T) -> T,
+        get: fn(&T) -> &Slot<T>,
+    ) -> Option<Replacement<T>> {
+        if self.direct {
+            return self.direct_change(before, after, f, get);
+        }
         let (fb, fa) = (f(before), f(after));
         let (had, has) = (get(before), get(after));
         let want = if fb == fa {
@@ -100,6 +126,37 @@ impl Recorder<'_> {
         (want != *has).then_some(Replacement(want))
     }
 
+    /// [`Self::change`] for formatting that is no suggestion: what the command changed is changed
+    /// in the formatting the open change holds too. A change the command brought with it stays.
+    fn direct_change<T: Clone + PartialEq + Serialize + DeserializeOwned>(
+        &self,
+        before: &T,
+        after: &T,
+        f: fn(&T) -> T,
+        get: fn(&T) -> &Slot<T>,
+    ) -> Option<Replacement<T>> {
+        let had = get(before).as_ref().filter(|c| self.is_listed(c.rev))?;
+        let has = get(after);
+        if has.as_ref().is_some_and(|c| c != had) {
+            return None;
+        }
+        let (fb, fa) = (f(before), f(after));
+        let want = if fb == fa {
+            Some(had.clone())
+        } else {
+            let old = with_direct(&had.old, &fb, &fa).unwrap_or_else(|| had.old.clone());
+            if f(&old) == fa { None } else { PropChange::boxed(had.rev, old) }
+        };
+        (want != *has).then_some(Replacement(want))
+    }
+
+    /// Whether revision `rev` is still the one it was before the command, which may have replaced
+    /// the document's text and its revisions.
+    fn is_listed(&self, rev: u32) -> bool {
+        let was = self.before.and_then(|b| b.get(rev as usize));
+        was.is_some() && was == self.revisions.get(rev as usize)
+    }
+
     /// Record the formatting changes between `b` and `a` (the same text) into `a`.
     fn para(&mut self, b: &Paragraph, a: &mut Paragraph) {
         let mut runs = Vec::new();
@@ -108,7 +165,7 @@ impl Recorder<'_> {
         while let (Some((x, pb)), Some((y, pa))) = (rb.get(i), ra.get(j)) {
             let (from, to) = (x.start.max(y.start), x.end.min(y.end));
             // Formatting text the author is inserting themselves changes the insertion, as in Word.
-            let own_insert = pa.ins.and_then(|i| self.revisions.get(i as usize)).is_some_and(|r| r.author == self.author);
+            let own_insert = !self.direct && pa.ins.and_then(|i| self.revisions.get(i as usize)).is_some_and(|r| r.author == self.author);
             if from < to
                 && !own_insert
                 && let Some(want) = self.change(*pb, *pa, CharProps::formatting, |c| &c.fmt_change)
@@ -140,6 +197,12 @@ impl Recorder<'_> {
         a.touch();
     }
 
+    /// Whether the rows of a table are still the same ones. A direct change may make its columns
+    /// wider too; rows that traded places keep the changes they carry.
+    fn comparable(&self, b: &Table, a: &Table, depth: usize) -> bool {
+        if self.direct { same_table_text(b, a, depth) } else { b.rows.len() == a.rows.len() && b.grid == a.grid }
+    }
+
     fn blocks(&mut self, before: &Blocks, after: &mut Blocks, depth: usize) {
         if before.len() != after.len() || depth > MAX_DEPTH {
             return;
@@ -159,7 +222,7 @@ impl Recorder<'_> {
                         }
                     }
                 }
-                (Block::Table(tb), Block::Table(ta)) if tb.rows.len() == ta.rows.len() && tb.grid == ta.grid => {
+                (Block::Table(tb), Block::Table(ta)) if self.comparable(tb, ta, depth) => {
                     let Block::Table(ta) = Arc::make_mut(a) else { continue };
                     if let Some(Replacement(w)) = self.change(&tb.props, &ta.props, strip_table, |t| &t.fmt_change) {
                         ta.props.fmt_change = w;
@@ -186,6 +249,62 @@ impl Recorder<'_> {
     }
 }
 
+/// `old` with every property that differs between `before` and `after` as it is in `after`; `None`
+/// when it can't be written down (a number that is none).
+fn with_direct<T: Serialize + DeserializeOwned>(old: &T, before: &T, after: &T) -> Option<T> {
+    let mut old = serde_json::to_value(old).ok()?;
+    set_changed(&mut old, &serde_json::to_value(before).ok()?, &serde_json::to_value(after).ok()?);
+    serde_json::from_value(old).ok()
+}
+
+/// Properties made of settings that people change one by one: each side of the borders, each
+/// switch of a table style.
+const PARTS: [&str; 3] = ["borders", "pageBorders", "look"];
+
+static NOTHING: Value = Value::Null;
+
+fn set_changed(old: &mut Value, before: &Value, after: &Value) {
+    let Value::Object(old) = old else { return };
+    let keys: BTreeSet<&String> = [before, after].into_iter().filter_map(Value::as_object).flat_map(|x| x.keys()).collect();
+    for key in keys {
+        let (x, y) = (before.get(key).unwrap_or(&NOTHING), after.get(key));
+        if x == y.unwrap_or(&NOTHING) {
+            continue;
+        }
+        match y {
+            Some(y) if y.is_object() && PARTS.contains(&key.as_str()) => {
+                let part = old.entry(key.clone()).or_insert(Value::Null);
+                if !part.is_object() {
+                    *part = json!({});
+                }
+                set_changed(part, x, y);
+            }
+            Some(y) => {
+                old.insert(key.clone(), y.clone());
+            }
+            // Left out: as it is by default.
+            None => {
+                old.remove(key);
+            }
+        }
+    }
+}
+
+/// Whether two block lists have the same text in the same places.
+fn same_text(b: &Blocks, a: &Blocks, depth: usize) -> bool {
+    let same = |b: &Block, a: &Block| match (b, a) {
+        (Block::Para(b), Block::Para(a)) => b.text == a.text,
+        (Block::Table(b), Block::Table(a)) => same_table_text(b, a, depth.saturating_add(1)),
+        _ => false,
+    };
+    b.len() == a.len() && b.iter().zip(a).all(|(b, a)| Arc::ptr_eq(b, a) || same(b, a))
+}
+
+fn same_table_text(b: &Table, a: &Table, depth: usize) -> bool {
+    let same = |b: &Row, a: &Row| b.cells.len() == a.cells.len() && b.cells.iter().zip(&a.cells).all(|(b, a)| same_text(&b.blocks, &a.blocks, depth));
+    depth <= MAX_DEPTH && b.rows.len() == a.rows.len() && b.rows.iter().zip(&a.rows).all(|(b, a)| same(b, a))
+}
+
 /// The formatting-comparison strips: what isn't formatting in these properties. A cell's merge
 /// is structure, a section's headers and footers are content, and a row's own marks say that the
 /// row is new or goes.
@@ -202,20 +321,27 @@ fn strip_section(s: &SectionProps) -> SectionProps {
     SectionProps { fmt_change: None, headers: Default::default(), footers: Default::default(), ..s.clone() }
 }
 
-/// Keep the formatting changes the command `id` made to `s.doc` (compared with `before`) as
-/// tracked formatting changes, when Track Changes and Track Formatting are on.
+/// Keep the formatting changes the command `id` made to `s.doc` (compared with `before`): as
+/// tracked formatting changes when Track Changes and Track Formatting are on, else in the
+/// formatting that the changes already open there hold from before.
 pub(crate) fn record(s: &mut Session, id: &str, before: &Document) {
-    if !s.doc.settings.track_changes || !s.prefs.markup.track_formatting || !records(id) {
+    let direct = !suggesting(s) || always_direct(id);
+    // Without any revision there is no open change to meet.
+    if !records(id) || (direct && before.revisions.is_empty()) {
         return;
     }
     let author = s.author.clone();
     let doc = &mut s.doc;
-    let mut r = Recorder { author, date: super::now_iso(), before: Some(&before.revisions), revisions: &mut doc.revisions, rid: None };
+    let mut r = Recorder { direct, author, date: super::now_iso(), before: Some(&before.revisions), revisions: &mut doc.revisions, rid: None };
     r.blocks(&before.body, &mut doc.body, 0);
     for (k, pb) in &before.parts {
         if let Some(pa) = doc.parts.get_mut(k) {
             r.blocks(&pb.blocks, &mut pa.blocks, 0);
         }
+    }
+    // The last section's formatting is no suggestion here, but a file may bring one.
+    if direct && let Some(Replacement(w)) = r.change(&before.last_section, &doc.last_section, strip_section, |x| &x.fmt_change) {
+        doc.last_section.fmt_change = w;
     }
 }
 
@@ -223,22 +349,19 @@ pub(crate) fn record(s: &mut Session, id: &str, before: &Document) {
 /// text. The ordinary after-command recorder deliberately compares only paragraphs with identical
 /// text, so mixed text/paragraph-format transformations use this before assigning their props.
 /// Made once per command, before it creates revisions: it keeps the revisions as they were then
-/// (all `Recorder::own` needs), instead of copying the list for every paragraph.
+/// (all `Recorder` needs), instead of copying the list for every paragraph.
 pub(crate) struct ParaPropTracker {
     before: Vec<Revision>,
 }
 
 impl ParaPropTracker {
     pub(crate) fn new(s: &Session) -> Self {
-        let tracking = s.doc.settings.track_changes && s.prefs.markup.track_formatting;
-        ParaPropTracker { before: if tracking { s.doc.revisions.clone() } else { Vec::new() } }
+        ParaPropTracker { before: s.doc.revisions.clone() }
     }
 
     pub(crate) fn changed(&self, s: &mut Session, before: &ParaProps, after: &ParaProps) -> Option<Box<PropChange<ParaProps>>> {
-        if !s.doc.settings.track_changes || !s.prefs.markup.track_formatting {
-            return after.fmt_change.clone();
-        }
         let mut r = Recorder {
+            direct: !suggesting(s),
             author: s.author.clone(),
             date: super::now_iso(),
             before: Some(&self.before),
@@ -255,13 +378,9 @@ impl ParaPropTracker {
 /// changed, which [`record`] doesn't compare: `before` is the paragraph's properties before the
 /// command. As in [`record`], an earlier change keeps the formatting before it.
 pub(crate) fn record_para_props(s: &mut Session, story: StoryRef, path: &Path, before: &ParaProps) -> Result<(), crate::CmdError> {
-    if !s.doc.settings.track_changes || !s.prefs.markup.track_formatting {
-        return Ok(());
-    }
     let Some(after) = s.doc.para(story, path).map(|p| p.props.clone()) else { return Ok(()) };
-    let revisions = s.doc.revisions.clone();
-    let mut r = Recorder { author: s.author.clone(), date: super::now_iso(), before: Some(&revisions), revisions: &mut s.doc.revisions, rid: None };
-    if let Some(Replacement(want)) = r.change(before, &after, ParaProps::formatting, |p| &p.fmt_change) {
+    let want = ParaPropTracker::new(s).changed(s, before, &after);
+    if want != after.fmt_change {
         let p = s.doc.para_mut(story, path)?;
         p.props.fmt_change = want;
         p.touch();
@@ -272,7 +391,7 @@ pub(crate) fn record_para_props(s: &mut Session, story: StoryRef, path: &Path, b
 /// Compare Documents: record how paragraph `new` (the revised version, same text) is formatted
 /// differently from `old` as tracked formatting changes by `author`.
 pub(crate) fn compare_formatting(old: &Paragraph, new: &mut Paragraph, revisions: &mut Vec<Revision>, author: &str, date: &str) {
-    let mut r = Recorder { author: author.to_string(), date: date.to_string(), before: None, revisions, rid: None };
+    let mut r = Recorder { direct: false, author: author.to_string(), date: date.to_string(), before: None, revisions, rid: None };
     r.para(old, new);
 }
 

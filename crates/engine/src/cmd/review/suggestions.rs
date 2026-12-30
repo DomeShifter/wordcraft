@@ -303,7 +303,7 @@ fn select_next(s: &mut Session) -> CmdResult {
         .find(|g| g.start >= caret && (wrapped || g.start <= picked))
         .or_else(|| list.iter().find(|g| g.start <= picked && picked <= g.end));
     if let Some(g) = g {
-        s.sel = Selection { anchor: g.start.clone(), focus: g.end.clone() };
+        super::open_changes::show(s, (g.start.clone(), g.end.clone()), None);
     }
     sel_result(s)
 }

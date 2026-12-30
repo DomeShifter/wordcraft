@@ -1,3 +1,4 @@
+use super::open_changes::{OtherChange, Part, Spot, What};
 use super::rows::Settling;
 use super::{CmdError, CmdResult, InlineObject, Paragraph, Pos, Selection, Session, StoryRef, Value, fmt_revisions, json, p, pos_json, sel_result};
 
@@ -98,11 +99,13 @@ struct Change {
     kind: &'static str,
     rev: Option<u32>,
     props: Vec<Value>,
+    /// For a formatting change: of what.
+    part: Option<Part>,
 }
 
 impl Change {
-    fn format(a: Pos, b: Pos, rev: u32, props: Vec<Value>) -> Change {
-        Change { a, b, kind: "format", rev: Some(rev), props }
+    fn format((a, b): (Pos, Pos), part: Part, rev: u32, props: Vec<Value>) -> Change {
+        Change { a, b, kind: "format", rev: Some(rev), props, part: Some(part) }
     }
 }
 
@@ -120,7 +123,7 @@ fn mark_change(s: &Session, story: StoryRef, path: &wordcraft_doc::Path) -> Opti
     } else {
         a.clone()
     };
-    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new() })
+    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), part: None })
 }
 
 /// The kind of an insertion / deletion change: `insert`, `delete`, or for one end of a move
@@ -346,21 +349,22 @@ fn changes(s: &Session) -> Vec<Change> {
             let row = t.rows.get(r);
             let cell = row.and_then(|x| x.cells.get(c));
             let found = [
-                (r == 0 && c == 0).then(|| t.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::table_diff(&t.props)))).flatten(),
-                (c == 0).then(|| row.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props))))).flatten(),
-                cell.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props)))),
+                t.props.fmt_change.as_ref().filter(|_| r == 0 && c == 0).map(|ch| (Part::Table, ch.rev, fmt_revisions::table_diff(&t.props))),
+                row.filter(|_| c == 0)
+                    .and_then(|x| x.props.fmt_change.as_ref().map(|ch| (Part::RowFormat, ch.rev, fmt_revisions::row_diff(&x.props)))),
+                cell.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (Part::Cell, ch.rev, fmt_revisions::cell_diff(&x.props)))),
             ];
-            for (rev, props) in found.into_iter().flatten() {
-                out.push(Change::format(mk(&path, 0), mk(&path, 0), rev, props));
+            for (part, rev, props) in found.into_iter().flatten() {
+                out.push(Change::format((mk(&path, 0), mk(&path, 0)), part, rev, props));
             }
         }
         if let Some(ch) = &p.props.fmt_change {
-            out.push(Change::format(mk(&path, 0), mk(&path, p.len()), ch.rev, fmt_revisions::para_diff(&p.props)));
+            out.push(Change::format((mk(&path, 0), mk(&path, p.len())), Part::Paragraph, ch.rev, fmt_revisions::para_diff(&p.props)));
         }
         for (r, c) in p.run_ranges() {
             let kind = run_kind(&s.doc, c.ins, c.del);
             if !kind.is_empty() {
-                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new() });
+                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new(), part: None });
             }
             let Some(ch) = &c.fmt_change else { continue };
             let props = fmt_revisions::char_diff(c);
@@ -370,12 +374,12 @@ fn changes(s: &Session) -> Vec<Change> {
             {
                 last.b = mk(&path, r.end);
             } else {
-                out.push(Change::format(mk(&path, r.start), mk(&path, r.end), ch.rev, props));
+                out.push(Change::format((mk(&path, r.start), mk(&path, r.end)), Part::Letters(r.start, r.end), ch.rev, props));
             }
         }
         if let Some(ch) = &p.mark.fmt_change {
             let end = mk(&path, p.len());
-            out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark)));
+            out.push(Change::format((end.clone(), end), Part::Mark, ch.rev, fmt_revisions::char_diff(&p.mark)));
         }
         // The end of a cell is no stop of its own in a table that came as one change.
         let part = |c: &Change| {
@@ -386,12 +390,12 @@ fn changes(s: &Session) -> Vec<Change> {
         out.extend(mark);
         if let Some(ch) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref().map(|ch| (ch.rev, x))) {
             let end = mk(&path, p.len());
-            out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1)));
+            out.push(Change::format((end.clone(), end), Part::Section, ch.0, fmt_revisions::section_diff(ch.1)));
         }
     }
     if let Some(ch) = &s.doc.last_section.fmt_change {
         let end = s.doc.end_of(StoryRef::Body);
-        out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::section_diff(&s.doc.last_section)));
+        out.push(Change::format((end.clone(), end), Part::LastSection, ch.rev, fmt_revisions::section_diff(&s.doc.last_section)));
     }
     out
 }
@@ -512,6 +516,31 @@ pub fn has_deletions(doc: &wordcraft_doc::Document) -> bool {
     })
 }
 
+/// Select `c`. Formatting and moves are remembered as the change that is shown: words suggested in
+/// the same place would come first otherwise.
+fn select(s: &mut Session, c: &Change) {
+    let shown = shown_as(s, c);
+    super::open_changes::show(s, (c.a.clone(), c.b.clone()), shown);
+}
+
+/// The change without a card that `c` is, or is a part of.
+fn shown_as(s: &Session, c: &Change) -> Option<OtherChange> {
+    let rev = c.rev?;
+    let name = s.doc.move_name(c.rev);
+    if c.part.is_none() && name.is_none() {
+        return None;
+    }
+    let is_mark = |x: &Spot| x.story == c.a.story && x.rev == rev && Some(x.part) == c.part && c.a.path.0.starts_with(&x.path.0);
+    // Of tables in each other the innermost: the place is in that one's cell.
+    let depth = |o: &OtherChange| match &o.what {
+        What::Marks(spots) => spots.iter().filter(|x| is_mark(x)).map(|x| x.path.0.len()).max(),
+        What::Move(n) => (c.part.is_none() && Some(n.as_str()) == name).then_some(0),
+        What::Words(_) => None,
+    };
+    let found = super::open_changes(s).others.into_iter().filter_map(|o| depth(&o).map(|n| (n, o)));
+    found.max_by_key(|(n, _)| *n).map(|(_, o)| o)
+}
+
 pub(super) fn nav_change(s: &mut Session, dir: i32) -> CmdResult {
     let list = changes(s);
     let caret = s.sel.ordered();
@@ -521,7 +550,7 @@ pub(super) fn nav_change(s: &mut Session, dir: i32) -> CmdResult {
         list.iter().rev().find(|c| c.b <= caret.0 && (c.b < caret.1 || c.a < caret.0)).or(list.last())
     };
     if let Some(c) = t {
-        s.sel = Selection { anchor: c.a.clone(), focus: c.b.clone() };
+        select(s, c);
     }
     sel_result(s)
 }
@@ -533,7 +562,7 @@ pub(super) fn select_next_unresolved(s: &mut Session) -> CmdResult {
     let list = changes(s);
     let caret = s.sel.ordered().0;
     if let Some(c) = list.iter().find(|c| c.a >= caret).or(list.first()) {
-        s.sel = Selection { anchor: c.a.clone(), focus: c.b.clone() };
+        select(s, c);
     }
     sel_result(s)
 }

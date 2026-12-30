@@ -1,6 +1,6 @@
-//! Accept or Reject one change (StarDocs card 497): the one "Go to" shows, or the one at the
-//! selection. Only that person's marks of that kind are settled; whatever else is open in the same
-//! place stays open.
+//! Accept or Reject one change (StarDocs card 497): the one "Go to" or "Next suggestion" shows, or
+//! the one at the selection. Only that person's marks of that kind are settled; whatever else is
+//! open in the same place stays open.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -25,9 +25,9 @@ impl Found {
     }
 }
 
-/// The change Accept and Reject mean: what "Go to" selected while it is still selected; else the
-/// suggested words at the caret or around the selection; else a move, then the innermost other
-/// change at the caret; else the first change in the selection.
+/// The change Accept and Reject mean: what "Go to" or "Next suggestion" selected while it is still
+/// selected; else the suggested words at the caret or around the selection; else a move, then the
+/// innermost other change at the caret; else the first change in the selection.
 pub(super) fn at_selection(s: &Session) -> Option<Found> {
     let open = open_changes(s);
     let (a, b) = s.sel.ordered();

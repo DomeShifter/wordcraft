@@ -120,10 +120,16 @@ impl OpenChanges {
 pub fn go_to_next_other(s: &mut Session, open: &OpenChanges) -> bool {
     let Some(change) = open.next_other(&s.sel).cloned() else { return false };
     let Some((anchor, focus)) = change.at.clone() else { return false };
+    show(s, (anchor, focus), Some(change));
+    true
+}
+
+/// Select `anchor..focus`, where `change` is; `None` for suggested words, which are found by their
+/// place.
+pub(super) fn show(s: &mut Session, (anchor, focus): (Pos, Pos), change: Option<OtherChange>) {
     s.sel = Selection { anchor, focus };
     s.clamp_selection();
-    s.shown_change = Some(Box::new((s.sel.clone(), change)));
-    true
+    s.shown_change = change.map(|c| Box::new((s.sel.clone(), c)));
 }
 
 /// The open changes of the whole document. It reads every paragraph: keep the answer for as long
