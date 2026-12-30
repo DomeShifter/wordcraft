@@ -22,7 +22,7 @@ use wordcraft_doc::props::CharProps;
 use wordcraft_doc::section::SectionProps;
 use wordcraft_doc::{Block, Blocks, Document, Paragraph, Path, Pos, Row, StoryRef, Table};
 
-use super::cards::FormatChange;
+use super::cards::{Card, FormatChange};
 use super::suggestions::only_anchors;
 use super::{Suggestion, fmt_revisions, suggestion_groups};
 use crate::{Selection, Session};
@@ -137,6 +137,13 @@ pub fn go_to_next_other(s: &mut Session, open: &OpenChanges) -> bool {
     true
 }
 
+/// Select all that `card` is about, the caret at its start. Accept and Reject settle that card for as
+/// long as it stays selected, as after [`go_to_next_other`].
+pub fn go_to_card(s: &mut Session, card: Card<'_>) {
+    let change = if let Card::Format(f) = card { Some(f.change.clone()) } else { None };
+    show(s, (card.end().clone(), card.start().clone()), change);
+}
+
 /// Select `anchor..focus`, where `change` is; `None` for suggested words, which are found by their
 /// place.
 pub(super) fn show(s: &mut Session, (anchor, focus): (Pos, Pos), change: Option<OtherChange>) {
@@ -190,6 +197,17 @@ pub fn open_changes(s: &Session) -> OpenChanges {
         }
     }
     OpenChanges { cards, formats: walk.formats, others: walk.others, order }
+}
+
+/// Whether letters have every setting of `props` themselves. A setting taken away isn't one to have:
+/// most letters never had it.
+fn already(props: &[Value], c: &CharProps) -> bool {
+    let set = |v: &Value| !v.is_null() && *v != Value::Bool(false);
+    if props.is_empty() || !props.iter().all(|d| set(&d["value"])) {
+        return false;
+    }
+    let Ok(has) = serde_json::to_value(c.formatting()) else { return false };
+    props.iter().all(|d| d["prop"].as_str().and_then(|k| has.get(k)) == Some(&d["value"]))
 }
 
 /// What is being read.
@@ -321,11 +339,13 @@ impl<'a> Walk<'a> {
 
     /// Whether the card of the letters before `part` of `p` goes on past it though it isn't formatted
     /// there: comment anchors, the mark behind letters (a selection that starts inside a paragraph
-    /// leaves its mark alone), and new words of the same person, whose formatting is no change of its
-    /// own.
+    /// leaves its mark alone), new words of the same person, whose formatting is no change of its
+    /// own, and letters that look like the card already: bold over words that were partly bold.
     fn goes_on(&self, p: &Paragraph, part: Part, (from, to): (usize, usize), c: &CharProps) -> bool {
-        let own = || self.letters.and_then(|i| self.formats.get(i)).zip(c.ins).is_some_and(|(f, ins)| f.author == self.author(ins));
-        (if part == Part::Mark { to > 0 } else { only_anchors(p, from, to) }) || own()
+        let Some(f) = self.letters.and_then(|i| self.formats.get(i)) else { return false };
+        (if part == Part::Mark { to > 0 } else { only_anchors(p, from, to) })
+            || c.ins.is_some_and(|ins| f.author == self.author(ins))
+            || already(&f.props, c)
     }
 
     fn blocks(&mut self, blocks: &'a Blocks, path: &mut Vec<u32>, depth: usize) {

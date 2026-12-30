@@ -2,10 +2,14 @@
 //! suggested words, and formatting of the text itself (0088).
 //!
 //! What is one formatting card: touching letters that the same person formatted the same way,
-//! whatever the time between, with the paragraph marks among them and across the same person's own
-//! new words; and, apart from the letters, the
+//! whatever the time between, with the paragraph marks among them, across the same person's own new
+//! words and across letters that had those settings already; and, apart from the letters, the
 //! formatting of paragraphs that follow each other. The same way means the same settings with the
 //! same values, so what the card says is true of all of it.
+//!
+//! So one command can still give more cards: bold taken from words that were partly bold gives one for
+//! each bold part, and Clear formatting one for each part that had other settings, beside one for the
+//! paragraphs.
 
 use std::collections::BTreeSet;
 

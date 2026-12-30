@@ -409,7 +409,7 @@ pub(crate) fn compare_formatting(old: &Paragraph, new: &mut Paragraph, revisions
 }
 
 /// The properties a change sets, as the Style Inspector lists them: `[{"prop", "value"}]` in
-/// field order; a switch turned off is `false`, a value removed is `null`.
+/// field order; a switch that was on and is gone is `false`, any other value removed is `null`.
 pub fn diff<T: Serialize>(old: &T, new: &T) -> Vec<Value> {
     let (Ok(Value::Object(o)), Ok(Value::Object(n))) = (serde_json::to_value(old), serde_json::to_value(new)) else { return Vec::new() };
     let mut out = Vec::new();
@@ -420,7 +420,7 @@ pub fn diff<T: Serialize>(old: &T, new: &T) -> Vec<Value> {
     }
     for (k, v) in &o {
         if !n.contains_key(k) {
-            out.push(json!({"prop": k, "value": if v.is_boolean() { json!(false) } else { Value::Null }}));
+            out.push(json!({"prop": k, "value": if *v == json!(true) { json!(false) } else { Value::Null }}));
         }
     }
     out

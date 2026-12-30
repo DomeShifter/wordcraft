@@ -116,14 +116,49 @@ pub(crate) fn describe_props(list: &[Value]) -> Vec<String> {
     without_twins(list).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()
 }
 
-/// As [`describe_props`], with a style by the name the interface shows: "Heading 2". A paragraph
-/// whose own style was taken away has the default one.
+/// What a formatting change did, for its card: as [`describe_props`], with a style by the name the
+/// interface shows ("Heading 2"; a paragraph whose own style was taken away has the default one), a
+/// setting taken away in plain words, and never a name from the document model. Never empty.
 pub(crate) fn describe_change(list: &[Value], doc: &wordcraft_doc::Document, paragraph: bool) -> Vec<String> {
     let style = |d: &Value| {
         let id = d["value"].as_str().or(paragraph.then_some("Normal")).filter(|_| d["prop"] == "style")?;
         doc.styles.get(id).map(crate::i18n::style_name)
     };
-    without_twins(list).map(|d| style(d).unwrap_or_else(|| describe(d["prop"].as_str().unwrap_or(""), &d["value"]))).collect()
+    let mut out: Vec<String> = Vec::new();
+    for d in without_twins(list) {
+        let said = style(d).unwrap_or_else(|| changed(d["prop"].as_str().unwrap_or(""), &d["value"]));
+        if !out.contains(&said) {
+            out.push(said);
+        }
+    }
+    if out.is_empty() {
+        out.push(tl!("Other formatting").to_string());
+    }
+    out
+}
+
+/// One setting of a change: "Bold", "No longer bold", "Alignment: default", "No list".
+fn changed(prop: &str, v: &Value) -> String {
+    let Some(label) = label_of(prop) else { return tl!("Other formatting").to_string() };
+    let label = tl!(label);
+    let named = |text: &str, name: &str| crate::i18n::fmt(text, &[("name", name)]);
+    let none = v.is_null() || v == "none";
+    match (prop, v) {
+        ("numbering", _) if v["num"].as_u64().unwrap_or(0) == 0 => tl!("No list").to_string(),
+        ("numbering", _) => match v["level"].as_u64().unwrap_or(0) {
+            0 => tl!("List").to_string(),
+            l => format!("{}: {}", tl!("List"), crate::i18n::fmt(tl!("Level {n}"), &[("n", &l.saturating_add(1).to_string())])),
+        },
+        ("underline", _) if none => tl!("No underline").to_string(),
+        ("highlight", _) if none => tl!("No highlight").to_string(),
+        (
+            "bold" | "italic" | "strike" | "doubleStrike" | "caps" | "smallCaps" | "hidden" | "outline" | "shadow" | "emboss" | "engrave",
+            Value::Bool(false),
+        ) => named(tl!("No longer {name}"), &crate::i18n::lowercase(label)),
+        (_, Value::Bool(false)) => named(tl!("{name}: off"), label),
+        (_, Value::Null) => named(tl!("{name}: default"), label),
+        _ => describe(prop, v),
+    }
 }
 
 /// `list` without the settings for other scripts that only repeat the one for Latin letters: "Bold"
@@ -142,9 +177,9 @@ fn without_twins(list: &[Value]) -> impl Iterator<Item = &Value> {
     list.iter().filter(move |d| !repeats(d)).take(64)
 }
 
-/// "Bold", "Not Italic", "Font: Arial", "Size: 14 pt"…
-fn describe(prop: &str, v: &Value) -> String {
-    let label = match prop {
+/// What the interface calls a setting of the document model; `None` for one it has no word for.
+fn label_of(prop: &str) -> Option<&'static str> {
+    Some(match prop {
         "font" => "Font",
         "size" => "Size",
         "bold" => "Bold",
@@ -193,9 +228,13 @@ fn describe(prop: &str, v: &Value) -> String {
         "style" => "Style",
         "numbering" => "Numbering",
         "lang" => "Language",
-        other => other,
-    };
-    let label = tl!(label);
+        _ => return None,
+    })
+}
+
+/// "Bold", "Not Italic", "Font: Arial", "Size: 14 pt"…
+fn describe(prop: &str, v: &Value) -> String {
+    let label = tl!(label_of(prop).unwrap_or(prop));
     let pt = |x: f64| crate::i18n::fmt(tl!("{n} pt"), &[("n", &trim_num(x))]);
     let hex = |c: &Value| -> Option<String> {
         let a = c.as_array()?;

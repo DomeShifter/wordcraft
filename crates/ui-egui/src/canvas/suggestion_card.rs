@@ -5,11 +5,13 @@
 //! commenting, a protected document) sees the same card without the buttons.
 //!
 //! Suggested formatting has the same card (0088): "Format: Bold". In one place the words come first;
-//! once they are settled, a click opens the formatting's card. The Comments panel lists both.
+//! once they are settled, a click opens the formatting's card. The Comments panel lists both. A comment
+//! on the clicked text goes before formatting, and a paragraph's card opens only beside the page.
 //!
 //! The card is opened by a click only, never by the caret moving or typing, and closes when the
 //! selection changes (the caret moves, anything is typed) or another click lands.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Rect, Sense, Ui, vec2};
@@ -63,13 +65,13 @@ fn rgb(r: u8, g: u8, b: u8) -> egui::Color32 {
 }
 
 /// A piece of the card's line: what is done, and to which text.
-struct Part<'a> {
+struct Part {
     /// "Add 2 rows"; "with" goes on from the part before it.
     label: String,
     goes_on: bool,
     /// Whether the text is named after the label; an empty row has none.
     names: bool,
-    text: std::borrow::Cow<'a, str>,
+    text: String,
     shown: Shown,
 }
 
@@ -82,23 +84,53 @@ enum Shown {
     Plain,
 }
 
-/// What the card says, in order.
-fn parts<'a>(app: &WordApp, card: Card<'a>) -> Vec<Part<'a>> {
-    match card {
-        Card::Words(g) => words_parts(g),
-        Card::Format(f) => vec![format_part(app, f)],
+/// What a card says: its parts in order, and the one line of text they make.
+pub(crate) struct CardText {
+    parts: Vec<Part>,
+    line: String,
+}
+
+/// Which card in one version of the document: what it is about, where, and whose.
+type CardKey = (CardKind, Pos, Pos, String);
+
+/// The texts of the cards drawn, for as long as the document and the language stay the same: a list of
+/// hundreds is drawn many times a second.
+#[derive(Default)]
+pub(crate) struct CardTexts {
+    of: Option<((u64, u64), crate::i18n::Lang)>,
+    texts: HashMap<CardKey, Arc<CardText>>,
+}
+
+/// What `card`, one of the document's open changes as it is now, says.
+fn card_text(app: &WordApp, card: Card<'_>) -> Arc<CardText> {
+    let now = ((app.session.document_id(), app.session.rev()), crate::i18n::current());
+    let key = (card.kind(), card.start().clone(), card.end().clone(), card.author().to_string());
+    let mut kept = app.canvas.card_texts.borrow_mut();
+    if kept.of != Some(now) {
+        *kept = CardTexts { of: Some(now), texts: HashMap::new() };
     }
+    kept.texts
+        .entry(key)
+        .or_insert_with(|| {
+            let parts = match card {
+                Card::Words(g) => words_parts(g),
+                Card::Format(f) => vec![format_part(app, f)],
+            };
+            let line = one_line(&parts);
+            Arc::new(CardText { parts, line })
+        })
+        .clone()
 }
 
 /// "Format: Bold, Size: 14 pt".
-fn format_part(app: &WordApp, f: &FormatChange) -> Part<'static> {
+fn format_part(app: &WordApp, f: &FormatChange) -> Part {
     let what = crate::panes::describe_change(&f.props, &app.session.doc, f.paragraph).join(", ");
-    Part { label: tl!("Format").to_string(), goes_on: false, names: !what.is_empty(), text: what.into(), shown: Shown::Plain }
+    Part { label: tl!("Format").to_string(), goes_on: false, names: !what.is_empty(), text: what, shown: Shown::Plain }
 }
 
-fn words_parts<'a>(g: &'a Suggestion) -> Vec<Part<'a>> {
+fn words_parts(g: &Suggestion) -> Vec<Part> {
     let named = |text: &str| !text.is_empty() || g.rows_deleted + g.rows_added == 0;
-    let part = |label: String, text: &'a str, removed| Part {
+    let part = |label: String, text: &str, removed| Part {
         label,
         goes_on: false,
         names: named(text),
@@ -124,8 +156,12 @@ fn words_parts<'a>(g: &'a Suggestion) -> Vec<Part<'a>> {
 
 /// The card's one line of text, as shown (and as its accessible label).
 pub fn card_line(app: &WordApp, card: Card<'_>) -> String {
+    card_text(app, card).line.clone()
+}
+
+fn one_line(parts: &[Part]) -> String {
     let mut line = String::new();
-    for p in parts(app, card) {
+    for p in parts {
         if !line.is_empty() {
             line.push_str(if p.goes_on { " " } else { "; " });
         }
@@ -155,9 +191,42 @@ pub(super) fn on_click(app: &mut WordApp, resp: &egui::Response, rects: &[Rect],
     // The letter clicked is the one on the side of the boundary the pointer is on.
     let before = layout.caret_on(&pos, app.session.page_hint).is_some_and(|c| c.page == page && x < c.x);
     let kind = app.open_changes().card_at(&app.session.doc, &pos, before, None).map(Card::kind);
-    if let Some(kind) = kind {
+    if let Some(kind) = kind.filter(|k| opens(app, *k, rects.get(page))) {
         app.canvas.suggestion = Some(SuggestionCard { pos, before, kind, caret: app.session.sel.clone(), rect: Rect::NOTHING, buttons: false, author: String::new(), line: String::new(), accept_rect: Rect::NOTHING, reject_rect: Rect::NOTHING });
     }
+}
+
+/// Whether a click on `page` opens a card of this kind. Words always have theirs. A comment on the
+/// clicked text, where comments show, goes before formatting. A paragraph's card needs room beside the
+/// page: over the page it would cover the text with every click in it; the Comments panel has it too.
+fn opens(app: &WordApp, kind: CardKind, page: Option<&Rect>) -> bool {
+    if kind == CardKind::Words {
+        return true;
+    }
+    let column = super::geometry::host_margin(app).is_some();
+    let commented = || {
+        let id = wordcraft_engine::cmd::review::comment_range_at_caret(&app.session);
+        id.and_then(|id| app.session.doc.comments.get(&id)).is_some_and(|c| c.parent.is_none())
+    };
+    if column && commented() {
+        return false;
+    }
+    let room = || {
+        let reserved = column && app.comments_beside != crate::CommentsBeside::Icons;
+        let margin = super::geometry::host_margin_look(app);
+        reserved || margin.zip(page).is_some_and(|(m, page)| beside(m, app.canvas.cards_view, *page).is_some())
+    };
+    kind != CardKind::Paragraph || room()
+}
+
+/// Where a card starts beside `page` when the window (`view`) has the room for it there.
+pub(super) fn beside(margin: &MarginLook, view: Rect, page: Rect) -> Option<f32> {
+    let x = page.max.x + margin.gap;
+    (x + card_width(margin, view) <= view.max.x - 8.0).then_some(x)
+}
+
+pub(super) fn card_width(margin: &MarginLook, view: Rect) -> f32 {
+    margin.card_width.min(view.width() - 16.0)
 }
 
 /// The open card's change, and the list it is in. Closes the card when the selection has moved or
@@ -255,17 +324,17 @@ pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
                 ui.add(egui::Label::new(rt).selectable(false));
             });
         };
-        let line = card_line(app, g);
+        let text = card_text(app, g);
         let row = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for p in parts(app, g) {
+            for p in &text.parts {
                 let colon = if p.goes_on || !p.names { "" } else { ":" };
                 let font = if p.goes_on { look.text_font.clone() } else { crate::theme::semibold(size) };
                 ui.add(egui::Label::new(egui::RichText::new(format!("{}{colon}", p.label)).font(font).color(dim)).selectable(false));
                 match p.shown {
                     _ if p.text.is_empty() => {}
                     Shown::Plain => {
-                        ui.add(egui::Label::new(egui::RichText::new(&*p.text).font(look.text_font.clone()).color(look.author_color)).selectable(false));
+                        ui.add(egui::Label::new(egui::RichText::new(&p.text).font(look.text_font.clone()).color(look.author_color)).selectable(false));
                     }
                     Shown::Removed => chip(ui, &p.text, red, red_bg, true),
                     Shown::Added => chip(ui, &p.text, green, green_bg, false),
@@ -274,7 +343,7 @@ pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
         });
         // The line as one label: what the card says, for a screen reader and for tests.
         let r = ui.interact(row.response.rect, ui.scope_id().with("suggestion_line"), Sense::hover());
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &line));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text.line));
     });
     (settle, spots)
 }

@@ -132,10 +132,7 @@ pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool 
             }
             // Suggestions are pending changes: under All and Open, never under Resolved.
             if filter != 2 {
-                for g in open.in_order() {
-                    suggestion_row(app, ui, look, g);
-                    ui.add_space(look.card_gap);
-                }
+                suggestion_rows(app, ui, look, &open);
                 other_changes(app, ui, look, &open);
             }
         });
@@ -166,20 +163,46 @@ fn other_changes(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, open: &wor
     }
 }
 
-/// One suggestion, of words or formatting, as a row of the pane: the card the margin shows (who, when, the one line, tick
-/// and cross for someone who may settle it). The tick and the cross settle the whole suggestion;
-/// a click anywhere else on the row moves the caret to its text.
-fn suggestion_row(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, g: wordcraft_engine::cmd::review::Card<'_>) {
+/// The suggestions, one row each. Only the rows in sight are drawn: a document can have hundreds, and
+/// each is a card with buttons. The others keep their place, with the height they had when last drawn,
+/// or that of the row above them until then.
+fn suggestion_rows(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, open: &wordcraft_engine::cmd::review::OpenChanges) {
+    let document = app.session.document_id();
+    let mut height = 60.0_f32;
+    for g in open.in_order() {
+        let key = egui::Id::unique(("host_pane_suggestion_h", document, &g.start().path, g.start().off, g.kind()));
+        height = ui.data(|d| d.get_temp(key)).unwrap_or(height);
+        let area = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+        if ui.is_rect_visible(area) {
+            // Its own ids, whichever rows are drawn before it.
+            height = ui.scope_builder(egui::UiBuilder::new().scope_id(key.with("row")), |ui| suggestion_row(app, ui, look, g, (key, height))).inner;
+            ui.data_mut(|d| d.insert_temp(key, height));
+        } else {
+            // The height kept has the space after the row in it, which egui adds here itself.
+            ui.allocate_space(vec2(area.width(), (height - ui.spacing().item_spacing.y).max(0.0)));
+        }
+        ui.add_space(look.card_gap);
+    }
+}
+
+/// One suggestion, of words or formatting, as a row of the pane: the card the margin shows (who, when,
+/// the one line, tick and cross for someone who may settle it). The tick and the cross settle the whole
+/// suggestion; a click anywhere else on the row selects its text, and Accept and Reject in the menu then
+/// settle this one. `last` is its height when last drawn; returns the height now.
+fn suggestion_row(
+    app: &mut WordApp,
+    ui: &mut Ui,
+    look: &CommentsLook,
+    g: wordcraft_engine::cmd::review::Card<'_>,
+    (key, last): (egui::Id, f32),
+) -> f32 {
     use crate::canvas::suggestion_card;
-    let key = egui::Id::unique(("host_pane_suggestion_h", app.session.document_id(), g.start().path.clone(), g.start().off, g.kind()));
-    let last: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(60.0);
     let area = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), last));
     let hit = ui.interact(area, key.with("click"), egui::Sense::click());
     let buttons = suggestion_card::may_settle(app);
     let top = ui.cursor().min.y;
     let (settle, (accept, reject)) = suggestion_card::contents(app, ui, look, look.card, g, buttons);
     let height = (ui.cursor().min.y - top).max(20.0);
-    ui.data_mut(|d| d.insert_temp(key, height));
     let drawn = egui::Rect::from_min_size(area.min, vec2(area.width(), height));
     let line = suggestion_card::card_line(app, g);
     app.canvas.pane_suggestion_rows.push(crate::canvas::PaneSuggestionRow {
@@ -195,14 +218,15 @@ fn suggestion_row(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, g: wordcr
         && buttons
     {
         let _ = app.run(if accept { "review.accept" } else { "review.reject" }, json!({ "card": g.id() }));
-        return;
+        return height;
     }
-    // Anywhere else on the row (the buttons keep their own click): the caret goes to its text.
+    // Anywhere else on the row (the buttons keep their own click): all of it is selected.
     if hit.clicked() || (ui.rect_contains_pointer(drawn) && ui.input(|i| i.pointer.primary_clicked()) && settle.is_none()) {
         crate::canvas::deselect_balloon(app);
-        let _ = app.run("caret.set", json!({"pos": wordcraft_engine::cmd::pos_json(g.start())}));
+        wordcraft_engine::cmd::review::go_to_card(&mut app.session, g);
         app.canvas.scroll_to_caret = true;
     }
+    height
 }
 
 /// One thread: the comment, its replies, and the reply box (or Comment / Cancel on a new one),

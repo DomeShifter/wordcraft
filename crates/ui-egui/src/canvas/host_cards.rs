@@ -46,6 +46,7 @@ fn heights_key(app: &WordApp) -> egui::Id {
 /// The cards (or icons) for every thread with an anchor on a page in `rects`.
 pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout: &DocLayout, scale: f32, view: Rect) {
     app.canvas.balloon_rects.clear();
+    app.canvas.cards_view = view;
     let Some(look) = app.host_look.comments.clone() else { return };
     let Some(margin) = look.margin.clone() else { return };
     if app.canvas.balloon.is_some_and(|id| !app.session.doc.comments.contains_key(&id)) {
@@ -207,8 +208,8 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
         }
         if let (Some(t), Some(g)) = (threads.iter().find(|t| t.id == CARD_ID), suggestion) {
             // Beside the page when the window has the room, else over the page under the line.
-            let w = margin.card_width.min(view.width() - 16.0);
-            let beside = rects.get(t.page).map(|pr| pr.max.x + margin.gap).filter(|x| x + w <= view.max.x - 8.0);
+            let w = suggestion_card::card_width(&margin, view);
+            let beside = rects.get(t.page).and_then(|page| suggestion_card::beside(&margin, view, *page));
             let at = beside.map_or_else(|| place(t, None).1, |x| pos2(x, t.top));
             let key = egui::Id::unique(("suggestion_card_height", app.session.document_id()));
             let last = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(FIRST_HEIGHT);

@@ -138,6 +138,8 @@ pub struct CanvasState {
     /// The open changes of the whole document, by document revision for the same reason (see
     /// [`WordApp::open_changes`]).
     pub(crate) open_changes: std::cell::RefCell<Option<OpenChangesAt>>,
+    /// What their cards say, kept the same way.
+    pub(crate) card_texts: std::cell::RefCell<suggestion_card::CardTexts>,
     pub scroll_to_caret: bool,
     /// Set while a command runs for a mouse drag on a table: the pointer is already
     /// on the target, so the view stays put instead of following the caret (#1738).
@@ -281,10 +283,13 @@ pub struct CanvasState {
     /// The suggestion card open beside the page (StarDocs card 360): set by a real click on a
     /// suggestion's removed or added text, closed when the caret moves or another click lands.
     pub suggestion: Option<SuggestionCard>,
+    /// The part of the window the cards beside the page were drawn in last frame: whether a click
+    /// finds room for one.
+    pub(crate) cards_view: Rect,
     /// Screen rects of the host Comments pane's cards last frame (for the control channel and tests).
     pub pane_card_rects: Vec<(u32, Rect)>,
-    /// The suggestion rows the host Comments pane drew last frame (StarDocs card 360 S3): for the
-    /// control channel and tests.
+    /// The suggestion rows the host Comments pane drew last frame (StarDocs card 360 S3), which are only
+    /// those in sight: for the control channel and tests.
     pub pane_suggestion_rows: Vec<PaneSuggestionRow>,
     /// Where the pane's Accept all and Reject all buttons were drawn last frame (card 360 S4), or
     /// `None` when they are not shown: for the control channel and tests.
@@ -515,6 +520,7 @@ impl Default for CanvasState {
             balloon_h: 0.0,
             balloon_rects: Vec::new(),
             suggestion: None,
+            cards_view: Rect::ZERO,
             pane_card_rects: Vec::new(),
             pane_suggestion_rows: Vec::new(),
             pane_settle_all: None,

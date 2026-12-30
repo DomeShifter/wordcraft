@@ -33,7 +33,7 @@ use comments::{
 };
 pub use comments::{comment_list, comment_range_at_caret};
 pub use findings::{Checked, Finding, Findings, Step, finding_at};
-pub use open_changes::{OpenChanges, OtherChange, go_to_next_other, open_changes};
+pub use open_changes::{OpenChanges, OtherChange, go_to_card, go_to_next_other, open_changes};
 pub use proofing::ignored_count;
 use proofing::{
     add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
