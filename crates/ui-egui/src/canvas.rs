@@ -437,6 +437,7 @@ impl Default for CanvasState {
             page_keys: PageKeys::default(),
             markup_facts: std::cell::Cell::new(None),
             open_changes: std::cell::RefCell::new(None),
+            card_texts: std::cell::RefCell::default(),
             scroll_to_caret: true,
             keep_view: false,
             nav_to_caret: false,
