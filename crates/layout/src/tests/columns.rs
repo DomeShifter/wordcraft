@@ -5,7 +5,7 @@ use crate::*;
 use wordcraft_doc::para::{Anchor, COLUMN_BREAK, Float, OBJ, PAGE_BREAK, Wrap};
 use wordcraft_doc::props::{LineSpacing, Rgb};
 use wordcraft_doc::section::{SectionProps, SectionStart};
-use wordcraft_doc::{Pos, para_block};
+use wordcraft_doc::{Block, Pos, Table, para_block};
 
 const GAP: f32 = 20.0;
 const NARROW: f32 = 110.0;
@@ -323,7 +323,9 @@ fn balanced_columns_of_different_widths_end_level() {
                 .items
                 .iter()
                 .filter_map(|i| match i {
-                    Placed::Lines { path, para, l0, l1, x, y, .. } if *path == Path::top(0) && (x - x0).abs() < 0.5 => item_bottom(*y, para, *l0, *l1),
+                    Placed::Lines { path, para, l0, l1, x, y, .. } if *path == Path::top(0) && (x - x0).abs() < 0.5 => {
+                        item_bottom(*y, para, *l0, *l1)
+                    }
                     _ => None,
                 })
                 .reduce(f32::max)
@@ -393,44 +395,156 @@ fn a_rule_and_a_numbered_equation_are_as_wide_as_their_own_column() {
     }
 }
 
-/// A levelling pass stops at the first paragraph that spills onto another page; when no height
-/// fitted, as a note took the room, the paragraphs after it were on no page at all.
-#[test]
-fn levelling_columns_never_leaves_a_paragraph_out() {
+/// A block of a section whose columns are levelled: words, with those of a footnote at their end.
+#[derive(Clone, Debug)]
+enum Part {
+    Text(usize, usize),
+    /// Rows of cells, each as a text.
+    Table(Vec<Vec<(usize, usize)>>),
+}
+
+/// A section of `parts`, the last one a text; below it, in columns as well, `after` and "After.".
+fn levelled(widths: &[f32], height: f32, parts: &[Part], after: &[Part]) -> Document {
     use wordcraft_doc::PartKind;
     use wordcraft_doc::para::NoteKind;
     let words = |n: usize| vec!["word"; n].join(" ");
     // With the space after a paragraph as it is by default.
-    let para = |text: &str| Paragraph::with_text(text, Default::default());
-    // Widths, height; words of both paragraphs, each with the words of its footnote.
-    let cases = [
-        ([170.0, 170.0], 100.0, [(15, 0), (6, 27)]),
-        ([170.0, 170.0], 100.0, [(30, 0), (3, 27)]),
-        ([170.0, 170.0], 100.0, [(16, 0), (16, 30)]),
-        ([180.0, 80.0], 100.0, [(10, 0), (3, 26)]),
-        ([120.0, 100.0], 100.0, [(12, 24), (5, 0)]),
-        ([100.0, 80.0], 150.0, [(8, 16), (6, 13)]),
-    ];
-    let mut lost = Vec::new();
-    for (case, (widths, height, texts)) in cases.into_iter().enumerate() {
-        let mut d = doc(para(&words(texts[0].0)), &widths, height);
-        let mut end = para(&words(texts[1].0));
-        end.section = Some(Box::new(d.last_section.clone()));
-        d.last_section.start = SectionStart::Continuous;
-        d.body.extend([para_block(end), para_block(para("After."))]);
-        for (i, (n, note)) in texts.into_iter().enumerate().filter(|t| t.1.1 > 0) {
-            let id = d.add_part(PartKind::Footnote, vec![para_block(para(&words(note)))]);
-            let note = InlineObject::NoteRef { kind: NoteKind::Footnote, id, custom: String::new() };
-            d.insert_object(&Pos { story: StoryRef::Body, path: Path::top(i), off: words(n).len() }, note, &Default::default()).unwrap();
-        }
-        let l = lay(&d);
-        let shown = |i: usize| {
-            let mut items = l.pages.iter().flat_map(|p| &p.items);
-            items.any(|it| matches!(it, Placed::Lines { story: StoryRef::Body, path, .. } if *path == Path::top(i)))
-        };
-        lost.extend((0..d.body.len()).filter(|i| !shown(*i)).map(|i| (case, i)));
+    let text = |n: usize| Paragraph::with_text(&words(n), Default::default());
+    let mut d = doc(text(0), widths, height);
+    d.body.clear();
+    let mut texts = Vec::new();
+    for (i, part) in parts.iter().chain(after).enumerate() {
+        d.body.push(match part {
+            Part::Text(n, note) => {
+                texts.push((Path::top(i), *n, *note));
+                para_block(text(*n))
+            }
+            Part::Table(rows) => {
+                let mut t = Table::new(rows.len(), rows[0].len(), widths[0]);
+                for (r, row) in rows.iter().enumerate() {
+                    for (c, (n, note)) in row.iter().enumerate() {
+                        t.rows[r].cells[c].blocks = vec![para_block(text(*n))];
+                        texts.push((Path(vec![i as u32, r as u32, c as u32, 0]), *n, *note));
+                    }
+                }
+                std::sync::Arc::new(Block::Table(t))
+            }
+        });
     }
-    assert!(lost.is_empty(), "(case, paragraph on no page): {lost:?}");
+    let end = Some(Box::new(d.last_section.clone()));
+    d.para_mut(StoryRef::Body, &Path::top(parts.len() - 1)).unwrap().section = end;
+    d.last_section.start = SectionStart::Continuous;
+    d.body.push(para_block(Paragraph::with_text("After.", Default::default())));
+    for (path, n, note) in texts.into_iter().filter(|t| t.2 > 0) {
+        let id = d.add_part(PartKind::Footnote, vec![para_block(text(note))]);
+        let note = InlineObject::NoteRef { kind: NoteKind::Footnote, id, custom: String::new() };
+        d.insert_object(&Pos { story: StoryRef::Body, path, off: words(n).len() }, note, &Default::default()).unwrap();
+    }
+    d
+}
+
+/// Text that is on no page, and what ends below the paper's edge: text, a cell or a footnote.
+fn lost(d: &Document) -> (Vec<String>, Vec<String>) {
+    let l = lay(d);
+    let (mut missing, mut below) = (Vec::new(), Vec::new());
+    let mut shown = std::collections::HashMap::new();
+    for (page, it) in l.pages.iter().enumerate().flat_map(|(n, p)| p.items.iter().map(move |i| (n, i))) {
+        let Placed::Lines { story, path, para, l0, l1, y, .. } = it else { continue };
+        if *story == StoryRef::Body {
+            *shown.entry(path.0.clone()).or_insert(0) += para.lines[*l0..*l1].iter().map(|l| l.stop - l.start).sum::<usize>();
+        }
+        // One line higher than the page has nowhere to go.
+        let end = item_bottom(*y, para, *l0, *l1).unwrap_or(0.0);
+        if l1 - l0 > 1 && end > d.last_section.page_h + 1.0 {
+            below.push(format!("{story:?} {:?} ends at {end:.0} on page {page}, {} high", path.0, d.last_section.page_h));
+        }
+    }
+    for path in d.para_paths(StoryRef::Body) {
+        let (have, all) = (shown.get(&path.0), d.para(StoryRef::Body, &path).unwrap().len());
+        if have != Some(&all) {
+            missing.push(format!("{:?}: {have:?} of {all} bytes on a page", path.0));
+        }
+    }
+    (missing, below)
+}
+
+/// A levelling pass stops at the first paragraph that spills onto another page; when no height
+/// fitted, as a note took the room, the paragraphs after it were on no page at all.
+#[test]
+fn levelling_columns_never_leaves_a_paragraph_out() {
+    use Part::Text;
+    let cases = [
+        ([170.0, 170.0], 100.0, [Text(15, 0), Text(6, 27)]),
+        ([170.0, 170.0], 100.0, [Text(30, 0), Text(3, 27)]),
+        ([170.0, 170.0], 100.0, [Text(16, 0), Text(16, 30)]),
+        ([180.0, 80.0], 100.0, [Text(10, 0), Text(3, 26)]),
+        ([120.0, 100.0], 100.0, [Text(12, 24), Text(5, 0)]),
+        ([100.0, 80.0], 150.0, [Text(8, 16), Text(6, 13)]),
+    ];
+    for (widths, height, parts) in cases {
+        let lost = lost(&levelled(&widths, height, &parts, &[]));
+        assert_eq!(lost, Default::default(), "{widths:?} {height} {parts:?}");
+    }
+}
+
+/// Text that has no room beside a note goes to the next page. Left here in uneven columns down to
+/// the bottom, it made the table that follows run off the end of the paper.
+#[test]
+fn a_table_below_levelled_columns_stays_on_the_paper() {
+    use Part::{Table, Text};
+    let cases = [
+        ([170.0; 3], 90.0, vec![Text(25, 0), Text(0, 1)], 30),
+        ([170.0; 3], 210.0, vec![Text(90, 1), Text(103, 0), Text(96, 20)], 30),
+        ([160.0, 200.0, 120.0], 270.0, vec![Text(61, 0), Text(91, 1), Text(21, 0)], 90),
+    ];
+    for (widths, height, parts, words) in cases {
+        let lost = lost(&levelled(&widths, height, &parts, &[Table(vec![vec![(words, 0)]])]));
+        assert_eq!(lost, Default::default(), "{widths:?} {height} {parts:?} {words}");
+    }
+}
+
+/// What `made_up` gives: widths, height, the levelled section and what follows it.
+type MadeUp = (Vec<f32>, f32, Vec<Part>, Vec<Part>);
+
+/// A section by the number `seed`: a few texts and tables on low pages, footnotes under both, and
+/// often a table below it.
+fn made_up(seed: u64) -> MadeUp {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut to = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 20) % n as u64) as usize
+    };
+    let count = 2 + to(2);
+    let widths = if to(2) == 0 { vec![170.0; count] } else { (0..count).map(|_| 60.0 + 10.0 * to(20) as f32).collect() };
+    let height = 90.0 + 30.0 * to(8) as f32;
+    let mut part = |table: bool| {
+        let (rows, cells) = (1 + to(3), 1 + to(2));
+        let mut text = |most: usize| (to(most), if to(4) == 0 { 1 + to(30) } else { 0 });
+        if table {
+            return Part::Table((0..rows).map(|_| (0..cells).map(|_| text(40)).collect()).collect());
+        }
+        let (n, note) = text(120);
+        Part::Text(n, note)
+    };
+    let mut parts: Vec<_> = (0..1 + seed % 3).map(|i| part((seed / 3 + i) % 3 == 0)).collect();
+    parts.push(part(false));
+    let after = if seed % 4 == 0 { Vec::new() } else { vec![part(true)] };
+    (widths, height, parts, after)
+}
+
+/// The same for made-up documents. A row that starts low on a page can run off it without any
+/// levelling, so only those are held to the paper where the levelling alone decides.
+#[test]
+fn levelling_made_up_columns_loses_nothing() {
+    let on_paper = [95, 275, 281, 299, 306, 310, 313, 331, 378, 393, 401, 414, 432, 477, 479, 529, 562];
+    for seed in 0..600 {
+        let (widths, height, parts, after) = made_up(seed);
+        let (missing, below) = lost(&levelled(&widths, height, &parts, &after));
+        let ok = missing.is_empty() && (below.is_empty() || !on_paper.contains(&seed));
+        assert!(ok, "{seed}: {widths:?} {height} {parts:?} {after:?}: {missing:?} {below:?}");
+    }
 }
 
 /// A row of text both sides of a picture stays together. When a footnote pushes the right half of

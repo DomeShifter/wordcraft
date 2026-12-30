@@ -5310,6 +5310,29 @@ fn a_pictures_corrections_and_crop_change_its_page_key() {
     assert_ne!(plain, pages::page_content_key(&at([0.0; 4], PicFx::new(10_000, 0, 0))), "brightness");
 }
 
+/// A layout made at the address of one that is gone is another one: the page is drawn again.
+#[test]
+fn page_content_key_tells_a_new_layout_at_the_same_address() {
+    let mut key_of = {
+        let layout = |text: &str| wordcraft_engine::Session::new(wordcraft_doc::Document::from_text(text)).layout().pages[0].items.clone();
+        let (mut item, other) = (layout("One").remove(0), layout("Two").remove(0));
+        move |new: bool| {
+            let (Placed::Lines { para, .. }, Placed::Lines { para: other, .. }) = (&mut item, &other) else { panic!("text comes first") };
+            if new {
+                *std::sync::Arc::make_mut(para) = (**other).clone();
+            }
+            let at = std::sync::Arc::as_ptr(para);
+            (at, pages::page_content_key(&Page { items: vec![item.clone()], ..Default::default() }))
+        }
+    };
+    let (_, first) = key_of(true);
+    let (at, key) = key_of(false);
+    assert_eq!(key, first, "the same layout");
+    let (there, new) = key_of(true);
+    assert_eq!(there, at, "in the same place");
+    assert_ne!(new, key);
+}
+
 /// #5267: a picture linked from its context menu (Link…) keeps the link, shows it on hover and
 /// follows it on Ctrl/⌘+click, in line with the text and floating over it.
 #[test]

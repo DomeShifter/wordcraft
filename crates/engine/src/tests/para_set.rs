@@ -40,6 +40,28 @@ fn an_indent_that_is_set_wins_over_one_in_characters() {
     assert_eq!(props(&s).indent_left_chars, Some(4.0));
 }
 
+/// Room for a hanging first line: a paragraph that starts further in stays there.
+#[test]
+fn start_at_least_moves_only_what_starts_before_it() {
+    let bidi = Some(true);
+    for (old, start) in [
+        (ParaProps::default(), Some(36.0)),
+        (ParaProps { indent_left: Some(20.0), ..Default::default() }, Some(36.0)),
+        (ParaProps { indent_left: Some(72.0), ..Default::default() }, Some(72.0)),
+        (ParaProps { indent_left: Some(20.0), bidi, ..Default::default() }, Some(36.0)),
+        (ParaProps { indent_right: Some(72.0), bidi, ..Default::default() }, Some(36.0)),
+    ] {
+        let mut s = with(old.clone());
+        s.run("para.set", &json!({"props": {"indentFirst": -36}, "onPage": {"startAtLeast": 36}})).unwrap();
+        let now = props(&s);
+        assert_eq!((now.indent_left, now.indent_right, now.indent_first), (start, old.indent_right, Some(-36.0)));
+    }
+    // An indent in characters gives way too.
+    let mut s = with(chars());
+    s.run("para.set", &json!({"props": {}, "onPage": {"startAtLeast": 200}})).unwrap();
+    assert_eq!(selected_on_page(&s)[0].indent_left, 200.0);
+}
+
 #[test]
 fn a_space_that_is_set_ends_automatic_spacing() {
     let auto = ParaProps { space_before_auto: Some(true), space_after_auto: Some(true), ..Default::default() };
