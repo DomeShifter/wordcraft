@@ -113,7 +113,33 @@ fn direct_list(v: &Value) -> Vec<String> {
 
 /// Each `{"prop", "value"}` of a list (the Style Inspector's, or a formatting change's) as text.
 pub(crate) fn describe_props(list: &[Value]) -> Vec<String> {
-    list.iter().take(64).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()
+    without_twins(list).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()
+}
+
+/// As [`describe_props`], with a style by the name the interface shows: "Heading 2". A paragraph
+/// whose own style was taken away has the default one.
+pub(crate) fn describe_change(list: &[Value], doc: &wordcraft_doc::Document, paragraph: bool) -> Vec<String> {
+    let style = |d: &Value| {
+        let id = d["value"].as_str().or(paragraph.then_some("Normal")).filter(|_| d["prop"] == "style")?;
+        doc.styles.get(id).map(crate::i18n::style_name)
+    };
+    without_twins(list).map(|d| style(d).unwrap_or_else(|| describe(d["prop"].as_str().unwrap_or(""), &d["value"]))).collect()
+}
+
+/// `list` without the settings for other scripts that only repeat the one for Latin letters: "Bold"
+/// sets both, and is one thing to a reader.
+fn without_twins(list: &[Value]) -> impl Iterator<Item = &Value> {
+    let repeats = |d: &Value| {
+        let base = match d["prop"].as_str() {
+            Some("boldCs") => "bold",
+            Some("italicCs") => "italic",
+            Some("sizeCs") => "size",
+            Some("fontCs" | "fontEa") => "font",
+            _ => return false,
+        };
+        list.iter().any(|x| x["prop"] == base && x["value"] == d["value"])
+    };
+    list.iter().filter(move |d| !repeats(d)).take(64)
 }
 
 /// "Bold", "Not Italic", "Font: Arial", "Size: 14 pt"…

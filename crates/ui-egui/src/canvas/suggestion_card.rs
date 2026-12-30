@@ -4,15 +4,19 @@
 //! whole suggestion, a cross rejects it. Someone who may not change the document (viewing,
 //! commenting, a protected document) sees the same card without the buttons.
 //!
+//! Suggested formatting has the same card (0088): "Format: Bold". In one place the words come first;
+//! once they are settled, a click opens the formatting's card. The Comments panel lists both.
+//!
 //! The card is opened by a click only, never by the caret moving or typing, and closes when the
 //! selection changes (the caret moves, anything is typed) or another click lands.
+
+use std::sync::Arc;
 
 use egui::{Rect, Sense, Ui, vec2};
 use serde_json::json;
 use wordcraft_doc::Pos;
 use wordcraft_engine::Selection;
-use wordcraft_engine::cmd::pos_json;
-use wordcraft_engine::cmd::review::{Suggestion, suggestion_at, suggestion_groups};
+use wordcraft_engine::cmd::review::{Card, CardId, CardKind, FormatChange, OpenChanges, Suggestion};
 use wordcraft_layout::DocLayout;
 
 use super::over_balloon;
@@ -29,6 +33,8 @@ pub struct SuggestionCard {
     /// Where the click landed (a boundary), and whether the letter clicked is the one before it.
     pub pos: Pos,
     pub before: bool,
+    /// What it is about: the card never turns into another one in the same place.
+    pub kind: CardKind,
     caret: Selection,
     /// The card's rect and whether it has Accept / Reject, as last drawn (tests, control channel).
     pub rect: Rect,
@@ -61,13 +67,44 @@ struct Part<'a> {
     /// "Add 2 rows"; "with" goes on from the part before it.
     label: String,
     goes_on: bool,
-    text: &'a str,
-    removed: bool,
+    /// Whether the text is named after the label; an empty row has none.
+    names: bool,
+    text: std::borrow::Cow<'a, str>,
+    shown: Shown,
+}
+
+/// How a part's text is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Removed,
+    Added,
+    /// What formatting it is: no text of the document.
+    Plain,
 }
 
 /// What the card says, in order.
-fn parts(g: &Suggestion) -> Vec<Part<'_>> {
-    let part = |label: String, text, removed| Part { label, goes_on: false, text, removed };
+fn parts<'a>(app: &WordApp, card: Card<'a>) -> Vec<Part<'a>> {
+    match card {
+        Card::Words(g) => words_parts(g),
+        Card::Format(f) => vec![format_part(app, f)],
+    }
+}
+
+/// "Format: Bold, Size: 14 pt".
+fn format_part(app: &WordApp, f: &FormatChange) -> Part<'static> {
+    let what = crate::panes::describe_change(&f.props, &app.session.doc, f.paragraph).join(", ");
+    Part { label: tl!("Format").to_string(), goes_on: false, names: !what.is_empty(), text: what.into(), shown: Shown::Plain }
+}
+
+fn words_parts<'a>(g: &'a Suggestion) -> Vec<Part<'a>> {
+    let named = |text: &str| !text.is_empty() || g.rows_deleted + g.rows_added == 0;
+    let part = |label: String, text: &'a str, removed| Part {
+        label,
+        goes_on: false,
+        names: named(text),
+        text: text.into(),
+        shown: if removed { Shown::Removed } else { Shown::Added },
+    };
     let rows = |one: &str, more: &str, n: usize| if n == 1 { one.to_string() } else { crate::i18n::fmt(more, &[("n", &n.to_string())]) };
     let kind = g.kind();
     if kind == "replace" && g.rows_deleted + g.rows_added == 0 {
@@ -86,24 +123,23 @@ fn parts(g: &Suggestion) -> Vec<Part<'_>> {
 }
 
 /// The card's one line of text, as shown (and as its accessible label).
-pub fn card_line(g: &Suggestion) -> String {
+pub fn card_line(app: &WordApp, card: Card<'_>) -> String {
     let mut line = String::new();
-    for p in parts(g) {
+    for p in parts(app, card) {
         if !line.is_empty() {
             line.push_str(if p.goes_on { " " } else { "; " });
         }
         line.push_str(&p.label);
-        // An empty row has no text to name.
-        if !p.text.is_empty() || g.rows_deleted + g.rows_added == 0 {
+        if p.names {
             line.push_str(if p.goes_on { " " } else { ": " });
-            line.push_str(p.text);
+            line.push_str(&p.text);
         }
     }
     line
 }
 
 /// A real primary click on the page: opens the card when it landed on a suggestion's removed or
-/// added text, else closes any open one. Called after the click has moved the caret.
+/// added text or on suggested formatting, else closes any open one. Called after the click has moved the caret.
 pub(super) fn on_click(app: &mut WordApp, resp: &egui::Response, rects: &[Rect], layout: &DocLayout, scale: f32) {
     if !resp.clicked_by(egui::PointerButton::Primary) {
         return;
@@ -118,21 +154,23 @@ pub(super) fn on_click(app: &mut WordApp, resp: &egui::Response, rects: &[Rect],
     let Some(pos) = layout.hit(page, x, y, story) else { return };
     // The letter clicked is the one on the side of the boundary the pointer is on.
     let before = layout.caret_on(&pos, app.session.page_hint).is_some_and(|c| c.page == page && x < c.x);
-    if suggestion_at(&suggestion_groups(&app.session, story), &pos, before).is_some() {
-        app.canvas.suggestion = Some(SuggestionCard { pos, before, caret: app.session.sel.clone(), rect: Rect::NOTHING, buttons: false, author: String::new(), line: String::new(), accept_rect: Rect::NOTHING, reject_rect: Rect::NOTHING });
+    let kind = app.open_changes().card_at(&app.session.doc, &pos, before, None).map(Card::kind);
+    if let Some(kind) = kind {
+        app.canvas.suggestion = Some(SuggestionCard { pos, before, kind, caret: app.session.sel.clone(), rect: Rect::NOTHING, buttons: false, author: String::new(), line: String::new(), accept_rect: Rect::NOTHING, reject_rect: Rect::NOTHING });
     }
 }
 
-/// The open card's suggestion. Closes the card when the selection has moved or the suggestion is
-/// gone (settled, undone, edited away).
-pub(super) fn open(app: &mut WordApp) -> Option<Suggestion> {
+/// The open card's change, and the list it is in. Closes the card when the selection has moved or
+/// the change is gone (settled, undone, edited away).
+pub(super) fn open(app: &mut WordApp) -> Option<(Arc<OpenChanges>, CardId)> {
     let card = app.canvas.suggestion.as_ref()?;
-    let found = (app.session.sel == card.caret)
-        .then(|| {
-            let list = suggestion_groups(&app.session, card.pos.story);
-            suggestion_at(&list, &card.pos, card.before).and_then(|i| list.into_iter().nth(i))
-        })
-        .flatten();
+    let found = if app.session.sel == card.caret {
+        let open = app.open_changes();
+        let id = open.card_at(&app.session.doc, &card.pos, card.before, Some(card.kind)).map(Card::id);
+        id.map(|id| (open, id))
+    } else {
+        None
+    };
     if found.is_none() {
         app.canvas.suggestion = None;
     }
@@ -148,27 +186,27 @@ pub(crate) fn may_settle(app: &WordApp) -> bool {
 /// Draws the card at `at`, `width` wide, and returns its rect. The card's own click area goes in
 /// first (at last frame's height), so a click on its padding stays on the card. It takes drags too, so
 /// the page behind is not under the pointer there (StarDocs 0061, as `host_cards::card`).
-pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: &MarginLook, g: &Suggestion, at: egui::Pos2, width: f32, last: f32) -> Rect {
+pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: &MarginLook, g: Card<'_>, at: egui::Pos2, width: f32, last: f32) -> Rect {
     let _ = ui.interact(Rect::from_min_size(at, vec2(width, last)), ui.scope_id().with("suggestion_card"), Sense::click_and_drag());
     let buttons = may_settle(app);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(width, 20_000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     let (settle, spots) = contents(app, &mut child, look, margin.active_card, g, buttons);
     let rect = child.min_rect();
+    let line = card_line(app, g);
     if let Some(card) = app.canvas.suggestion.as_mut() {
         card.rect = rect;
         card.buttons = buttons;
         (card.accept_rect, card.reject_rect) = spots;
-        card.author.clone_from(&g.author);
-        card.line = card_line(g);
+        card.author = g.author().to_string();
+        card.line = line;
     }
     app.canvas.balloon_rects.push((CARD_ID, rect));
-    // The tick and the cross settle the whole suggestion where it was clicked, whichever part.
+    // The tick and the cross settle the whole change this card says, and never another one there.
     if let Some(accept) = settle
         && buttons
-        && let Some(card) = app.canvas.suggestion.take()
     {
-        let params = json!({ "pos": pos_json(&card.pos), "side": if card.before { "before" } else { "after" } });
-        let _ = app.run(if accept { "review.accept" } else { "review.reject" }, params);
+        app.canvas.suggestion = None;
+        let _ = app.run(if accept { "review.accept" } else { "review.reject" }, json!({ "card": g.id() }));
     }
     rect
 }
@@ -176,16 +214,16 @@ pub(super) fn draw(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, margin: 
 /// The card's content in `frame`, as the margin card and a Comments panel row both draw it: who,
 /// when, the tick and cross (only when `buttons`) and the one line. Returns which button was
 /// clicked (true = Accept) and where the tick and the cross were drawn.
-pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: egui::Frame, g: &Suggestion, buttons: bool) -> (Option<bool>, (Rect, Rect)) {
+pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: egui::Frame, g: Card<'_>, buttons: bool) -> (Option<bool>, (Rect, Rect)) {
     let t = crate::theme::Tokens::get(ui.ctx());
-    let colour = app.author_avatar_colour(&g.author, look.buttons.fill);
-    let meta = crate::local_time::revision_time(&g.date);
+    let colour = app.author_avatar_colour(g.author(), look.buttons.fill);
+    let meta = crate::local_time::revision_time(g.date());
     let hover = look.icon_color.gamma_multiply(0.1);
     let mut settle: Option<bool> = None;
     let mut spots = (Rect::NOTHING, Rect::NOTHING);
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let who = if g.author.is_empty() { tl!("Author").to_string() } else { g.author.clone() };
+        let who = if g.author().is_empty() { tl!("Author").to_string() } else { g.author().to_string() };
         crate::panes::host_person_header(ui, look, &who, colour, &meta, buttons.then_some(|ui: &mut Ui| {
             // Far side first: the cross at the end, the tick before it.
             let no = crate::host_look::round_icon(ui, "close", tl!("Reject"), crate::panes::HOST_ICON, look.icon_color, hover);
@@ -217,16 +255,20 @@ pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
                 ui.add(egui::Label::new(rt).selectable(false));
             });
         };
-        let line = card_line(g);
+        let line = card_line(app, g);
         let row = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for p in parts(g) {
-                let colon = if p.goes_on || (p.text.is_empty() && g.rows_deleted + g.rows_added > 0) { "" } else { ":" };
+            for p in parts(app, g) {
+                let colon = if p.goes_on || !p.names { "" } else { ":" };
                 let font = if p.goes_on { look.text_font.clone() } else { crate::theme::semibold(size) };
                 ui.add(egui::Label::new(egui::RichText::new(format!("{}{colon}", p.label)).font(font).color(dim)).selectable(false));
-                if !p.text.is_empty() {
-                    let (color, bg) = if p.removed { (red, red_bg) } else { (green, green_bg) };
-                    chip(ui, p.text, color, bg, p.removed);
+                match p.shown {
+                    _ if p.text.is_empty() => {}
+                    Shown::Plain => {
+                        ui.add(egui::Label::new(egui::RichText::new(&*p.text).font(look.text_font.clone()).color(look.author_color)).selectable(false));
+                    }
+                    Shown::Removed => chip(ui, &p.text, red, red_bg, true),
+                    Shown::Added => chip(ui, &p.text, green, green_bg, false),
                 }
             }
         });
@@ -237,9 +279,9 @@ pub(crate) fn contents(app: &WordApp, ui: &mut Ui, look: &CommentsLook, frame: e
     (settle, spots)
 }
 
-/// Where the card goes: level with the suggestion's first line.
-pub(super) fn top_left(g: &Suggestion, layout: &DocLayout, rects: &[Rect], scale: f32, page_hint: usize) -> Option<(usize, f32, f32)> {
-    let caret = layout.caret_on(&g.start, page_hint)?;
+/// Where the card goes: level with the change's first line.
+pub(super) fn top_left(g: Card<'_>, layout: &DocLayout, rects: &[Rect], scale: f32, page_hint: usize) -> Option<(usize, f32, f32)> {
+    let caret = layout.caret_on(g.start(), page_hint)?;
     let pr = rects.get(caret.page)?;
     let s = layout.pages.get(caret.page).map_or(scale, |p| super::pages::page_screen_scale(*pr, p, scale));
     let top = pr.min.y + caret.top * s;

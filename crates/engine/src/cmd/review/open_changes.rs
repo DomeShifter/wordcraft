@@ -352,7 +352,7 @@ impl<'a> Walk<'a> {
         if self.place == Place::Separator && depth > 0 {
             return;
         }
-        let body = false; // Formatting has no cards yet: the next commit.
+        let body = self.place == Place::Story(StoryRef::Body);
         if let Some(c) = p.props.fmt_change.as_ref().filter(|_| body) {
             let before = self.paragraphs.filter(|(n, _)| n.saturating_add(1) == here.0).map(|(_, i)| i);
             let card = self.format(before, (Part::Paragraph, c.rev), fmt_revisions::para_diff(&p.props), path, (0, len));

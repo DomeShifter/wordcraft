@@ -36,7 +36,7 @@ use host::Content;
 pub(crate) use host::apply;
 pub use host::show;
 pub(crate) use host::{dock_command, overlay_open};
-pub(crate) use inspector::describe_props;
+pub(crate) use inspector::{describe_change, describe_props};
 use inspector::inspector;
 use nav::nav;
 #[cfg(test)]

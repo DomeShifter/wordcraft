@@ -76,12 +76,13 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
         threads.push(Thread { id, page: caret.page, top, bottom: top + caret.height * s, pos });
     }
     // An open suggestion card (StarDocs card 360) joins the cards, level with its first line.
-    let suggestion = suggestion_card::open(app);
-    if let Some(g) = &suggestion
+    let kept = suggestion_card::open(app);
+    let suggestion = kept.as_ref().and_then(|(open, id)| open.card(id));
+    if let Some(g) = suggestion
         && let Some((page, top, bottom)) = suggestion_card::top_left(g, layout, rects, scale, app.session.page_hint)
     {
         // The mockup puts the card's header level with the suggestion's line, so the card starts above it.
-        threads.push(Thread { id: CARD_ID, page, top: top - 25.0, bottom, pos: g.start.clone() });
+        threads.push(Thread { id: CARD_ID, page, top: top - 25.0, bottom, pos: g.start().clone() });
     }
     threads.sort_by(|a, b| a.top.total_cmp(&b.top));
     let active = if suggestion.is_some() && threads.iter().any(|t| t.id == CARD_ID) {
@@ -118,7 +119,7 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
                 continue;
             }
             let selected = active == Some(t.id);
-            if let (CARD_ID, Some(g)) = (t.id, &suggestion) {
+            if let (CARD_ID, Some(g)) = (t.id, suggestion) {
                 let last = heights.get(&t.id).copied().unwrap_or(FIRST_HEIGHT);
                 let r = suggestion_card::draw(app, ui, &look, &margin, g, at, margin.card_width, last);
                 heights.insert(t.id, r.height());
@@ -204,7 +205,7 @@ pub(super) fn host_cards(app: &mut WordApp, ui: &mut Ui, rects: &[Rect], layout:
         if icons_only && pointer.is_some() && open.map(|o| o.0) != was.map(|w| w.0) {
             ui.ctx().request_repaint();
         }
-        if let (Some(t), Some(g)) = (threads.iter().find(|t| t.id == CARD_ID), &suggestion) {
+        if let (Some(t), Some(g)) = (threads.iter().find(|t| t.id == CARD_ID), suggestion) {
             // Beside the page when the window has the room, else over the page under the line.
             let w = margin.card_width.min(view.width() - 16.0);
             let beside = rects.get(t.page).map(|pr| pr.max.x + margin.gap).filter(|x| x + w <= view.max.x - 8.0);
