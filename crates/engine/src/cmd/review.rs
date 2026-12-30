@@ -135,6 +135,8 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
+mod one_change_tests;
+#[cfg(test)]
 mod open_changes_tests;
 #[cfg(test)]
 mod suggestions_tests;

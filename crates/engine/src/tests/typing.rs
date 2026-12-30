@@ -848,10 +848,10 @@ fn a_tracked_border_line_is_a_deletion_and_a_formatting_change() {
 }
 
 #[test]
-fn a_tracked_border_line_at_the_top_supersedes_another_authors_formatting() {
+fn a_tracked_border_line_at_the_top_keeps_what_was_before_another_authors_formatting() {
     use wordcraft_doc::props::Align;
     // Ana centers the characters' paragraph; Ben's Enter gives it the border. The formatting
-    // change is Ben's and holds Ana's centered paragraph without a border.
+    // change is Ben's and holds the paragraph from before Ana's, which nobody accepted.
     let mut s = typed("---");
     run(&mut s, "review.trackChanges", json!({"value": true}));
     s.author = "Ana".into();
@@ -863,10 +863,10 @@ fn a_tracked_border_line_at_the_top_supersedes_another_authors_formatting() {
     let ch = p.props.fmt_change.as_deref();
     let author = ch.and_then(|c| s.doc.revisions.get(c.rev as usize)).map(|r| r.author.as_str());
     assert_eq!(author, Some("Ben"), "{:?}", s.doc.revisions);
-    assert_eq!(ch.map(|c| (c.old.align, c.old.borders.and_then(|b| b.bottom).is_some())), Some((Some(Align::Center), false)));
+    assert_eq!(ch.map(|c| (c.old.align, c.old.borders.and_then(|b| b.bottom).is_some())), Some((None, false)));
     run(&mut s, "review.rejectAll", json!({}));
     let p = s.doc.para_at(&Pos::body(0, 0)).cloned().unwrap_or_default();
-    assert_eq!((p.props.align, p.props.borders.and_then(|b| b.bottom).is_some()), (Some(Align::Center), false));
+    assert_eq!((p.props.align, p.props.borders.and_then(|b| b.bottom).is_some()), (None, false));
 }
 
 #[test]
@@ -1308,7 +1308,7 @@ fn a_tracked_heading_autoformat_can_be_rejected() {
 }
 
 #[test]
-fn a_tracked_heading_autoformat_supersedes_another_authors_formatting() {
+fn a_tracked_heading_autoformat_keeps_what_was_before_another_authors_formatting() {
     use wordcraft_doc::props::Align;
     // Ana centers a zero-tab line; Ben's Enter makes it Heading 1.
     let mut s = with_heading_styles("Title\n");
@@ -1323,13 +1323,13 @@ fn a_tracked_heading_autoformat_supersedes_another_authors_formatting() {
     assert_eq!((p.text.as_str(), p.props.style.as_deref()), ("Title", Some("Heading1")));
     let ch = p.props.fmt_change.as_deref();
     assert_eq!(ch.and_then(|c| s.doc.revisions.get(c.rev as usize)).map(|r| r.author.as_str()), Some("Ben"));
-    assert_eq!(ch.map(|c| (c.old.style.as_deref(), c.old.align)), Some((None, Some(Align::Center))));
+    assert_eq!(ch.map(|c| (c.old.style.as_deref(), c.old.align)), Some((None, None)));
     run(&mut s, "review.rejectAll", json!({}));
     let p = s.doc.para_at(&Pos::body(0, 0)).cloned().unwrap_or_default();
-    assert_eq!((p.text.as_str(), p.props.style.as_deref(), p.props.align), ("Title", None, Some(Align::Center)));
+    assert_eq!((p.text.as_str(), p.props.style.as_deref(), p.props.align), ("Title", None, None));
 
     // Ana centers the line; Ben types a tab before it and makes it Heading 2. Ben's tab is
-    // removed, and the heading's formatting change is Ben's, holding Ana's centered Normal line.
+    // removed, and the heading's formatting change is Ben's, holding the line from before both.
     let mut s = with_heading_styles("Title\n");
     run(&mut s, "review.trackChanges", json!({"value": true}));
     s.author = "Ana".into();
@@ -1344,11 +1344,11 @@ fn a_tracked_heading_autoformat_supersedes_another_authors_formatting() {
     let ch = p.props.fmt_change.as_deref();
     let author = ch.and_then(|c| s.doc.revisions.get(c.rev as usize)).map(|r| r.author.as_str());
     assert_eq!(author, Some("Ben"), "{:?}", s.doc.revisions);
-    assert_eq!(ch.map(|c| (c.old.style.as_deref(), c.old.align)), Some((None, Some(Align::Center))));
-    // Rejecting it brings back Ana's centered Normal line.
+    assert_eq!(ch.map(|c| (c.old.style.as_deref(), c.old.align)), Some((None, None)));
+    // Rejecting it brings back the Normal line from before both.
     run(&mut s, "review.rejectAll", json!({}));
     let p = s.doc.para_at(&Pos::body(0, 0)).cloned().unwrap_or_default();
-    assert_eq!((p.text.as_str(), p.props.style.as_deref(), p.props.align), ("Title", None, Some(Align::Center)));
+    assert_eq!((p.text.as_str(), p.props.style.as_deref(), p.props.align), ("Title", None, None));
     // The author's own earlier change keeps the formatting before it.
     let mut s = with_heading_styles("Title\n");
     run(&mut s, "review.trackChanges", json!({"value": true}));

@@ -18,7 +18,7 @@ use crate::{Selection, Session};
 const DATE: &str = "2026-03-01T10:00:00Z";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     WordsAdded,
     WordsRemoved,
     MarkAdded,
@@ -37,7 +37,7 @@ enum Kind {
     NestedCell,
 }
 
-const KINDS: [Kind; 16] = [
+pub(super) const KINDS: [Kind; 16] = [
     Kind::WordsAdded,
     Kind::WordsRemoved,
     Kind::MarkAdded,
@@ -62,18 +62,18 @@ impl Kind {
     }
 
     /// The kinds of suggested text: cards in the body.
-    fn is_text(self) -> bool {
+    pub(super) fn is_text(self) -> bool {
         matches!(self, Kind::WordsAdded | Kind::WordsRemoved | Kind::MarkAdded | Kind::MarkRemoved | Kind::CellWords)
     }
 }
 
-fn run(s: &mut Session, id: &str, v: serde_json::Value) {
+pub(super) fn run(s: &mut Session, id: &str, v: serde_json::Value) {
     if let Err(e) = s.run(id, &v) {
         panic!("{id}: {e:?}");
     }
 }
 
-fn revision(doc: &mut Document, kind: RevisionKind, author: &str, move_name: Option<&str>) -> u32 {
+pub(super) fn revision(doc: &mut Document, kind: RevisionKind, author: &str, move_name: Option<&str>) -> u32 {
     let mut r = Revision::new(kind, author, DATE);
     r.move_name = move_name.map(str::to_string);
     doc.revisions.push(r);
@@ -81,7 +81,7 @@ fn revision(doc: &mut Document, kind: RevisionKind, author: &str, move_name: Opt
 }
 
 /// Two rows of two cells with a word in each; the last one also holds a table of one cell.
-fn table() -> Block {
+pub(super) fn table() -> Block {
     let row = |names: [&str; 2]| Row { cells: names.map(Cell::with_text).to_vec(), ..Default::default() };
     let mut rows = vec![row(["cell a", "cell b"]), row(["cell c", "cell d"])];
     let inner = Table { grid: vec![40.0], rows: vec![Row { cells: vec![Cell::with_text("inner")], ..Default::default() }], ..Default::default() };
@@ -91,7 +91,7 @@ fn table() -> Block {
 
 /// A document with text and a table in every kind of story: the body, a header, a footer, a text
 /// box, a footnote, an endnote, a comment and a header no page shows. Nothing in it is a change.
-fn fixture() -> (Session, Vec<(&'static str, StoryRef)>) {
+pub(super) fn fixture() -> (Session, Vec<(&'static str, StoryRef)>) {
     let mut s = Session::new(Document::new());
     s.view.proofing = false;
     s.author = "Ana".into();
@@ -131,13 +131,13 @@ fn first(blocks: &mut Blocks, table: bool) -> &mut Block {
 }
 
 /// Mark the last three letters (never the mark of the note itself) of `p`.
-fn letters(p: &mut Paragraph, f: &dyn Fn(&mut CharProps)) {
+pub(super) fn letters(p: &mut Paragraph, f: &dyn Fn(&mut CharProps)) {
     let len = p.len();
     p.format(len - 3, len, f).unwrap();
 }
 
 /// Make one change of `kind` in `blocks`, of revision `rev`.
-fn change(blocks: &mut Blocks, kind: Kind, rev: u32) {
+pub(super) fn change(blocks: &mut Blocks, kind: Kind, rev: u32) {
     let old_letters = || PropChange::boxed(rev, CharProps { bold: Some(true), ..Default::default() });
     match first(blocks, kind.in_table()) {
         Block::Para(p) => {
@@ -174,7 +174,7 @@ fn change(blocks: &mut Blocks, kind: Kind, rev: u32) {
     }
 }
 
-fn revision_of(doc: &mut Document, kind: Kind, author: &str) -> u32 {
+pub(super) fn revision_of(doc: &mut Document, kind: Kind, author: &str) -> u32 {
     let sort = match kind {
         Kind::WordsAdded | Kind::MarkAdded | Kind::CellWords | Kind::RowAdded => RevisionKind::Insert,
         Kind::WordsRemoved | Kind::MarkRemoved | Kind::RowRemoved => RevisionKind::Delete,
@@ -300,7 +300,7 @@ fn all_kinds_together_count_one_by_one() {
     agrees(&mut s, total, "all together");
 }
 
-fn tracked(text: &str) -> Session {
+pub(super) fn tracked(text: &str) -> Session {
     let mut s = Session::new(Document::new());
     s.view.proofing = false;
     run(&mut s, "document.setText", json!({"text": text}));
@@ -309,7 +309,7 @@ fn tracked(text: &str) -> Session {
     s
 }
 
-fn select(s: &mut Session, (b0, o0): (usize, usize), (b1, o1): (usize, usize)) {
+pub(super) fn select(s: &mut Session, (b0, o0): (usize, usize), (b1, o1): (usize, usize)) {
     run(s, "select.range", json!({"anchor": {"block": b0, "off": o0}, "focus": {"block": b1, "off": o1}}));
 }
 
@@ -442,7 +442,7 @@ fn go_to_goes_nowhere_without_a_place() {
 }
 
 /// `w:author` and `w:date` of the change made at minute `n`: no two of them are one change.
-fn by(author: &str, n: u32) -> String {
+pub(super) fn by(author: &str, n: u32) -> String {
     format!(r#"w:id="{n}" w:author="{author}" w:date="2026-03-01T10:{n:02}:00Z""#)
 }
 
