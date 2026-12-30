@@ -44,20 +44,23 @@ fn empty_hint(ui: &mut Ui, look: &CommentsLook) {
     });
 }
 
-/// The filter and the thread cards, without the header; false (nothing drawn) when no thread exists.
+/// The filter, the thread cards and what is open of the tracked changes, without the header; false
+/// (nothing drawn) when there is none of them.
 pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool {
     let list: Vec<Value> = app.session.run("review.comments", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let is_root = |c: &Value| c.get("parent").is_none_or(Value::is_null);
-    // The suggestions, one per group (StarDocs card 360 S3), listed after the threads.
-    let suggestions = wordcraft_engine::cmd::review::suggestion_groups(&app.session, wordcraft_doc::StoryRef::Body);
+    // Listed after the threads: the suggestions, one per group (StarDocs card 360 S3), then one line
+    // for every other open change of the document (0084).
+    let open = app.open_changes();
     app.canvas.pane_suggestion_rows.clear();
     app.canvas.pane_settle_all = None;
-    if !list.iter().any(is_root) && suggestions.is_empty() {
+    app.canvas.pane_other_changes = None;
+    if !list.iter().any(is_root) && open.is_empty() {
         return false;
     }
     // Accept all / Reject all (card 360 S4): the same commands as Tools > Review, for someone who may
-    // settle suggestions, and only while there are some. Each is one Undo step.
-    if !suggestions.is_empty() && crate::canvas::suggestion_card::may_settle(app) {
+    // settle suggestions, and only while they have something to settle. Each is one Undo step.
+    if !open.is_empty() && crate::canvas::suggestion_card::may_settle(app) {
         let mut chosen = None;
         let spots = ui
             .horizontal(|ui| {
@@ -129,14 +132,38 @@ pub(crate) fn body(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook) -> bool 
             }
             // Suggestions are pending changes: under All and Open, never under Resolved.
             if filter != 2 {
-                for g in &suggestions {
+                for g in &open.cards {
                     suggestion_row(app, ui, look, g);
                     ui.add_space(look.card_gap);
                 }
+                other_changes(app, ui, look, &open);
             }
         });
     });
     true
+}
+
+/// The pane's last line (StarDocs 0084): how many open changes have no row above, and a button that
+/// goes to the next of them, in a header or a note too. Nothing when all have a row.
+fn other_changes(app: &mut WordApp, ui: &mut Ui, look: &CommentsLook, open: &wordcraft_engine::cmd::review::OpenChanges) {
+    let count = open.others.len();
+    if count == 0 {
+        return;
+    }
+    let line = if count == 1 { tl!("1 other change").to_string() } else { crate::i18n::fmt(tl!("{n} other changes"), &[("n", &count.to_string())]) };
+    let button = ui
+        .horizontal(|ui| {
+            ui.add(egui::Label::new(RichText::new(line).font(look.meta_font.clone()).color(look.meta_color)).selectable(false));
+            open.has_place().then(|| pill(ui, &look.buttons, tl!("Go to"), false))
+        })
+        .inner;
+    app.canvas.pane_other_changes = Some((count, button.as_ref().map(|b| b.rect)));
+    if button.is_some_and(|b| b.clicked()) {
+        crate::canvas::deselect_balloon(app);
+        if wordcraft_engine::cmd::review::go_to_next_other(&mut app.session, open) {
+            app.canvas.scroll_to_caret = true;
+        }
+    }
 }
 
 /// One suggestion as a row of the pane: the card the margin shows (who, when, the one line, tick

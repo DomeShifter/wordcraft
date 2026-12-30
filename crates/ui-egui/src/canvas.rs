@@ -120,6 +120,9 @@ fn canvas_scroll_thumb(visuals: &mut egui::Visuals, t: &Tokens) {
     visuals.widgets.active.bg_fill = t.text_dim;
 }
 
+/// What [`WordApp::open_changes`] found, and in which document at which revision.
+pub(crate) type OpenChangesAt = ((u64, u64), std::sync::Arc<wordcraft_engine::cmd::review::OpenChanges>);
+
 pub struct CanvasState {
     /// Page rasters: (key, what the page showed, texture). The key ([`page_key`]) includes the
     /// raster scale; what the page showed ([`page_shows`]) doesn't, so a zoom can tell whether
@@ -132,6 +135,9 @@ pub struct CanvasState {
     /// Whether the document has tracked formatting changes, moves and deletions, by document
     /// revision: finding out walks every paragraph, too slow for every frame (#811).
     markup_facts: std::cell::Cell<Option<((u64, u64), [bool; 3])>>,
+    /// The open changes of the whole document, by document revision for the same reason (see
+    /// [`WordApp::open_changes`]).
+    pub(crate) open_changes: std::cell::RefCell<Option<OpenChangesAt>>,
     pub scroll_to_caret: bool,
     /// Set while a command runs for a mouse drag on a table: the pointer is already
     /// on the target, so the view stays put instead of following the caret (#1738).
@@ -283,6 +289,9 @@ pub struct CanvasState {
     /// Where the pane's Accept all and Reject all buttons were drawn last frame (card 360 S4), or
     /// `None` when they are not shown: for the control channel and tests.
     pub pane_settle_all: Option<(egui::Rect, egui::Rect)>,
+    /// The pane's last line last frame (StarDocs 0084): how many changes have no row, and where its
+    /// Go to button is, if it has one. `None` when it isn't shown: for the control channel and tests.
+    pub pane_other_changes: Option<(usize, Option<egui::Rect>)>,
     /// A paste event arrived since the last Mod+V release (see `keys::canvas_events`).
     pub(crate) pasted: bool,
     /// A V (or Paste key) press reached the canvas since its last release. egui-winit keeps Mod+V
@@ -422,6 +431,7 @@ impl Default for CanvasState {
             tiles: HashMap::new(),
             page_keys: PageKeys::default(),
             markup_facts: std::cell::Cell::new(None),
+            open_changes: std::cell::RefCell::new(None),
             scroll_to_caret: true,
             keep_view: false,
             nav_to_caret: false,
@@ -508,6 +518,7 @@ impl Default for CanvasState {
             pane_card_rects: Vec::new(),
             pane_suggestion_rows: Vec::new(),
             pane_settle_all: None,
+            pane_other_changes: None,
             table_tool: None,
             table_stroke: None,
             table_resize: None,

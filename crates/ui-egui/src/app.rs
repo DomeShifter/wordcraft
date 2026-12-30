@@ -282,6 +282,21 @@ impl WordApp {
         self.person_colour.map_or(fallback, |f| f(author))
     }
 
+    /// The tracked changes still open in the whole document (StarDocs 0084), worked out once per
+    /// revision of it: finding them reads every paragraph, too slow for every frame.
+    pub fn open_changes(&self) -> std::sync::Arc<wordcraft_engine::cmd::review::OpenChanges> {
+        let now = (self.session.document_id(), self.session.rev());
+        let mut kept = self.canvas.open_changes.borrow_mut();
+        if let Some((at, open)) = kept.as_ref()
+            && *at == now
+        {
+            return open.clone();
+        }
+        let open = std::sync::Arc::new(wordcraft_engine::cmd::review::open_changes(&self.session));
+        *kept = Some((now, open.clone()));
+        open
+    }
+
     /// The Comments pane's content without its header (the host's panel has one): the All / Open /
     /// Resolved filter and the thread cards, under the host's [`CommentsLook`]. Returns false and
     /// draws nothing when there is no thread, so the host can show its own empty state.
