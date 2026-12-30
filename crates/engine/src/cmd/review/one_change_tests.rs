@@ -129,37 +129,63 @@ fn renumbered_with_a_word() -> Session {
     s
 }
 
+/// Ana put the words of the first cell at its bottom.
+fn cell_at_the_bottom() -> Session {
+    let mut s = tracked("One line.");
+    s.doc.body.insert(0, Arc::new(table()));
+    let rev = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
+    let Block::Table(t) = Arc::make_mut(&mut s.doc.body[0]) else { panic!("a table") };
+    let cell = &mut t.rows[0].cells[0];
+    cell.props.fmt_change = PropChange::boxed(rev, cell.props.clone());
+    cell.props.valign = Some(VAlign::Bottom);
+    s
+}
+
+fn in_cell(off: usize) -> Pos {
+    Pos { story: StoryRef::Body, path: Path(vec![0, 0, 0, 0]), off }
+}
+
+/// The words of the first cell, and whether they are at its bottom.
+fn cell_looks(s: &Session) -> (String, bool) {
+    (s.doc.para_at(&in_cell(0)).unwrap().text.clone(), first_cell(s).props.valign == Some(VAlign::Bottom))
+}
+
 #[test]
 fn go_to_then_accept_or_reject_settles_only_what_is_shown() {
     for accept in [true, false] {
-        let mut s = renumbered_with_a_word();
+        let mut s = cell_at_the_bottom();
+        s.author = "Bo".into();
+        s.sel = Selection::caret(in_cell(5));
+        run(&mut s, "text.insert", json!({"text": "of "}));
+        assert_eq!((total(&s), cell_looks(&s)), (2, ("cell of a".to_string(), true)));
         let before = content(&s);
         go_to(&mut s);
         settle(&mut s, accept);
         let open = open_changes(&s);
         assert_eq!((open.cards.len(), open.others.len()), (1, 0), "accept {accept}: Bo's word is still a suggestion");
         assert_eq!(open.cards[0].author, "Bo");
-        assert_eq!((para(&s, 0).text.as_str(), renumbered(&s)), ("One long line.", false));
+        assert_eq!(cell_looks(&s), ("cell of a".to_string(), accept), "Accept keeps the new place, Reject brings the old one back");
         run(&mut s, "edit.undo", json!({}));
         assert!(content(&s).same_content(&before), "accept {accept}: one Undo brings it back");
     }
 }
 
-/// The words cover the same place as the number: the selection alone can't tell them apart.
+/// The words fill the cell that was formatted: the selection alone can't tell them apart.
 #[test]
-fn go_to_tells_a_number_from_the_words_in_the_same_place() {
+fn go_to_tells_a_cells_formatting_from_the_words_in_the_same_place() {
     for accept in [true, false] {
-        let mut s = tracked("One line.\nTwo lines.");
+        let mut s = cell_at_the_bottom();
         let words = revision(&mut s.doc, RevisionKind::Insert, "Bo", None);
-        let p = para_mut(&mut s, 0);
+        let p = s.doc.para_mut(StoryRef::Body, &in_cell(0).path).unwrap();
         let len = p.len();
         p.format(0, len, &|c| c.ins = Some(words)).unwrap();
-        renumber(&mut s);
+        p.touch();
+        assert_eq!(total(&s), 2);
         go_to(&mut s);
         settle(&mut s, accept);
         let open = open_changes(&s);
         assert_eq!((open.cards.len(), open.others.len()), (1, 0), "accept {accept}: the words stay open");
-        assert_eq!((para(&s, 0).text.as_str(), renumbered(&s)), ("One line.", false));
+        assert_eq!(cell_looks(&s), ("cell a".to_string(), accept));
     }
 }
 

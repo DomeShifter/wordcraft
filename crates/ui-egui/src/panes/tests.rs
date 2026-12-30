@@ -596,3 +596,81 @@ fn the_styles_pane_scroll_bar_leaves_the_style_markers_clear() {
         );
     }
 }
+
+/// StarDocs 0088: what a card of suggested formatting says, in words a reader knows, also for a
+/// setting that was taken away. Never a name from the document model, and never nothing.
+#[test]
+fn a_formatting_change_is_said_in_plain_words() {
+    use serde_json::json;
+    let doc = wordcraft_doc::Document::new();
+    let said = |list: &[(&str, serde_json::Value)], paragraph| {
+        let list: Vec<_> = list.iter().map(|(prop, value)| json!({"prop": prop, "value": value})).collect();
+        super::describe_change(&list, &doc, paragraph).join(", ")
+    };
+    for (prop, value, line) in [
+        ("numbering", json!(null), "No list"),
+        ("numbering", json!({"num": 0, "level": 0}), "No list"),
+        ("numbering", json!({"num": 3, "level": 0}), "List"),
+        ("numbering", json!({"num": 3, "level": 1}), "List: Level 2"),
+        ("align", json!(null), "Alignment: default"),
+        ("align", json!("center"), "Alignment: Centered"),
+        ("spaceBefore", json!(null), "Space before: default"),
+        ("keepNext", json!(true), "Keep with next"),
+        ("keepNext", json!(false), "Keep with next: off"),
+        ("style", json!(null), "Normal"),
+        ("tabs", json!([]), "Tabs"),
+        ("somethingNew", json!(null), "Other formatting"),
+        ("somethingNew", json!(true), "Other formatting"),
+        ("somethingNew", json!("dotDash"), "Other formatting"),
+    ] {
+        assert_eq!(said(&[(prop, value.clone())], true), line, "{prop} {value}");
+    }
+    for (prop, value, line) in [
+        ("bold", json!(true), "Bold"),
+        ("bold", json!(false), "No longer bold"),
+        ("smallCaps", json!(false), "No longer small caps"),
+        ("bold", json!(null), "Bold: default"),
+        ("size", json!(null), "Size: default"),
+        ("color", json!(null), "Font color: default"),
+        ("underline", json!(null), "No underline"),
+        ("highlight", json!(null), "No highlight"),
+    ] {
+        assert_eq!(said(&[(prop, value.clone())], false), line, "{prop} {value}");
+    }
+    let cleared = [("size", json!(null)), ("sizeCs", json!(null)), ("bold", json!(false)), ("boldCs", json!(false))];
+    assert_eq!(said(&cleared, false), "Size: default, No longer bold", "as Clear formatting leaves it");
+    let odd = [("oddOne", json!(1)), ("bold", json!(true)), ("oddTwo", json!(null))];
+    assert_eq!(said(&odd, false), "Other formatting, Bold", "said once");
+    for paragraph in [true, false] {
+        assert_eq!(said(&[], paragraph), "Other formatting", "a change without a difference still says something");
+    }
+    // The Style Inspector has its own words for what is set.
+    assert_eq!(super::describe_props(&[json!({"prop": "bold", "value": false})]), ["Not Bold"]);
+}
+
+/// The text of a card is kept from one redraw to the next: another language, or a change of the
+/// document, still shows at once.
+#[test]
+fn the_text_of_a_card_follows_the_language_and_the_document() {
+    use serde_json::json;
+    let mut app = crate::WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Some words")), crate::Services::default());
+    let line = |app: &crate::WordApp| {
+        let open = app.open_changes();
+        open.in_order().into_iter().map(|c| crate::canvas::suggestion_card::card_line(app, c)).collect::<Vec<_>>()
+    };
+    app.run("review.trackChanges", json!({"value": true})).unwrap();
+    app.run("select.text", json!({"text": "words"})).unwrap();
+    app.run("format.bold", json!({"value": true})).unwrap();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    assert_eq!(line(&app), ["Format: Bold"]);
+    crate::i18n::set_current(crate::i18n::fixture_lang("de", "\tBold\tFett\n"));
+    assert_eq!(line(&app), ["Format: Fett"]);
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    assert_eq!(line(&app), ["Format: Bold"]);
+    app.run("format.italic", json!({"value": true})).unwrap();
+    assert_eq!(line(&app), ["Format: Bold, Italic"]);
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(line(&app), ["Format: Bold"]);
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(line(&app), [""; 0]);
+}

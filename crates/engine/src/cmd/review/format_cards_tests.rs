@@ -103,7 +103,8 @@ fn bold_and_then_not_bold_leaves_no_card() {
     assert!(content(&s).same_content(&clean));
 }
 
-/// One Bold is one card, whatever is in the middle of the words.
+/// One Bold is one card, whatever is in the middle of the words. Two known limits are below:
+/// `known_limits_of_one_command_one_card`.
 #[test]
 fn one_command_is_one_card() {
     type Prepare = fn(&mut Session);
@@ -141,6 +142,94 @@ fn one_command_is_one_card() {
             assert!(s.doc.same_content(&bolded), "{what}: one Undo brings all of it back");
         }
     }
+}
+
+/// Letters that were bold already are no change of anybody's, and don't cut the card in two.
+#[test]
+fn bold_over_partly_bold_words_is_one_card() {
+    for (from, to) in [((0, 0), (0, 14)), ((0, 2), (0, 12)), ((0, 2), (1, 5))] {
+        let mut s = tracked("One line here.\nTwo lines here.");
+        run(&mut s, "review.trackChanges", json!({"value": false}));
+        bold(&mut s, "Bo", ((0, 4), (0, 8)));
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        let before = content(&s);
+        bold(&mut s, "Ana", (from, to));
+        assert_eq!(cards(&s), [(CardKind::Letters, "Ana".to_string(), from, to)]);
+        for accept in [true, false] {
+            let mut s = copy(&s);
+            let id = format_card(&s).unwrap();
+            on_card(&mut s, &id, accept);
+            assert_eq!(total(&s), 0, "accept {accept}");
+            assert_eq!(content(&s).same_content(&before), !accept, "accept {accept}");
+        }
+    }
+    // Bold letters beside the card are no part of it, and plain ones still part two cards.
+    let mut s = tracked("One line here.");
+    run(&mut s, "review.trackChanges", json!({"value": false}));
+    bold(&mut s, "Bo", ((0, 4), (0, 8)));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    bold(&mut s, "Ana", ((0, 0), (0, 4)));
+    bold(&mut s, "Ana", ((0, 9), (0, 13)));
+    let places: Vec<_> = cards(&s).into_iter().map(|c| (c.2, c.3)).collect();
+    assert_eq!(places, [((0, 0), (0, 4)), ((0, 9), (0, 13))]);
+}
+
+/// One command can still be more than one card: what it changed isn't the same everywhere.
+#[test]
+fn known_limits_of_one_command_one_card() {
+    let mut s = tracked("One line here.");
+    run(&mut s, "review.trackChanges", json!({"value": false}));
+    bold(&mut s, "Bo", ((0, 0), (0, 3)));
+    bold(&mut s, "Bo", ((0, 9), (0, 13)));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    on(&mut s, "Ana", ((0, 0), (0, 13)), "format.bold", json!({"value": false}));
+    let places: Vec<_> = cards(&s).into_iter().map(|c| (c.2, c.3)).collect();
+    assert_eq!(places, [((0, 0), (0, 3)), ((0, 9), (0, 13))], "bold taken from two words with a plain one between them");
+}
+
+/// Ana's bold and Bo's italic lie partly over each other: refusing every card, in either order, brings
+/// everything back, and accepting them keeps both.
+#[test]
+fn two_people_partly_over_each_other_are_settled_card_by_card() {
+    let mut start = tracked("One line here.");
+    let before = content(&start);
+    bold(&mut start, "Ana", ((0, 0), (0, 8)));
+    on(&mut start, "Bo", ((0, 4), (0, 13)), "format.italic", json!({"value": true}));
+    assert!(cards(&start).len() > 1, "{:?}", cards(&start));
+    for accept in [true, false] {
+        let all = all_at_once(&start, accept);
+        for last_first in [true, false] {
+            let mut s = copy(&start);
+            while total(&s) > 0 {
+                let (left, open) = (total(&s), ids(&s));
+                let id = if last_first { open.last() } else { open.first() }.unwrap();
+                on_card(&mut s, id, accept);
+                assert_eq!(total(&s), left - 1, "accept {accept}: only the card clicked is settled");
+            }
+            assert!(content(&s).same_content(&all), "accept {accept}, the last first {last_first}: as all at once");
+            assert_eq!(content(&s).same_content(&before), !accept, "accept {accept}, the last first {last_first}");
+        }
+    }
+}
+
+/// A switch that was on is off now; one that was off already, and is gone, has its default again.
+#[test]
+fn what_was_taken_away_says_off_only_when_it_was_on() {
+    let said = |old: Option<bool>, new: Option<bool>| {
+        let looks = |bold| CharProps { bold, ..Default::default() };
+        crate::cmd::fmt_revisions::diff(&looks(old), &looks(new))
+    };
+    assert_eq!(said(Some(true), None), [json!({"prop": "bold", "value": false})]);
+    assert_eq!(said(Some(true), Some(false)), [json!({"prop": "bold", "value": false})]);
+    assert_eq!(said(Some(false), None), [json!({"prop": "bold", "value": null})]);
+    let mut s = tracked("One line.\nTwo lines.");
+    run(&mut s, "review.trackChanges", json!({"value": false}));
+    on(&mut s, "Bo", ((0, 0), (0, 3)), "para.bullets", json!({}));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    on(&mut s, "Ana", ((0, 0), (0, 3)), "para.bullets", json!({"off": true}));
+    let says = &ids(&s)[0].says;
+    let list = says.iter().find(|x| x["prop"] == "numbering").unwrap_or_else(|| panic!("the list: {says:?}"));
+    assert!(list["value"].is_null() || list["value"]["num"] == 0, "{list}");
 }
 
 /// Bold on `at` of the first paragraph by `who`, `minute`s past the hour.
