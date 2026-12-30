@@ -166,8 +166,8 @@ fn resolve_para(s: &mut Session, st: StoryRef, path: &Path, named: &dyn Fn(&Sess
     if !mark_ins && !mark_del {
         return Ok(());
     }
-    // A moved paragraph that goes takes its style with it: the next one keeps its own.
-    if ((mark_del && accept) || (mark_ins && !accept)) && super::remove_para_mark(s, st, path)? {
+    // A moved paragraph mark that goes away joins the next paragraph to this one.
+    if ((mark_del && accept) || (mark_ins && !accept)) && super::join_next_para(s, st, path)? {
         return Ok(());
     }
     let para = s.doc.para_mut(st, path)?;
