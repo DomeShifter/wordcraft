@@ -230,7 +230,7 @@ pub fn specs() -> Vec<CommandSpec> {
             fmt(s, &|p| p.outline_level = l)
         }),
         CommandSpec::new("para.set", "Set Paragraph Formatting", "Home › Paragraph › Paragraph", set_props).params(
-            r#"{"props": ParaProps, "onPage"?: {"align"?: "left|center|right|justify|distribute", "left"?: pt, "right"?: pt, "startAtLeast"?: pt} (alignment and indents as seen on the page: each paragraph's own direction, after `props`, says which edge is its start; `startAtLeast` moves only the paragraphs that start before it), "document"?: id, "revision"?: number (refused when the document is another one by now)}"#,
+            r#"{"props": ParaProps, "onPage"?: {"align"?: "left|center|right|justify|distribute", "left"?: pt, "right"?: pt, "startAtLeast"?: pt} (alignment and indents as seen on the page: each paragraph's own direction, after `props`, says which edge is its start; `startAtLeast` moves only the paragraphs that start before it, with a new `indentFirst` only those whose first line goes further out), "document"?: id, "revision"?: number (refused when the document is another one by now)}"#,
         ),
         CommandSpec::new("para.dialog", "Paragraph Settings", "Home › Paragraph", |s, _| {
             s.push_ui_request(json!({"open": "paragraph"}));

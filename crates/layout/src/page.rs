@@ -445,7 +445,11 @@ impl PageBuilder<'_> {
     /// section starting mid-page is at its top but not fresh: what doesn't fit there goes to the
     /// next page (#3907).
     pub(crate) fn fresh(&self) -> bool {
-        self.at_top() && self.top <= self.page_top + 0.01
+        self.at_top() && !self.starts_low()
+    }
+    /// The columns start below other text on this page: a continuous section that begins mid-page.
+    pub(crate) fn starts_low(&self) -> bool {
+        self.top > self.page_top + 0.01
     }
     /// Move to the next column or page.
     pub(crate) fn advance(&mut self, block: usize, body_top: f32) {

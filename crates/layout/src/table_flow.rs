@@ -237,17 +237,22 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
     // after them can't start under them there, the table starts on the next page.
     let first = header_rows.len();
     if !header_rows.is_empty()
-        && !pb.at_top()
         && let Some(row) = tl.rows.get(first)
     {
-        let room = pb.bottom - pb.y - tl.rows.iter().take(first).map(|r| r.height).sum::<f32>();
         let splittable = !t.rows.get(first).is_some_and(|r| r.props.cant_split);
-        if row.height + row.edge > room + 0.01 && (short_of_min(first, room) || !(splittable && split_keeping_nested(ctx.doc, row, room).is_some())) {
+        // (More than once only past columns that start low on this page.)
+        while !pb.fresh() {
+            let room = pb.bottom - pb.y - tl.rows.iter().take(first).map(|r| r.height).sum::<f32>();
+            if row.height + row.edge <= room + 0.01
+                || (!short_of_min(first, room) && splittable && split_keeping_nested(ctx.doc, row, room).is_some())
+            {
+                break;
+            }
             pb.advance(block, body_top);
         }
     }
     // For the move-on rule, the table's own header rows at the top of a page leave it empty.
-    let table_at_top = pb.at_top();
+    let table_at_top = pb.fresh();
     for (ri, row) in tl.rows.iter().enumerate() {
         // Word never splits a row of an exact height: it moves on whole.
         let splittable = ri >= header_rows.len()
@@ -265,20 +270,19 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             let cur = rest.as_ref().unwrap_or(row);
             // A fitting kept row follows the next row when that row cannot start below it.
             // Move only the prefix's start; an oversized follower cannot separate its kept rows.
-            let defer_kept = pb.y + cur.height <= pb.bottom + 0.01
-                && !pb.web
-                && !pb.at_top()
-                && !fresh
-                && rest.is_none()
-                && ri.checked_sub(1).and_then(|prev| kept.get(prev)).is_none_or(|&(end, _)| end < ri)
-                && kept.get(ri).is_some_and(|&(end, height)| {
-                    if end == ri {
-                        return false;
-                    }
-                    let (Some(next), Some(laid)) = (t.rows.get(end), tl.rows.get(end)) else { return false };
-                    let page_height = pb.bottom - body_top - repeated_height;
-                    height <= page_height + 0.01 && !row_can_start(ctx.doc, next, laid, pb.bottom - pb.y - height, page_height)
-                });
+            let first_part = rest.is_none() && !pb.fresh() && !fresh;
+            let kept_apart = |ctx: &Ctx, bottom: f32, room: f32| {
+                ri.checked_sub(1).and_then(|prev| kept.get(prev)).is_none_or(|&(end, _)| end < ri)
+                    && kept.get(ri).is_some_and(|&(end, height)| {
+                        if end == ri {
+                            return false;
+                        }
+                        let (Some(next), Some(laid)) = (t.rows.get(end), tl.rows.get(end)) else { return false };
+                        let page_height = bottom - body_top - repeated_height;
+                        height <= page_height + 0.01 && !row_can_start(ctx.doc, next, laid, room - height, page_height)
+                    })
+            };
+            let defer_kept = pb.y + cur.height <= pb.bottom + 0.01 && !pb.web && first_part && kept_apart(ctx, pb.bottom, pb.bottom - pb.y);
             // A row another row follows needs room for the border below it too (measured in Word).
             if pb.y + cur.height + cur.edge <= pb.bottom + 0.01 && !defer_kept {
                 break;
@@ -288,15 +292,15 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
             let room = pb.bottom - pb.y;
             // Its first part on a page that already holds something leaves no cell empty
             // (#4272): moving on can give the cell room there.
-            let first_part = rest.is_none() && !pb.at_top() && !fresh && !under_top_headers;
-            let moves_on = first_part && short_of_min(ri, room);
-            let split = match (splittable && !moves_on && !defer_kept, first_part) {
+            let first_part = first_part && !under_top_headers;
+            let split = |ctx: &Ctx, cur: &table::RowLayout, room: f32, first_part: bool| match (splittable, first_part) {
                 (false, _) => None,
+                (true, true) if short_of_min(ri, room) => None,
                 (true, true) => split_keeping_nested(ctx.doc, cur, room),
                 // On a fresh page, a nested row taller than the room splits rather than overflowing.
                 (true, false) => table::split_row(cur, nested_keep_cut(ctx.doc, cur, room)).or_else(|| table::split_row(cur, room)),
             };
-            match split {
+            match if defer_kept { None } else { split(ctx, cur, room, first_part) } {
                 Some((a, b)) => {
                     place(pb, &a);
                     table_notes(ctx, pb, &a.items);
@@ -304,18 +308,33 @@ pub(crate) fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc
                 }
                 // Like Word, a row that does not fit on an empty page, or under the header rows
                 // repeated there, is placed anyway and runs into the bottom margin.
-                None if pb.at_top() || fresh => break,
+                None if pb.fresh() || fresh => break,
                 None => {}
             }
-            pb.advance(block, body_top);
             // Repeat header rows, up to the layout's cap.
-            if ri >= header_rows.len() && ctx.header_repeats.saturating_add(header_cost) <= header_cap {
+            let repeats = ri >= header_rows.len() && ctx.header_repeats.saturating_add(header_cost) <= header_cap;
+            // Where the section starts low on the page, so does the next column. When the row has no
+            // room there either, go to the next page: the header rows would stand there alone.
+            let cur = rest.as_ref().unwrap_or(row);
+            let starts = |ctx: &Ctx, room: f32| {
+                if cur.height + cur.edge <= room + 0.01 {
+                    rest.is_some() || !kept_apart(ctx, pb.bottom, room)
+                } else {
+                    split(ctx, cur, room, rest.is_none()).is_some()
+                }
+            };
+            if pb.starts_low() && !starts(ctx, pb.bottom - pb.top - if repeats { repeated_height } else { 0.0 }) {
+                pb.new_page(block, body_top);
+            } else {
+                pb.advance(block, body_top);
+            }
+            if repeats {
                 ctx.header_repeats = ctx.header_repeats.saturating_add(header_cost);
                 for h in header_rows.iter().filter_map(|hr| tl.rows.get(*hr)) {
                     place(pb, h);
                 }
             }
-            fresh = true;
+            fresh = !pb.starts_low();
         }
         let last = rest.as_ref().unwrap_or(row);
         place(pb, last);

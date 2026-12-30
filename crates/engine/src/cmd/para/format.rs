@@ -1,5 +1,7 @@
 use crate::cmd::page::apply::refuse_other;
 
+use crate::cmd::page::apply::SAME;
+
 use super::{Align, CmdError, CmdResult, LineSpacing, NumRef, ParaProps, Pos, Session, Value, json, p, sel_result};
 
 /// Resolved paragraph props of the selection: those of the paragraph the caret is in, or of the
@@ -113,7 +115,8 @@ pub(super) fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
 /// Set Paragraph Formatting, the Paragraph dialog's OK as one undo step (#1346): `props` on
 /// every selected paragraph, then `onPage`'s alignment and indents as seen on the page, each
 /// paragraph's own direction (once `props` is applied) saying which edge is its start.
-/// `startAtLeast` moves only the paragraphs that start before it, as far as it says.
+/// `startAtLeast` moves only the paragraphs that start before it, as far as it says, and with a
+/// new `indentFirst` only those whose first line goes further out than it was.
 pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
     refuse_other(s, v)?;
     let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
@@ -134,7 +137,8 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
         let Some(para) = s.doc.para(story, &path) else { continue };
         let was = s.doc.styles.resolve_para(&para.props.clone().overlaid(&props));
         let rtl = was.bidi;
-        let short = least.filter(|x| wordcraft_layout::para_on_page(&s.doc, story, &path).is_some_and(|p| p.indent_left < *x));
+        let further = |p: &wordcraft_doc::resolve::ResolvedPara| props.indent_first.is_none_or(|new| p.indent_first > new + SAME);
+        let short = least.filter(|x| wordcraft_layout::para_on_page(&s.doc, story, &path).is_some_and(|p| p.indent_left < *x && further(&p)));
         let anchor_lock = props
             .frame
             .as_ref()
