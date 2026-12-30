@@ -1,24 +1,30 @@
 //! What is still open of the tracked changes in the whole document (StarDocs card 497): the one
 //! count the Comments pane, Accept all / Reject all and a public link's reader go by.
 //!
-//! The suggestions of the text itself are cards ([`super::suggestion_groups`]). Everything else is
-//! counted beside them: formatting (of letters, paragraph marks, paragraphs, sections, tables, rows
-//! and cells), a changed list number, a table row without suggested text of its author, a moved
-//! passage, and all changes in headers, footers, notes, text boxes, comments and note separators.
+//! The suggestions of the text itself are cards ([`super::suggestion_groups`]), and so is formatting
+//! of its letters, paragraph marks and paragraphs ([`super::cards`], 0088). Everything else is
+//! counted beside them: formatting of sections, tables, rows and cells, a changed list number, a table
+//! row without suggested text of its author, a moved passage, and all changes in headers, footers,
+//! notes, text boxes, comments and note separators.
 //!
 //! It walks what [`super::changes`]'s `resolve_all` settles, to the same depth of nested tables, so it is
 //! empty exactly when Accept all would leave the content as it is. Revisions nothing refers to
 //! any more don't count.
 //!
-//! What one command did in one place is one change: marks of the same person, moment and sort in
-//! touching paragraphs, or in one table, are counted together; both ends of a move too.
+//! What one command did in one place is one change also without a card: marks of the same person,
+//! moment and sort in touching paragraphs, or in one table, are counted together; both ends of a
+//! move too.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde_json::Value;
+use wordcraft_doc::props::CharProps;
 use wordcraft_doc::section::SectionProps;
 use wordcraft_doc::{Block, Blocks, Document, Paragraph, Path, Pos, Row, StoryRef, Table};
 
-use super::{Suggestion, suggestion_groups};
+use super::cards::FormatChange;
+use super::suggestions::only_anchors;
+use super::{Suggestion, fmt_revisions, suggestion_groups};
 use crate::{Selection, Session};
 
 /// Containers in tables nested deeper than this aren't settled (`fmt_revisions`), nor are the
@@ -30,13 +36,15 @@ const MAX_DEPTH: usize = 16;
 pub struct OpenChanges {
     /// The suggestions in the text, one card each, in reading order.
     pub cards: Vec<Suggestion>,
+    /// Formatting of the text, one card each; [`Self::in_order`] has both.
+    pub formats: Vec<FormatChange>,
     /// Every other change.
     pub others: Vec<OtherChange>,
     /// The place of each story a reader sees in the reading order.
     order: BTreeMap<StoryRef, usize>,
 }
 
-/// A change without a card.
+/// What Accept and Reject settle of a change without a card, or of formatting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OtherChange {
     /// Where it is; `None` where nobody can go: a header no page shows, a comment's text, the line
@@ -92,11 +100,16 @@ pub(super) enum Part {
 impl OpenChanges {
     /// How many changes are open.
     pub fn total(&self) -> usize {
-        self.cards.len().saturating_add(self.others.len())
+        self.cards.len().saturating_add(self.formats.len()).saturating_add(self.others.len())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cards.is_empty() && self.others.is_empty()
+        self.cards.is_empty() && self.formats.is_empty() && self.others.is_empty()
+    }
+
+    /// Every change but the suggested words of the body.
+    pub(super) fn without_words(&self) -> impl Iterator<Item = &OtherChange> {
+        self.formats.iter().map(|f| &f.change).chain(&self.others)
     }
 
     /// Whether [`Self::next_other`] has anywhere to go.
@@ -139,6 +152,9 @@ pub fn open_changes(s: &Session) -> OpenChanges {
     let order: BTreeMap<StoryRef, usize> = doc.shown_stories().into_iter().enumerate().map(|(i, st)| (st, i)).collect();
     let mut walk = Walk {
         doc,
+        formats: Vec::new(),
+        letters: None,
+        paragraphs: None,
         others: Vec::new(),
         latest: BTreeMap::new(),
         moves: BTreeMap::new(),
@@ -173,7 +189,7 @@ pub fn open_changes(s: &Session) -> OpenChanges {
             walk.blocks(blocks, &mut Vec::new(), 0);
         }
     }
-    OpenChanges { cards, others: walk.others, order }
+    OpenChanges { cards, formats: walk.formats, others: walk.others, order }
 }
 
 /// What is being read.
@@ -207,6 +223,11 @@ struct By<'a> {
 
 struct Walk<'a> {
     doc: &'a Document,
+    formats: Vec<FormatChange>,
+    /// The card that the formatting of the next letters may still join: its place in `formats`.
+    letters: Option<usize>,
+    /// The last paragraph with formatting of its own, and its card.
+    paragraphs: Option<(usize, usize)>,
     others: Vec<OtherChange>,
     /// The latest change of each sort, person and moment here: its last paragraph, and its place
     /// in `others`.
@@ -226,6 +247,8 @@ impl<'a> Walk<'a> {
     fn start(&mut self, place: Place) {
         self.place = place;
         self.latest.clear();
+        self.letters = None;
+        self.paragraphs = None;
         self.para = 0;
         self.words = false;
     }
@@ -264,6 +287,47 @@ impl<'a> Walk<'a> {
         self.others.push(OtherChange { at, what: What::Marks(spot.into_iter().collect()) });
     }
 
+    /// Formatting of the body with a card: `props` that `part` of the paragraph at `path` got in
+    /// revision `rev`. It joins `card` when that is the same person's and says the same. Returns
+    /// the card it is on.
+    fn format(&mut self, card: Option<usize>, (part, rev): (Part, u32), props: Vec<Value>, path: &[u32], at: (usize, usize)) -> Option<usize> {
+        let ((start, end), spot) = self.range(path, at).zip(self.spot(path, part, rev))?;
+        let (author, date) = (self.author(rev), self.doc.revisions.get(rev as usize).map_or("", |r| r.date.as_str()));
+        let joins = |i: &usize| self.formats.get(*i).is_some_and(|f| f.author == author && f.props == props);
+        let i = card.filter(joins).unwrap_or(self.formats.len());
+        if let Some(f) = self.formats.get_mut(i) {
+            if *date > *f.date {
+                f.date = date.to_string();
+            }
+            f.change.at = Some((f.start.clone(), end.clone()));
+            f.end = end;
+            if let What::Marks(spots) = &mut f.change.what {
+                spots.push(spot);
+            }
+            return Some(i);
+        }
+        let change = OtherChange { at: Some((start.clone(), end.clone())), what: What::Marks(vec![spot]) };
+        self.formats.push(FormatChange {
+            start,
+            end,
+            author: author.to_string(),
+            date: date.to_string(),
+            props,
+            paragraph: part == Part::Paragraph,
+            change,
+        });
+        Some(i)
+    }
+
+    /// Whether the card of the letters before `part` of `p` goes on past it though it isn't formatted
+    /// there: comment anchors, the mark behind letters (a selection that starts inside a paragraph
+    /// leaves its mark alone), and new words of the same person, whose formatting is no change of its
+    /// own.
+    fn goes_on(&self, p: &Paragraph, part: Part, (from, to): (usize, usize), c: &CharProps) -> bool {
+        let own = || self.letters.and_then(|i| self.formats.get(i)).zip(c.ins).is_some_and(|(f, ins)| f.author == self.author(ins));
+        (if part == Part::Mark { to > 0 } else { only_anchors(p, from, to) }) || own()
+    }
+
     fn blocks(&mut self, blocks: &'a Blocks, path: &mut Vec<u32>, depth: usize) {
         if depth > MAX_DEPTH {
             return;
@@ -288,18 +352,27 @@ impl<'a> Walk<'a> {
         if self.place == Place::Separator && depth > 0 {
             return;
         }
-        let formatting = p.props.fmt_change.as_ref().map(|c| (Part::Paragraph, c.rev));
+        let body = false; // Formatting has no cards yet: the next commit.
+        if let Some(c) = p.props.fmt_change.as_ref().filter(|_| body) {
+            let before = self.paragraphs.filter(|(n, _)| n.saturating_add(1) == here.0).map(|(_, i)| i);
+            let card = self.format(before, (Part::Paragraph, c.rev), fmt_revisions::para_diff(&p.props), path, (0, len));
+            self.paragraphs = card.map(|i| (here.0, i));
+        }
+        let formatting = p.props.fmt_change.as_ref().filter(|_| !body).map(|c| (Part::Paragraph, c.rev));
         let numbering = p.props.num_change.as_ref().map(|c| (Part::Numbering, c.rev));
         for (part, rev) in formatting.into_iter().chain(numbering) {
             self.add(Sort::Format, rev, here, self.range(path, (0, len)), self.spot(path, part, rev));
         }
         let runs = p.run_ranges().filter(|(r, _)| r.start < r.end).map(|(r, c)| (Part::Letters(r.start, r.end), (r.start, r.end), c));
         for (part, at, c) in runs.chain(std::iter::once((Part::Mark, (len, len), &p.mark))) {
-            let at = self.range(path, at);
-            if let Some(f) = &c.fmt_change {
-                self.add(Sort::Format, f.rev, here, at.clone(), self.spot(path, part, f.rev));
+            let range = self.range(path, at);
+            match &c.fmt_change {
+                Some(f) if body => self.letters = self.format(self.letters, (part, f.rev), fmt_revisions::char_diff(c), path, at),
+                Some(f) => self.add(Sort::Format, f.rev, here, range.clone(), self.spot(path, part, f.rev)),
+                None if self.goes_on(p, part, at, c) => {}
+                None => self.letters = None,
             }
-            self.words((c.ins, c.del), here, at);
+            self.words((c.ins, c.del), here, range);
         }
     }
 

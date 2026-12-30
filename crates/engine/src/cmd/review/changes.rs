@@ -527,7 +527,7 @@ fn select(s: &mut Session, c: &Change) {
     super::open_changes::show(s, (c.a.clone(), c.b.clone()), shown);
 }
 
-/// The change without a card that `c` is, or is a part of.
+/// The change that `c` is, or is a part of, unless that is suggested words.
 fn shown_as(s: &Session, c: &Change) -> Option<OtherChange> {
     let rev = c.rev?;
     // New words can have been moved away: then the move is what is open there.
@@ -542,8 +542,9 @@ fn shown_as(s: &Session, c: &Change) -> Option<OtherChange> {
         What::Move(n) => (c.part.is_none() && Some(n.as_str()) == name).then_some(0),
         What::Words(_) => None,
     };
-    let found = super::open_changes(s).others.into_iter().filter_map(|o| depth(&o).map(|n| (n, o)));
-    found.max_by_key(|(n, _)| *n).map(|(_, o)| o)
+    let open = super::open_changes(s);
+    let found = open.without_words().filter_map(|o| depth(o).map(|n| (n, o)));
+    found.max_by_key(|(n, _)| *n).map(|(_, o)| o.clone())
 }
 
 pub(super) fn nav_change(s: &mut Session, dir: i32) -> CmdResult {

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use wordcraft_doc::props::PropChange;
 use wordcraft_doc::{Paragraph, Path, Pos, StoryRef};
 
+use super::cards::Card;
 use super::open_changes::{Part, Spot, What, open_changes};
 use super::{Suggestion, fmt_revisions, rows, suggestion_at, suggestion_groups, suggestions};
 use crate::cmd::moves;
@@ -23,6 +24,13 @@ impl Found {
     fn words(g: &Suggestion) -> Found {
         Found { start: g.start.clone(), what: What::Words(Box::new(g.clone())) }
     }
+
+    pub(super) fn card(card: Card<'_>) -> Found {
+        match card {
+            Card::Words(g) => Found::words(g),
+            Card::Format(f) => Found { start: f.start.clone(), what: f.change.what.clone() },
+        }
+    }
 }
 
 /// The change Accept and Reject mean: what "Go to" or "Next suggestion" selected while it is still
@@ -33,7 +41,7 @@ pub(super) fn at_selection(s: &Session) -> Option<Found> {
     let (a, b) = s.sel.ordered();
     if let Some((sel, change)) = s.shown_change.as_deref()
         && *sel == s.sel
-        && open.others.contains(change)
+        && open.without_words().any(|o| o == change)
     {
         return Some(Found { start: a, what: change.what.clone() });
     }
@@ -46,15 +54,14 @@ pub(super) fn at_selection(s: &Session) -> Option<Found> {
     }
     let story = a.story;
     let marks: Vec<(&What, &Spot)> = open
-        .others
-        .iter()
+        .without_words()
         .filter_map(|o| if let What::Marks(spots) = &o.what { Some((&o.what, spots)) } else { None })
         .flat_map(|(what, spots)| spots.iter().filter(move |x| x.story == story).map(move |x| (what, x)))
         .collect();
     if caret {
         return at_caret(s, a, &marks);
     }
-    if let Some(o) = open.others.iter().find(|o| o.at.as_ref().is_some_and(|(x, y)| *x == a && *y == b)) {
+    if let Some(o) = open.without_words().find(|o| o.at.as_ref().is_some_and(|(x, y)| *x == a && *y == b)) {
         return Some(Found { start: a, what: o.what.clone() });
     }
     in_selection(s, (&a, &b), &words, &marks)

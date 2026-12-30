@@ -9,6 +9,7 @@ use wordcraft_doc::{Comment, Paragraph, PartKind, Pos, StoryRef, para_block};
 use super::{fmt_revisions, now_iso, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
+mod cards;
 mod changes;
 mod comments;
 mod findings;
@@ -19,6 +20,7 @@ mod refuse;
 mod rows;
 mod suggestions;
 
+pub use cards::{Card, CardId, CardKind, FormatChange};
 pub use changes::{
     DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions, has_format_changes, move_changes, tracking_json,
 };
@@ -42,7 +44,7 @@ pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestio
 use suggestions::{list_suggestions, resolve_then};
 
 /// What `review.accept` / `review.reject` take.
-const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (only the one change shown or at the selection, that person's and of that kind)}"#;
+const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (only the one change shown or at the selection, that person's and of that kind), "card"?: CardId (only the change on that card, refused when it is no longer open as the card says it)}"#;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -135,6 +137,8 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+#[cfg(test)]
+mod format_cards_tests;
 #[cfg(test)]
 mod one_change_tests;
 #[cfg(test)]

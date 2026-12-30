@@ -5,27 +5,27 @@ use std::io::Write;
 use std::sync::Arc;
 
 use serde_json::json;
-use wordcraft_doc::props::{Align, Border, Borders, CellProps, CharProps, ParaProps, PropChange, VAlign};
+use wordcraft_doc::props::{Align, Border, Borders, CellProps, CharProps, NumChange, ParaProps, PropChange, VAlign};
 use wordcraft_doc::resolve::ResolvedPara;
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, SectionProps, StoryRef};
 
 use super::open_changes_tests::{KINDS, Kind, by, change, fixture, letters, revision, revision_of, run, select, table, tracked};
-use super::{go_to_next_other, open_changes};
+use super::{Card, CardId, go_to_next_other, open_changes};
 use crate::cmd::para::selected_on_page;
 use crate::cmd::{fmt_revisions, pos_json};
 use crate::io::{open_bytes, save_bytes};
 use crate::{Selection, Session};
 
-fn command(accept: bool) -> &'static str {
+pub(super) fn command(accept: bool) -> &'static str {
     if accept { "review.accept" } else { "review.reject" }
 }
 
 /// Accept or Reject as the menu does.
-fn settle(s: &mut Session, accept: bool) {
+pub(super) fn settle(s: &mut Session, accept: bool) {
     run(s, command(accept), json!({"group": true}));
 }
 
-fn total(s: &Session) -> usize {
+pub(super) fn total(s: &Session) -> usize {
     open_changes(s).total()
 }
 
@@ -34,23 +34,44 @@ fn go_to(s: &mut Session) {
     assert!(go_to_next_other(s, &open), "somewhere to go: {open:?}");
 }
 
+/// Accept or Reject on the card `id`.
+pub(super) fn on_card(s: &mut Session, id: &CardId, accept: bool) {
+    run(s, command(accept), json!({"card": id}));
+}
+
+/// The first card for formatting.
+pub(super) fn format_card(s: &Session) -> Option<CardId> {
+    open_changes(s).formats.first().map(|f| Card::Format(f).id())
+}
+
+/// Settle one change that isn't suggested words: on its card, or where "Go to" shows it.
+fn settle_one(s: &mut Session, accept: bool) {
+    match format_card(s) {
+        Some(id) => on_card(s, &id, accept),
+        None => {
+            go_to(s);
+            settle(s, accept);
+        }
+    }
+}
+
 /// The document without the list of revisions, which only Accept all and Reject all empty.
-fn content(s: &Session) -> Document {
+pub(super) fn content(s: &Session) -> Document {
     let mut doc = s.doc.clone();
     doc.revisions.clear();
     doc
 }
 
 /// What Accept all or Reject all makes of the document `s` has now.
-fn all_at_once(s: &Session, accept: bool) -> Document {
+pub(super) fn all_at_once(s: &Session, accept: bool) -> Document {
     let mut s = Session::new(s.doc.clone());
     s.view.proofing = false;
     run(&mut s, if accept { "review.acceptAll" } else { "review.rejectAll" }, json!({}));
     content(&s)
 }
 
-/// Settle everything one by one: what has no card through "Go to", then the cards. Each step
-/// settles exactly one change.
+/// Settle everything one by one: what has no card through "Go to", then formatting, which goes with
+/// the words it is on when those are refused, then the words. Each step settles exactly one change.
 fn one_by_one(s: &mut Session, accept: bool, what: &str) {
     run(s, "caret.docStart", json!({}));
     let mut left = total(s);
@@ -58,6 +79,11 @@ fn one_by_one(s: &mut Session, accept: bool, what: &str) {
         go_to(s);
         settle(s, accept);
         assert_eq!(total(s), left - 1, "{what}: only the change shown is settled, {left} were open");
+        left -= 1;
+    }
+    while let Some(id) = format_card(s) {
+        on_card(s, &id, accept);
+        assert_eq!(total(s), left - 1, "{what}: only the formatting on the card is settled, {left} were open");
         left -= 1;
     }
     while let Some(g) = open_changes(s).cards.into_iter().next() {
@@ -68,11 +94,11 @@ fn one_by_one(s: &mut Session, accept: bool, what: &str) {
     assert_eq!(left, 0, "{what}: everything is settled");
 }
 
-fn para(s: &Session, block: usize) -> &Paragraph {
+pub(super) fn para(s: &Session, block: usize) -> &Paragraph {
     s.doc.para(StoryRef::Body, &Path::top(block)).unwrap()
 }
 
-fn para_mut(s: &mut Session, block: usize) -> &mut Paragraph {
+pub(super) fn para_mut(s: &mut Session, block: usize) -> &mut Paragraph {
     s.doc.para_mut(StoryRef::Body, &Path::top(block)).unwrap()
 }
 
@@ -81,12 +107,21 @@ fn styles(doc: &Document) -> Vec<(String, Option<String>)> {
     doc.body.iter().filter_map(|b| b.as_para()).map(|p| (p.text.clone(), p.props.style.clone())).collect()
 }
 
-/// Ana centred the paragraph, then Bo wrote a word in it.
-fn centred_with_a_word() -> Session {
+/// Ana changed the list number of the first paragraph: that has no card.
+fn renumber(s: &mut Session) {
+    let rev = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
+    para_mut(s, 0).props.num_change = Some(Box::new(NumChange { rev, original: "1.".into() }));
+    para_mut(s, 0).touch();
+}
+
+fn renumbered(s: &Session) -> bool {
+    para(s, 0).props.num_change.is_some()
+}
+
+/// Ana changed the paragraph's number, then Bo wrote a word in it.
+fn renumbered_with_a_word() -> Session {
     let mut s = tracked("One line.\nTwo lines.");
-    let before = s.doc.clone();
-    para_mut(&mut s, 0).props.align = Some(Align::Center);
-    fmt_revisions::record(&mut s, "x", &before);
+    renumber(&mut s);
     s.author = "Bo".into();
     run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 4}}));
     run(&mut s, "text.insert", json!({"text": "long "}));
@@ -97,37 +132,34 @@ fn centred_with_a_word() -> Session {
 #[test]
 fn go_to_then_accept_or_reject_settles_only_what_is_shown() {
     for accept in [true, false] {
-        let mut s = centred_with_a_word();
+        let mut s = renumbered_with_a_word();
         let before = content(&s);
         go_to(&mut s);
         settle(&mut s, accept);
         let open = open_changes(&s);
         assert_eq!((open.cards.len(), open.others.len()), (1, 0), "accept {accept}: Bo's word is still a suggestion");
         assert_eq!(open.cards[0].author, "Bo");
-        assert_eq!((para(&s, 0).text.as_str(), para(&s, 0).props.align), ("One long line.", accept.then_some(Align::Center)));
+        assert_eq!((para(&s, 0).text.as_str(), renumbered(&s)), ("One long line.", false));
         run(&mut s, "edit.undo", json!({}));
         assert!(content(&s).same_content(&before), "accept {accept}: one Undo brings it back");
     }
 }
 
-/// The words cover the same place as the formatting: the selection alone can't tell them apart.
+/// The words cover the same place as the number: the selection alone can't tell them apart.
 #[test]
-fn go_to_tells_formatting_from_the_words_in_the_same_place() {
+fn go_to_tells_a_number_from_the_words_in_the_same_place() {
     for accept in [true, false] {
         let mut s = tracked("One line.\nTwo lines.");
         let words = revision(&mut s.doc, RevisionKind::Insert, "Bo", None);
-        let centred = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
         let p = para_mut(&mut s, 0);
         let len = p.len();
         p.format(0, len, &|c| c.ins = Some(words)).unwrap();
-        p.props.align = Some(Align::Center);
-        p.props.fmt_change = PropChange::boxed(centred, Default::default());
-        p.touch();
+        renumber(&mut s);
         go_to(&mut s);
         settle(&mut s, accept);
         let open = open_changes(&s);
         assert_eq!((open.cards.len(), open.others.len()), (1, 0), "accept {accept}: the words stay open");
-        assert_eq!((para(&s, 0).text.as_str(), para(&s, 0).props.align), ("One line.", accept.then_some(Align::Center)));
+        assert_eq!((para(&s, 0).text.as_str(), renumbered(&s)), ("One line.", false));
     }
 }
 
@@ -179,16 +211,20 @@ fn next_and_previous_tell_formatting_from_the_words_in_the_same_place() {
             assert_eq!(s.sel.ordered(), (Pos::body(0, from), Pos::body(0, 9)), "{way}: the formatting is selected");
             settle(&mut s, accept);
             let open = open_changes(&s);
-            assert_eq!((open.cards.len(), open.others.len()), (1, 0), "{way}, accept {accept}: only the formatting is settled");
+            assert_eq!((open.cards.len(), open.total()), (1, 1), "{way}, accept {accept}: only the formatting is settled");
             assert_eq!(para(&s, 0).text, "One line.", "{way}, accept {accept}");
         }
     }
 }
 
-/// "Go to" showed the formatting; the menu then goes on to the words, which cover the same place.
+/// "Go to" showed the changed number; the menu then goes on to the words, which cover the same place.
 #[test]
 fn after_go_to_previous_can_show_the_words_in_the_same_place() {
-    let mut s = formatted_words(false);
+    let mut s = tracked("One line.\nTwo lines.");
+    let words = revision(&mut s.doc, RevisionKind::Insert, "Bo", None);
+    let len = para(&s, 0).len();
+    para_mut(&mut s, 0).format(0, len, &|c| c.ins = Some(words)).unwrap();
+    renumber(&mut s);
     go_to(&mut s);
     let shown = s.sel.clone();
     run(&mut s, "caret.docEnd", json!({}));
@@ -207,9 +243,8 @@ fn the_words_and_then_the_formatting_on_them() {
         let all = all_at_once(&s, true);
         run(&mut s, "review.accept", json!({"pos": pos_json(&Pos::body(0, 3))}));
         let open = open_changes(&s);
-        assert_eq!((open.cards.len(), open.others.len()), (0, 1), "the formatting is still open");
-        go_to(&mut s);
-        settle(&mut s, true);
+        assert_eq!((open.cards.len(), open.total()), (0, 1), "the formatting is still open");
+        settle_one(&mut s, true);
         assert_eq!(total(&s), 0);
         assert!(content(&s).same_content(&all));
     }
@@ -309,13 +344,13 @@ fn a_caret_in_a_cell_settles_the_innermost_change_only() {
 /// "Go to", and then a click somewhere else: that is what the menu settles.
 #[test]
 fn after_go_to_another_place_counts() {
-    let mut s = centred_with_a_word();
+    let mut s = renumbered_with_a_word();
     go_to(&mut s);
     run(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 6}}));
     settle(&mut s, false);
     let open = open_changes(&s);
-    assert_eq!((open.cards.len(), open.others.len()), (0, 1), "Bo's word went, Ana's centring is open");
-    assert_eq!((para(&s, 0).text.as_str(), para(&s, 0).props.align), ("One line.", Some(Align::Center)));
+    assert_eq!((open.cards.len(), open.others.len()), (0, 1), "Bo's word went, Ana's number is open");
+    assert_eq!((para(&s, 0).text.as_str(), renumbered(&s)), ("One line.", true));
 }
 
 #[test]
@@ -406,20 +441,24 @@ fn settling_a_move_with_a_section_break_is_as_all_at_once() {
 /// Somebody else's formatting of the moved words is a change of its own.
 #[test]
 fn a_move_and_the_formatting_in_it_are_settled_one_by_one() {
-    for accept in [true, false] {
+    // Refused, the moved words go from where they are now, and the formatting on them too.
+    for (accept, bold_first) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut s = moved_headings(1);
         let bold = revision(&mut s.doc, RevisionKind::Format, "Bo", None);
         para_mut(&mut s, 0).format(0, 3, &|c| c.fmt_change = PropChange::boxed(bold, Default::default())).unwrap();
         assert_eq!(total(&s), 2);
         let start = Session::new(s.doc.clone());
-        go_to(&mut s);
-        settle(&mut s, accept);
-        assert_eq!(total(&s), 1, "accept {accept}: one of the two");
-        while open_changes(&s).has_place() {
+        if bold_first {
+            settle_one(&mut s, accept);
+        } else {
             go_to(&mut s);
             settle(&mut s, accept);
         }
-        assert!(content(&s).same_content(&all_at_once(&start, accept)), "accept {accept}");
+        assert_eq!(total(&s), usize::from(bold_first || accept), "accept {accept}, bold first {bold_first}");
+        while total(&s) > 0 {
+            settle_one(&mut s, accept);
+        }
+        assert!(content(&s).same_content(&all_at_once(&start, accept)), "accept {accept}, bold first {bold_first}");
     }
 }
 
@@ -442,7 +481,7 @@ fn next_on_added_words_that_were_moved_settles_the_move() {
         .unwrap();
         p.touch();
         let open = open_changes(&s);
-        assert_eq!((open.cards.len(), open.others.len()), (0, 2), "{what}: the move and the formatting: {open:?}");
+        assert_eq!((open.cards.len(), open.formats.len(), open.others.len()), (0, 1, 1), "{what}: the formatting and the move: {open:?}");
         run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 10}}));
         run(&mut s, "review.nextChange", json!({}));
         assert_eq!(s.sel.ordered(), (Pos::body(2, 0), Pos::body(2, len)), "{what}: the words are selected");
@@ -454,7 +493,7 @@ fn next_on_added_words_that_were_moved_settles_the_move() {
             assert!(open.is_empty(), "{what}: the old place went with all that was on it: {open:?}");
         } else {
             assert_eq!(text, ["First one.", "Second one.", "Third one."], "{what}");
-            assert_eq!((open.cards.len(), open.others.len()), (1, 1), "{what}: Bo's words and Cy's formatting: {open:?}");
+            assert_eq!((open.cards.len(), open.formats.len(), open.others.len()), (1, 1, 0), "{what}: Bo's words and Cy's formatting: {open:?}");
         }
     }
 }
@@ -587,8 +626,7 @@ fn a_direct_change_stays_whatever_becomes_of_the_suggestion_there() {
                 }
                 assert_eq!(total(&s), 1, "{what}: Ana's change is open");
                 assert_eq!(s.doc.revisions.last().map(|r| r.author.as_str()), Some("Ana"), "{what}: under her name");
-                go_to(&mut s);
-                settle(&mut s, accept);
+                settle_one(&mut s, accept);
                 let mut want = plain();
                 set(&mut want, at, false, accept);
                 set(&mut want, at, true, true);
@@ -615,8 +653,7 @@ fn a_direct_change_of_the_same_setting_ends_the_suggestion_for_it() {
             formats(&mut s, "Ana", at, true, true);
             directly(&mut s, "Bo", at, false, false);
             assert_eq!(total(&s), 1, "{at:?}: Ana's other setting is still a suggestion");
-            go_to(&mut s);
-            settle(&mut s, accept);
+            settle_one(&mut s, accept);
             let mut want = plain();
             set(&mut want, at, true, accept);
             assert!(content(&s).same_content(&content(&want)), "{at:?}, accept {accept}");
@@ -729,8 +766,7 @@ fn a_direct_number_stays_where_automatic_spacing_was() {
             run(&mut s, "review.trackChanges", json!({"value": false}));
             run(&mut s, "para.set", json!({"props": {key: 6}}));
             assert_eq!(total(&s), 1, "{what}: Ana's other setting is still open");
-            go_to(&mut s);
-            settle(&mut s, accept);
+            settle_one(&mut s, accept);
             assert_eq!(total(&s), 0, "{what}");
             assert_eq!(read(&selected_on_page(&s)[0]), 6.0, "{what}: Bo's number shows");
             assert_eq!(para(&s, 0).props.keep_next, accept.then_some(true), "{what}");
@@ -774,9 +810,12 @@ fn a_direct_change_over_part_of_the_suggested_words() {
                 } else {
                     format_letters(&mut s, at, &italic);
                 }
-                assert_eq!(total(&s), 1, "{what}: Ana's is open");
-                go_to(&mut s);
-                settle(&mut s, accept);
+                // Without the middle, what is left of hers is in two places.
+                let places = if same && at == (3, 8) { 2 } else { 1 };
+                assert_eq!(total(&s), places, "{what}: Ana's is open");
+                for _ in 0..places {
+                    settle_one(&mut s, accept);
+                }
                 assert_eq!(total(&s), 0, "{what}");
                 let mut want = tracked("First words here.");
                 let p = para_mut(&mut want, 0);
@@ -965,17 +1004,18 @@ fn a_change_without_a_name_or_date_counts() {
     assert_eq!(para(&s, 0).text, "Old ");
 }
 
-/// Word's times have whole minutes: what one person formatted in touching paragraphs within the
-/// same minute looks like one command, and is counted and settled as one.
+/// Word's times have whole minutes: what one person changed in touching paragraphs within the same
+/// minute looks like one command. Without a card, that is counted and settled as one.
 #[test]
-fn known_limit_formatting_in_the_same_minute_is_one_change() {
-    let centred = |t: &str| {
-        let change = format!("<w:pPrChange {}><w:pPr/></w:pPrChange>", by("Ana", 1));
-        format!(r#"<w:p><w:pPr><w:jc w:val="center"/>{change}</w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"#)
-    };
-    let mut s = word_file(&[centred("One"), centred("Two")].concat());
+fn known_limit_numbers_changed_in_the_same_minute_are_one_change() {
+    let mut s = tracked("One\nTwo");
+    for block in [0, 1] {
+        let rev = revision(&mut s.doc, RevisionKind::Format, "Ana", None);
+        para_mut(&mut s, block).props.num_change = Some(Box::new(NumChange { rev, original: "1.".into() }));
+        para_mut(&mut s, block).touch();
+    }
     assert_eq!(total(&s), 1);
     go_to(&mut s);
     settle(&mut s, false);
-    assert_eq!((total(&s), para(&s, 0).props.align, para(&s, 1).props.align), (0, None, None));
+    assert!(total(&s) == 0 && [0, 1].into_iter().all(|b| para(&s, b).props.num_change.is_none()));
 }

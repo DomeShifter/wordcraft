@@ -240,9 +240,14 @@ fn every_kind_in_every_story_counts_as_accept_all_settles_it() {
             change(s.doc.story_mut(story).unwrap(), kind, rev);
             agrees(&mut s, 1, &what);
             let open = open_changes(&s);
-            let card = kind.is_text() && story == StoryRef::Body;
-            assert_eq!((open.cards.len(), open.others.len()), if card { (1, 0) } else { (0, 1) }, "{what}: a card only for text in the body");
-            assert_eq!(open.has_place(), !card && !matches!(name, "comment" | "hidden header"), "{what}: a place to go to");
+            let body = story == StoryRef::Body;
+            let expected = match kind {
+                _ if body && kind.is_text() => (1, 0, 0),
+                Kind::Letters | Kind::Mark | Kind::Paragraph if body => (0, 1, 0),
+                _ => (0, 0, 1),
+            };
+            assert_eq!((open.cards.len(), open.formats.len(), open.others.len()), expected, "{what}: a card only for the text of the body");
+            assert_eq!(open.has_place(), expected.2 == 1 && !matches!(name, "comment" | "hidden header"), "{what}: a place to go to");
         }
     }
 }
@@ -398,9 +403,11 @@ fn a_move_out_of_a_hidden_story_leads_to_the_end_that_shows() {
 fn go_to_visits_every_place_and_starts_again() {
     let (mut s, stories) = fixture();
     let mut total = 0;
+    // Formatted letters have a card in the body: there, a changed list number.
     for (name, story) in &stories {
-        let rev = revision_of(&mut s.doc, Kind::Letters, name);
-        change(s.doc.story_mut(*story).unwrap(), Kind::Letters, rev);
+        let kind = if *story == StoryRef::Body { Kind::Numbering } else { Kind::Letters };
+        let rev = revision_of(&mut s.doc, kind, name);
+        change(s.doc.story_mut(*story).unwrap(), kind, rev);
         total += 1;
     }
     let open = open_changes(&s);
@@ -413,7 +420,11 @@ fn go_to_visits_every_place_and_starts_again() {
     for _ in 0..=expected.len() {
         assert!(go_to_next_other(&mut s, &open));
         let (a, b) = s.sel.ordered();
-        assert_eq!(b.off - a.off, 3, "the changed letters are selected");
+        if a.story == StoryRef::Body {
+            assert!(a.off == 0 && b.off > 3, "the whole numbered paragraph is selected");
+        } else {
+            assert_eq!(b.off - a.off, 3, "the changed letters are selected");
+        }
         visited.push(a.story);
     }
     assert_eq!(visited[..expected.len()], expected[..]);
@@ -433,8 +444,8 @@ fn go_to_goes_nowhere_without_a_place() {
     assert!(open.total() == 1 && !open.has_place() && !go_to_next_other(&mut s, &open));
     assert_eq!(s.sel, before, "the selection stays");
     // The list is older than the document: the caret still lands in the text.
-    let rev = revision_of(&mut s.doc, Kind::Letters, "Ana");
-    change(&mut s.doc.body, Kind::Letters, rev);
+    let rev = revision_of(&mut s.doc, Kind::Numbering, "Ana");
+    change(&mut s.doc.body, Kind::Numbering, rev);
     let old = open_changes(&s);
     run(&mut s, "document.setText", json!({"text": "x"}));
     assert!(go_to_next_other(&mut s, &old));
@@ -459,7 +470,7 @@ fn word_like() -> Vec<u8> {
         format!("<w:p>{}{}{}{}</w:p>", words("Keep "), removed("Ana", 1, "old"), added("Ana", 1, "new"), words(" words.")),
         format!("<w:p><w:pPr><w:rPr><w:ins {}/></w:rPr></w:pPr>{}</w:p>", by("Bo", 2), words("Split here")),
         format!("<w:p>{}</w:p>", words("and on.")),
-        // 4 others: bold letters, a formatted paragraph mark, a centred paragraph, a new number.
+        // 3 cards: bold letters, a formatted paragraph mark, a centred paragraph. 1 other: a new number.
         format!(
             "<w:p><w:r><w:rPr><w:b/><w:rPrChange {}><w:rPr/></w:rPrChange></w:rPr><w:t>Bold</w:t></w:r><w:r><w:t> not</w:t></w:r></w:p>",
             by("Ana", 3)
@@ -543,11 +554,11 @@ fn a_file_with_words_own_markup_counts_everything() {
     let mut s = Session::new(wordcraft_docx::read(&word_like()).unwrap());
     s.view.proofing = false;
     let open = open_changes(&s);
-    assert_eq!((open.cards.len(), open.others.len()), (3, 13), "{open:?}");
+    assert_eq!((open.cards.len(), open.formats.len(), open.others.len()), (3, 3, 10), "{open:?}");
     assert_eq!(open.others.iter().filter(|o| o.at.is_none()).count(), 1, "only the line above the footnotes has no place");
     agrees(&mut s, 16, "every kind as Word writes it");
     // Saved here and opened again, it is the same.
     let back = Session::new(wordcraft_docx::read(&wordcraft_docx::write(&s.doc).unwrap()).unwrap());
     let again = open_changes(&back);
-    assert_eq!((again.cards.len(), again.others.len()), (3, 13), "after a save: {again:?}");
+    assert_eq!((again.cards.len(), again.formats.len(), again.others.len()), (3, 3, 10), "after a save: {again:?}");
 }

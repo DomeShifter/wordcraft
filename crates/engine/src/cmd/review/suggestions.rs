@@ -11,6 +11,8 @@
 //! rejecting a removal of someone else's pending text leaves that text as their pending addition.
 //! A table row its author added or deleted is settled with that text ([`super::rows`]).
 
+use super::cards::CardId;
+use super::open_changes::open_changes;
 use super::rows::Settling;
 use super::{CmdError, CmdResult, Selection, Session, StoryRef, Value, json, p, pos_json, sel_result};
 use wordcraft_doc::Pos;
@@ -80,10 +82,8 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
             let a = mk(from);
             let b = if is_mark { after_mark.clone() } else { mk(to) };
             if ins.is_none() && del.is_none() {
-                // A comment anchor inside a suggestion doesn't end it; other text does. Anchors
-                // share a run with the plain text beside them, so every character must be one.
-                let is_anchor = |k: usize| matches!(para.object_at(k), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }));
-                let anchor = !is_mark && para.text.get(from..to).is_some_and(|t| t.char_indices().all(|(i, _)| is_anchor(from + i)));
+                // A comment anchor inside a suggestion doesn't end it; other text does.
+                let anchor = !is_mark && only_anchors(para, from, to);
                 open = if anchor && open.as_ref() == Some(&a) { Some(b) } else { None };
                 continue;
             }
@@ -144,6 +144,13 @@ pub fn suggestions(s: &Session, story: StoryRef) -> Vec<Suggestion> {
     out
 }
 
+/// Whether `from..to` holds nothing but comment anchors. They share a run with the plain text
+/// beside them, so every character must be one.
+pub(super) fn only_anchors(para: &wordcraft_doc::Paragraph, from: usize, to: usize) -> bool {
+    let is_anchor = |k: usize| matches!(para.object_at(k), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }));
+    para.text.get(from..to).is_some_and(|t| t.char_indices().all(|(i, _)| is_anchor(from.saturating_add(i))))
+}
+
 /// Whether both paragraphs are in the same table of the text, in whichever cells.
 pub(super) fn same_table(a: &wordcraft_doc::Path, b: &wordcraft_doc::Path) -> bool {
     a.0.len() > 1 && b.0.len() > 1 && a.0.first() == b.0.first()
@@ -186,6 +193,11 @@ fn push_text(out: &mut String, text: &str) {
 /// The suggestion whose own piece holds the letter at `pos`: the one after it, or with `before`
 /// the one before it. At a border between two suggestions the clicked letter decides.
 pub fn suggestion_at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usize> {
+    list.iter().position(|g| holds(g, pos, before))
+}
+
+/// Whether the letter at `pos` (the one before it with `before`) is a piece of `g`.
+pub(super) fn holds(g: &Suggestion, pos: &Pos, before: bool) -> bool {
     let hit = |pc: &Piece| {
         if pc.path != pos.path {
             return false;
@@ -196,7 +208,7 @@ pub fn suggestion_at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usi
         let c = if before { pos.off.checked_sub(1) } else { Some(pos.off) };
         c.is_some_and(|c| pc.from <= c && c < pc.to)
     };
-    list.iter().position(|g| g.start.story == pos.story && g.pieces.iter().any(hit))
+    g.start.story == pos.story && g.pieces.iter().any(hit)
 }
 
 /// Accept or reject one whole suggestion. Its pieces are settled from the end back (a paragraph's
@@ -256,12 +268,18 @@ fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, ac
     Ok(())
 }
 
-/// `review.accept` / `review.reject`. With `pos` (and `side`, the clicked letter is `after` it by
-/// default or `before` it): the whole suggestion there, an error when there is none. With
+/// `review.accept` / `review.reject`. With `card`: the change on that card and nothing else, an
+/// error when it is no longer open as the card says it (0088). With `pos` (and `side`, the clicked
+/// letter is `after` it by default or `before` it): the whole suggestion there, an error when there
+/// is none. With
 /// `group`: the one change that "Go to" shows, at the caret or first in the selection, and nothing
 /// else in the same place ([`super::one_change`]); without any, the next change is selected.
-/// Without either: everything at the selection.
+/// Without any of them: everything at the selection.
 pub(super) fn resolve_then(s: &mut Session, v: &Value, accept: bool) -> CmdResult {
+    let card = match v.get("card") {
+        Some(x) => Some(serde_json::from_value::<CardId>(x.clone()).map_err(|e| CmdError::Params(format!("`card`: {e}")))?),
+        None => None,
+    };
     let clicked = match v.get("pos") {
         Some(x) => {
             let pos = crate::cmd::parse_pos(x).ok_or_else(|| CmdError::Params("`pos`: a position".into()))?;
@@ -274,7 +292,11 @@ pub(super) fn resolve_then(s: &mut Session, v: &Value, accept: bool) -> CmdResul
         }
         None => None,
     };
-    if let Some((pos, before)) = clicked {
+    if let Some(id) = card {
+        let found = open_changes(s).card(&id).map(super::one_change::Found::card);
+        let found = found.ok_or_else(|| CmdError::Params("that change is no longer open".into()))?;
+        super::one_change::settle(s, found, accept)?;
+    } else if let Some((pos, before)) = clicked {
         let list = suggestions(s, pos.story);
         let g = suggestion_at(&list, &pos, before).and_then(|i| list.get(i));
         let g = g.ok_or_else(|| CmdError::Params("no suggestion at `pos`".into()))?;
