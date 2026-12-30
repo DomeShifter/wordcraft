@@ -703,19 +703,51 @@ fn formatting_changes_are_accepted_and_rejected() {
     assert!(s.run("review.changes", &json!({})).unwrap().as_array().unwrap().is_empty());
 }
 
-/// Clearing formatting in the Style Inspector keeps pending formatting revisions.
+/// Clearing formatting directly (Track Changes off) in the Style Inspector keeps the suggestions it
+/// doesn't clear, here a style. A suggested setting that it clears is as the direct change made it:
+/// nothing is left of that suggestion, and rejecting everything doesn't bring it back.
 #[test]
 fn inspector_clear_keeps_formatting_changes() {
-    let mut s = formatted_while_tracking();
-    s.run("review.trackChanges", &json!({"value": false})).unwrap();
-    s.run("styles.inspectorClear", &json!({"level": "paragraphFormatting"})).unwrap();
-    assert!(body_para(&s).props.fmt_change.is_some(), "paragraph formatting change survives");
+    let clear = |s: &mut Session, level: &str| {
+        s.run("review.trackChanges", &json!({"value": false})).unwrap();
+        s.run("styles.inspectorClear", &json!({"level": level})).unwrap();
+    };
+    let words = json!({"anchor": {"block": 0, "off": 6}, "focus": {"block": 0, "off": 11}});
+    let caret = json!({"anchor": {"block": 0, "off": 2}, "focus": {"block": 0, "off": 2}});
 
     let mut s = formatted_while_tracking();
-    s.run("review.trackChanges", &json!({"value": false})).unwrap();
-    s.run("select.range", &json!({"anchor": {"block": 0, "off": 6}, "focus": {"block": 0, "off": 11}})).unwrap();
-    s.run("styles.inspectorClear", &json!({"level": "characterFormatting"})).unwrap();
-    assert!(body_para(&s).props_of_char(6).fmt_change.is_some(), "character formatting change survives");
+    s.run("select.range", &caret).unwrap();
+    s.run("styles.apply", &json!({"style": "Heading 1"})).unwrap();
+    s.run("para.alignRight", &json!({})).unwrap();
+    clear(&mut s, "paragraphFormatting");
+    let p = body_para(&s);
+    let old = p.props.fmt_change.as_deref().map(|c| (c.old.style.clone(), c.old.align));
+    assert_eq!(old, Some((None, None)), "the suggested style survives");
+    assert_eq!((p.props.style.is_some(), p.props.align), (true, None));
+    s.run("review.rejectAll", &json!({})).unwrap();
+    assert_eq!((body_para(&s).props.style.clone(), body_para(&s).props.align), (None, None));
+
+    let mut s = formatted_while_tracking();
+    s.run("select.range", &words).unwrap();
+    s.run("styles.apply", &json!({"style": "Emphasis"})).unwrap();
+    s.run("format.bold", &json!({"value": true})).unwrap();
+    clear(&mut s, "characterFormatting");
+    let p = body_para(&s);
+    let c = p.props_of_char(6);
+    let old = c.fmt_change.as_deref().map(|c| (c.old.style.clone(), c.old.bold));
+    assert_eq!(old, Some((None, None)), "the suggested character style survives");
+    assert_eq!((c.style.is_some(), c.bold), (true, None));
+
+    // Only settings that are cleared: nothing stays open.
+    let mut s = formatted_while_tracking();
+    clear(&mut s, "paragraphFormatting");
+    s.run("select.range", &words).unwrap();
+    clear(&mut s, "characterFormatting");
+    let p = body_para(&s);
+    assert!(p.props.fmt_change.is_none() && p.props_of_char(6).fmt_change.is_none());
+    s.run("review.rejectAll", &json!({})).unwrap();
+    let p = body_para(&s);
+    assert_eq!((p.props.align, p.props_of_char(6).bold, p.props_of_char(6).size), (None, None, None));
 }
 
 /// Comment anchors left in any story (the body, headers, footers, notes and text boxes), with
