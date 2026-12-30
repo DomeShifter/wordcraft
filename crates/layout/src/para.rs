@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use wordcraft_doc::math::MathJc;
 use wordcraft_doc::numbering::{Level, LevelSuffix};
@@ -55,9 +56,35 @@ pub(crate) use paragraph::props_on_page;
 pub(crate) use paragraph::word_widths;
 pub use proof::{MAX_CHECKED, ProofRun, asks_outside, ignore_grammar_at, is_list_item, outside_grammar_checks, paragraph_issues, proof_runs, proof_text};
 
+/// A number no other layout has or had. Unlike its address, which a later one may get. A copy gets
+/// a number of its own, as it is made to be changed.
+#[derive(PartialEq, Eq, Hash)]
+pub struct LayoutNumber(u64);
+
+impl LayoutNumber {
+    fn new() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        LayoutNumber(LAST.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Clone for LayoutNumber {
+    fn clone(&self) -> Self {
+        Self::new()
+    }
+}
+
+/// Without the number: equal layouts print the same.
+impl std::fmt::Debug for LayoutNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 /// A laid-out paragraph.
 #[derive(Clone, Debug)]
 pub struct ParaLayout {
+    pub number: LayoutNumber,
     pub rp: ResolvedPara,
     /// Fonts the shown text (and list label) asks for that aren't installed, each with a face
     /// it was drawn in instead: a substitute or a fallback face covering its characters.

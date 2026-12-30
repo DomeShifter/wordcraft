@@ -10,8 +10,8 @@ use wordcraft_doc::control::ControlKind;
 use wordcraft_fonts::ShapeContext;
 
 use super::{
-    Arc, COLUMN_BREAK, CharProps, Document, FIELD_SHADING, InlineObject, LINE_BREAK, Level, NoteKind, OBJ, PAGE_BREAK, PTabAlign, PTabBase, ParaLayout,
-    Paragraph, ResolvedChar, ResolvedPara, TabLeader, field_code_text, field_text_on, reference_link,
+    Arc, COLUMN_BREAK, CharProps, Document, FIELD_SHADING, InlineObject, LINE_BREAK, LayoutNumber, Level, NoteKind, OBJ, PAGE_BREAK, PTabAlign,
+    PTabBase, ParaLayout, Paragraph, ResolvedChar, ResolvedPara, TabLeader, field_code_text, field_text_on, reference_link,
 };
 
 /// A run's formatting resolved in the paragraph's style and table.
@@ -794,6 +794,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         ..
     } = sh;
     let mut pl = ParaLayout {
+        number: LayoutNumber::new(),
         rp,
         substituted: b.substituted,
         styles: b.styles,

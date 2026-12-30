@@ -113,6 +113,7 @@ pub(super) fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
 /// Set Paragraph Formatting, the Paragraph dialog's OK as one undo step (#1346): `props` on
 /// every selected paragraph, then `onPage`'s alignment and indents as seen on the page, each
 /// paragraph's own direction (once `props` is applied) saying which edge is its start.
+/// `startAtLeast` moves only the paragraphs that start before it, as far as it says.
 pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
     refuse_other(s, v)?;
     let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
@@ -127,12 +128,13 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
         Some(x) => return Err(CmdError::Params(format!("unknown alignment `{x}`"))),
     };
     let indent = |k: &str| p::f32(&page, k).map(|x| x.clamp(-1584.0, 1584.0));
-    let (left, right) = (indent("left"), indent("right"));
+    let (left, right, least) = (indent("left"), indent("right"), indent("startAtLeast"));
     let story = s.sel.focus.story;
     for path in crate::cmd::selected_paths(s) {
         let Some(para) = s.doc.para(story, &path) else { continue };
         let was = s.doc.styles.resolve_para(&para.props.clone().overlaid(&props));
         let rtl = was.bidi;
+        let short = least.filter(|x| wordcraft_layout::para_on_page(&s.doc, story, &path).is_some_and(|p| p.indent_left < *x));
         let anchor_lock = props
             .frame
             .as_ref()
@@ -147,6 +149,7 @@ pub(super) fn set_props(s: &mut Session, v: &Value) -> CmdResult {
             para.props.align = Some(a.visual(rtl));
         }
         let (start, end) = if rtl { (right, left) } else { (left, right) };
+        let start = start.or(short);
         if let Some(x) = start {
             para.props.indent_left = Some(x);
         }

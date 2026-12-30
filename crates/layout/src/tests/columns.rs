@@ -668,6 +668,9 @@ fn a_long_paragraph_is_shaped_once_for_all_its_columns() {
     assert!(l.pages.len() > 4 && c.len() > 8, "{} pages, {} layouts", l.pages.len(), c.len());
     let texts: std::collections::HashSet<_> = c.paras.values().map(|pl| std::sync::Arc::as_ptr(&pl.clusters)).collect();
     assert_eq!(texts.len(), 1, "of {} layouts", c.len());
+    // Each layout has a number of its own, the ones made from another too.
+    let numbers: std::collections::HashSet<_> = c.paras.values().map(|pl| &pl.number).collect();
+    assert_eq!(numbers.len(), c.len());
 }
 
 /// Old layouts are dropped by their size, not only by their number; those of the text shown stay.

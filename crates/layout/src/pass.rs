@@ -663,25 +663,33 @@ impl<'a> Snap<'a> {
     }
 }
 
-/// Blocks `first..end` laid out again from `snap`: all of them, or, given a `balance` (a page and
-/// the height of its columns), until one spills onto another page: too short, so there is no need
-/// to lay out the rest.
-fn lay_again<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, snap: &Snap<'a>, (first, end): (usize, usize), balance: Option<(usize, f32)>, body_top: f32) {
+/// Blocks `first..end` laid out again from `snap` with the columns on a page ending at a height:
+/// `all` of them, or until one spills onto another page: too short, so there is no need to lay out
+/// the rest.
+fn lay_again<'a>(
+    ctx: &mut Ctx,
+    pb: &mut PageBuilder<'a>,
+    snap: &Snap<'a>,
+    (first, end): (usize, usize),
+    (page, h): (usize, f32),
+    all: bool,
+    body_top: f32,
+) {
     snap.restore(pb, ctx);
-    pb.balance = balance;
-    if balance.is_some() {
-        pb.cap_columns();
-    }
+    pb.balance = Some((page, h));
+    pb.cap_columns();
     for block in first..end {
         match ctx.doc.body.get(block).map(|b| &**b) {
             Some(Block::Para(p)) => place_para(ctx, pb, p, block, body_top),
             Some(Block::Table(t)) => place_table(ctx, pb, t, block, body_top),
             None => break,
         }
-        if balance.is_some_and(|(page, _)| pb.pages.len() > page + 1) {
+        if !all && pb.pages.len() > page + 1 {
             break;
         }
     }
+    pb.balance = None;
+    pb.cap_columns();
 }
 
 /// One balancing pass: blocks laid out again from `snap` with the columns on `page` ending `h`
@@ -694,9 +702,7 @@ fn balance_pass<'a>(
     (page, top, h): (usize, f32, f32),
     body_top: f32,
 ) -> bool {
-    lay_again(ctx, pb, snap, blocks, Some((page, h)), body_top);
-    pb.balance = None;
-    pb.cap_columns();
+    lay_again(ctx, pb, snap, blocks, (page, h), false, body_top);
     pb.pages.len() == page + 1 && pb.content_bottom <= top + h + 0.5
 }
 
@@ -780,10 +786,11 @@ fn balance_columns<'a>(ctx: &mut Ctx, pb: &mut PageBuilder<'a>, blocks: (usize, 
             ok = pass(ctx, pb, full);
         }
         // Notes can take the room a pass counted on. A pass that didn't fit stopped early, so
-        // lay everything out as it was at first: uneven columns, but no paragraph left out.
+        // go on to the last block: what has no room here goes to the next page. Not without a
+        // height: a row beside a note would then be placed whole, past the end of the paper.
         if !ok {
             thrown = discard(ctx);
-            lay_again(ctx, pb, snap, blocks, None, body_top);
+            lay_again(ctx, pb, snap, blocks, (page, full), true, body_top);
         }
     }
     thrown
