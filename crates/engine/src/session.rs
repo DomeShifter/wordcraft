@@ -73,6 +73,9 @@ pub struct Session {
     pub(crate) dropped_comments: Vec<crate::cmd::review::Dropped>,
     /// A tracked cut the next paste can turn into a move (see `cmd::moves`).
     pub pending_move: Option<crate::cmd::moves::PendingMove>,
+    /// The change "Go to" selected, and that selection: while it is still selected, Accept and
+    /// Reject mean this change (see `cmd::review::go_to_next_other`).
+    pub(crate) shown_change: Option<Box<(crate::Selection, crate::cmd::review::OtherChange)>>,
     /// Plain text mirror of the clipboard (for the system clipboard).
     pub clipboard_text: String,
     /// HTML for the system clipboard beside [`Self::clipboard_text`]: the copy's formatting for

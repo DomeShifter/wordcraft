@@ -273,6 +273,21 @@ pub fn remove_empty_para(s: &mut Session, story: StoryRef, path: &wordcraft_doc:
     Ok(true)
 }
 
+/// Settle a suggested paragraph mark that goes: a paragraph left empty goes whole, so that the next
+/// one keeps its own style and numbering, as in Word; else the next one joins it. An empty one
+/// whose mark carries a section break goes whole too: its section joins the following one, as when
+/// the break is deleted (#5667). Returns `false` when the mark is the last of its container and stays.
+pub(crate) fn remove_para_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path) -> Result<bool, CmdError> {
+    let sectioned = story == StoryRef::Body
+        && path.0.len() == 1
+        && s.doc.para(story, path).is_some_and(|p| p.is_empty() && p.section.is_some())
+        && has_next_para(s, story, path);
+    if sectioned {
+        s.doc.remove_section_break(path.last());
+    }
+    Ok(remove_empty_para(s, story, path)? || join_next_para(s, story, path)?)
+}
+
 /// Whether a tracked deletion of `a..b` would change anything: any non-deleted run intersects
 /// the range, or a removable/markable paragraph mark lies inside it.
 pub(crate) fn track_delete_would_change(s: &Session, a: &Pos, b: &Pos) -> bool {

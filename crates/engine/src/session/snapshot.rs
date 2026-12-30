@@ -83,6 +83,8 @@ impl Session {
             dropped_comments: _,
             // Like the clipboard: what the next paste can make a move of.
             pending_move: _,
+            // Belongs to the selection.
+            shown_change: _,
             clipboard_text: _,
             clipboard_html: _,
             clipboard_rtf: _,

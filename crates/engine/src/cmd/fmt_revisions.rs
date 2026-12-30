@@ -5,8 +5,9 @@
 //! [`record`] compares the paragraphs it changed with the document before it. Where a paragraph
 //! kept its text but its runs, mark or properties were formatted differently, the change is kept
 //! as a formatting revision holding the formatting before it (`w:rPrChange` / `w:pPrChange`).
-//! Like Word, an author's later changes to the same text keep the formatting before their first
-//! one, and formatting changed back to what it was stops being a change.
+//! Later changes to the same text keep the formatting before the first one, also when somebody else
+//! makes them (then under the last person's name): nobody accepted the first one yet, and a file
+//! has room for one change. Formatting changed back to what it was stops being a change.
 
 use std::sync::Arc;
 
@@ -43,7 +44,9 @@ struct Replacement<T>(Slot<T>);
 struct Recorder<'a> {
     author: String,
     date: String,
-    before: &'a [Revision],
+    /// The revisions before the command; `None` when two documents are compared, whose own open
+    /// changes don't matter.
+    before: Option<&'a [Revision]>,
     revisions: &'a mut Vec<Revision>,
     rid: Option<u32>,
 }
@@ -67,7 +70,7 @@ impl Recorder<'_> {
     }
 
     fn own(&self, rev: u32) -> bool {
-        self.before.get(rev as usize).is_some_and(|r| r.author == self.author)
+        self.before.and_then(|b| b.get(rev as usize)).is_some_and(|r| r.author == self.author)
     }
 
     /// The tracked change `after` should carry, given the props `before` the command (`f` strips
@@ -82,11 +85,12 @@ impl Recorder<'_> {
             }
             had.clone()
         } else {
-            // The author's own earlier change keeps the formatting before it; another author's
-            // is superseded by this one.
-            let own = had.as_ref().filter(|c| self.own(c.rev));
-            let old = own.map(|c| c.old.clone()).unwrap_or(fb);
-            if old == fa {
+            // An earlier change keeps the formatting before it, whoever made it: forgetting that
+            // would accept it. Refusing this change then refuses both.
+            let earlier = had.as_ref().filter(|_| self.before.is_some());
+            let own = earlier.filter(|c| self.own(c.rev));
+            let old = earlier.map(|c| c.old.clone()).unwrap_or(fb);
+            if f(&old) == fa {
                 None
             } else {
                 let rev = own.map(|c| c.rev).unwrap_or_else(|| self.rid());
@@ -206,7 +210,7 @@ pub(crate) fn record(s: &mut Session, id: &str, before: &Document) {
     }
     let author = s.author.clone();
     let doc = &mut s.doc;
-    let mut r = Recorder { author, date: super::now_iso(), before: &before.revisions, revisions: &mut doc.revisions, rid: None };
+    let mut r = Recorder { author, date: super::now_iso(), before: Some(&before.revisions), revisions: &mut doc.revisions, rid: None };
     r.blocks(&before.body, &mut doc.body, 0);
     for (k, pb) in &before.parts {
         if let Some(pa) = doc.parts.get_mut(k) {
@@ -234,7 +238,13 @@ impl ParaPropTracker {
         if !s.doc.settings.track_changes || !s.prefs.markup.track_formatting {
             return after.fmt_change.clone();
         }
-        let mut r = Recorder { author: s.author.clone(), date: super::now_iso(), before: &self.before, revisions: &mut s.doc.revisions, rid: None };
+        let mut r = Recorder {
+            author: s.author.clone(),
+            date: super::now_iso(),
+            before: Some(&self.before),
+            revisions: &mut s.doc.revisions,
+            rid: None,
+        };
         r.change(before, after, ParaProps::formatting, |p| &p.fmt_change)
             .map(|Replacement(change)| change)
             .unwrap_or_else(|| after.fmt_change.clone())
@@ -243,15 +253,14 @@ impl ParaPropTracker {
 
 /// Record the paragraph formatting a command changed on the paragraph at `path` whose text it also
 /// changed, which [`record`] doesn't compare: `before` is the paragraph's properties before the
-/// command. As in [`record`], the author's own earlier change keeps the formatting before it and
-/// another author's is superseded.
+/// command. As in [`record`], an earlier change keeps the formatting before it.
 pub(crate) fn record_para_props(s: &mut Session, story: StoryRef, path: &Path, before: &ParaProps) -> Result<(), crate::CmdError> {
     if !s.doc.settings.track_changes || !s.prefs.markup.track_formatting {
         return Ok(());
     }
     let Some(after) = s.doc.para(story, path).map(|p| p.props.clone()) else { return Ok(()) };
     let revisions = s.doc.revisions.clone();
-    let mut r = Recorder { author: s.author.clone(), date: super::now_iso(), before: &revisions, revisions: &mut s.doc.revisions, rid: None };
+    let mut r = Recorder { author: s.author.clone(), date: super::now_iso(), before: Some(&revisions), revisions: &mut s.doc.revisions, rid: None };
     if let Some(Replacement(want)) = r.change(before, &after, ParaProps::formatting, |p| &p.fmt_change) {
         let p = s.doc.para_mut(story, path)?;
         p.props.fmt_change = want;
@@ -263,7 +272,7 @@ pub(crate) fn record_para_props(s: &mut Session, story: StoryRef, path: &Path, b
 /// Compare Documents: record how paragraph `new` (the revised version, same text) is formatted
 /// differently from `old` as tracked formatting changes by `author`.
 pub(crate) fn compare_formatting(old: &Paragraph, new: &mut Paragraph, revisions: &mut Vec<Revision>, author: &str, date: &str) {
-    let mut r = Recorder { author: author.to_string(), date: date.to_string(), before: &[], revisions, rid: None };
+    let mut r = Recorder { author: author.to_string(), date: date.to_string(), before: None, revisions, rid: None };
     r.para(old, new);
 }
 

@@ -201,7 +201,7 @@ pub fn suggestion_at(list: &[Suggestion], pos: &Pos, before: bool) -> Option<usi
 
 /// Accept or reject one whole suggestion. Its pieces are settled from the end back (a paragraph's
 /// text before its mark), so the earlier pieces' places stay right.
-fn resolve(s: &mut Session, g: &Suggestion, accept: bool) -> Result<(), CmdError> {
+pub(super) fn resolve(s: &mut Session, g: &Suggestion, accept: bool) -> Result<(), CmdError> {
     let story = g.start.story;
     let mut rows = Settling::some(accept);
     for pc in &g.pieces {
@@ -242,19 +242,8 @@ fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, ac
     let para = s.doc.para_mut(story, path)?;
     let (ins, del) = (para.mark.ins, para.mark.del);
     let removes = if del.is_some() { accept } else { ins.is_some() && !accept };
-    if removes {
-        // As Accept / Reject at the caret: an emptied paragraph goes whole; an empty one with a
-        // section break hands its section to the next.
-        let sectioned = story == StoryRef::Body
-            && path.0.len() == 1
-            && s.doc.para(story, path).is_some_and(|p| p.is_empty() && p.section.is_some())
-            && crate::cmd::has_next_para(s, story, path);
-        if sectioned {
-            s.doc.remove_section_break(path.last());
-        }
-        if crate::cmd::remove_empty_para(s, story, path)? || crate::cmd::join_next_para(s, story, path)? {
-            return Ok(());
-        }
+    if removes && crate::cmd::remove_para_mark(s, story, path)? {
+        return Ok(());
     }
     let para = s.doc.para_mut(story, path)?;
     if del.is_some() && !accept {
@@ -269,8 +258,9 @@ fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, ac
 
 /// `review.accept` / `review.reject`. With `pos` (and `side`, the clicked letter is `after` it by
 /// default or `before` it): the whole suggestion there, an error when there is none. With
-/// `group`: the whole suggestion at the caret or holding the selection, else as without it.
-/// Without either: the change at the selection, as before.
+/// `group`: the one change that "Go to" shows, at the caret or first in the selection, and nothing
+/// else in the same place ([`super::one_change`]); without any, the next change is selected.
+/// Without either: everything at the selection.
 pub(super) fn resolve_then(s: &mut Session, v: &Value, accept: bool) -> CmdResult {
     let clicked = match v.get("pos") {
         Some(x) => {
@@ -284,27 +274,19 @@ pub(super) fn resolve_then(s: &mut Session, v: &Value, accept: bool) -> CmdResul
         }
         None => None,
     };
-    if clicked.is_none() && p::bool(v, "group") != Some(true) {
+    if let Some((pos, before)) = clicked {
+        let list = suggestions(s, pos.story);
+        let g = suggestion_at(&list, &pos, before).and_then(|i| list.get(i));
+        let g = g.ok_or_else(|| CmdError::Params("no suggestion at `pos`".into()))?;
+        resolve(s, g, accept)?;
+        s.sel = Selection::caret(g.start.clone());
+        s.clamp_selection();
+    } else if p::bool(v, "group") == Some(true) {
+        let Some(found) = super::one_change::at_selection(s) else { return super::changes::nav_change(s, 1) };
+        super::one_change::settle(s, found, accept)?;
+    } else {
         return super::changes::resolve_sel_then(s, v, accept);
     }
-    let found = match clicked {
-        Some((pos, before)) => {
-            let list = suggestions(s, pos.story);
-            let i = suggestion_at(&list, &pos, before).ok_or_else(|| CmdError::Params("no suggestion at `pos`".into()))?;
-            list.into_iter().nth(i)
-        }
-        None => {
-            let (a, b) = s.sel.ordered();
-            let list = suggestions(s, a.story);
-            let i = if a == b { suggestion_at(&list, &a, true).or_else(|| suggestion_at(&list, &a, false)) } else { suggestion_at(&list, &a, false) };
-            // A selection counts only when it lies inside the suggestion.
-            i.filter(|&i| a == b || (list[i].start <= a && b <= list[i].end)).and_then(|i| list.into_iter().nth(i))
-        }
-    };
-    let Some(g) = found else { return super::changes::resolve_sel_then(s, v, accept) };
-    resolve(s, &g, accept)?;
-    s.sel = Selection::caret(g.start.clone());
-    s.clamp_selection();
     if p::bool(v, "next") == Some(true) { select_next(s) } else { sel_result(s) }
 }
 

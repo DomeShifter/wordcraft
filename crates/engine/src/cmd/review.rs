@@ -12,6 +12,7 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 mod changes;
 mod comments;
 mod findings;
+mod one_change;
 mod open_changes;
 mod proofing;
 mod refuse;
@@ -41,7 +42,7 @@ pub use suggestions::{Piece, Suggestion, suggestion_at, suggestions as suggestio
 use suggestions::{list_suggestions, resolve_then};
 
 /// What `review.accept` / `review.reject` take.
-const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (the whole suggestion at the caret)}"#;
+const RESOLVE_PARAMS: &str = r#"{"next"?: bool (then select the next change), "pos"?: Pos (the whole suggestion with the clicked letter), "side"?: "after"|"before" (the letter after `pos`, the default, or before it), "group"?: bool (only the one change shown or at the selection, that person's and of that kind)}"#;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

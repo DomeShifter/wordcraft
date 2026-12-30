@@ -47,6 +47,7 @@ pub struct DocState {
     pub(super) file_name: Option<String>,
     pub(super) dirty: bool,
     pub(super) pending_move: Option<crate::cmd::moves::PendingMove>,
+    pub(super) shown_change: Option<Box<(crate::Selection, crate::cmd::review::OtherChange)>>,
     pub(super) find: FindState,
     pub(super) goal_x: Option<f32>,
     pub(super) page_hint: usize,
@@ -102,6 +103,7 @@ impl DocState {
             file_name: None,
             dirty: false,
             pending_move: None,
+            shown_change: None,
             find: FindState::default(),
             goal_x: None,
             page_hint: 0,
@@ -203,6 +205,7 @@ impl Session {
             file_name: _,
             dirty: _,
             pending_move: _,
+            shown_change: _,
             find: _,
             goal_x: _,
             page_hint: _,
@@ -302,6 +305,7 @@ impl Session {
             file_name,
             dirty,
             pending_move,
+            shown_change,
             find,
             goal_x,
             page_hint,
@@ -350,6 +354,7 @@ impl Session {
         swap(&mut self.file_name, file_name);
         swap(&mut self.dirty, dirty);
         swap(&mut self.pending_move, pending_move);
+        swap(&mut self.shown_change, shown_change);
         swap(&mut self.find, find);
         swap(&mut self.goal_x, goal_x);
         swap(&mut self.page_hint, page_hint);

@@ -119,6 +119,20 @@ impl Settling {
     }
 }
 
+/// Accept or reject the mark of revision `rev` on the row at `path`, and nothing in it: a row that
+/// should go stays as an ordinary row while something is left in it.
+pub(super) fn settle_mark(s: &mut Session, story: StoryRef, path: &Path, rev: u32, accept: bool) -> Result<(), CmdError> {
+    let Some(row) = row_at(&s.doc, story, path) else { return Ok(()) };
+    let ours = |r: Option<u32>| r.filter(|r| *r == rev);
+    let mut touched = Touched::default();
+    touched.add(&s.doc, ours(row.props.ins), ours(row.props.del));
+    let settling = Settling::Some { accept, rows: BTreeMap::from([(path.clone(), touched)]) };
+    if settling.goes(&mut s.doc, story, path)? {
+        remove_row(s, story, path)?;
+    }
+    Ok(())
+}
+
 /// Take out the row at `path`, or the whole table when it has no other. A comment on nothing but
 /// what was in it goes too; one that began or ended there does so at the nearest text before the
 /// row (or at the start of the text). Returns the path of what went.

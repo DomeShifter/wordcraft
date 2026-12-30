@@ -42,6 +42,51 @@ pub struct OtherChange {
     /// Where it is; `None` where nobody can go: a header no page shows, a comment's text, the line
     /// above the notes.
     pub at: Option<(Pos, Pos)>,
+    /// What Accept and Reject settle of it.
+    pub(super) what: What,
+}
+
+/// What a change without a card is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum What {
+    /// Formatting, list numbers and table rows; empty where nobody can go.
+    Marks(Vec<Spot>),
+    /// Suggested words outside the body.
+    Words(Box<Suggestion>),
+    /// A move, by its name.
+    Move(String),
+}
+
+/// One mark of revision `rev` in the document.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Spot {
+    pub story: StoryRef,
+    /// The paragraph, or for the parts of a table the cell, the row or the table itself.
+    pub path: Path,
+    pub part: Part,
+    pub rev: u32,
+}
+
+/// What of a paragraph or table is marked, the innermost first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Part {
+    /// The formatting of the letters between two places.
+    Letters(usize, usize),
+    /// The formatting of the paragraph mark.
+    Mark,
+    /// The formatting of the paragraph.
+    Paragraph,
+    /// Its list number.
+    Numbering,
+    /// The section that ends with the paragraph.
+    Section,
+    /// The document's last section, which no paragraph holds; its path is the last paragraph's.
+    LastSection,
+    Cell,
+    RowFormat,
+    /// The row itself, added or deleted.
+    Row,
+    Table,
 }
 
 impl OpenChanges {
@@ -60,21 +105,24 @@ impl OpenChanges {
     }
 
     /// The first change without a card after `sel` in reading order, else the first of all.
-    pub fn next_other(&self, sel: &Selection) -> Option<(Pos, Pos)> {
+    pub fn next_other(&self, sel: &Selection) -> Option<&OtherChange> {
         let key = |(a, b): &(Pos, Pos)| self.order.get(&a.story).map(|i| (*i, a.path.clone(), a.off, b.path.clone(), b.off));
         let here = key(&sel.ordered());
-        let mut places: Vec<_> = self.others.iter().filter_map(|o| o.at.as_ref()).filter_map(|at| key(at).map(|k| (k, at))).collect();
-        places.sort();
+        let mut places: Vec<_> = self.others.iter().filter_map(|o| o.at.as_ref().and_then(key).map(|k| (k, o))).collect();
+        places.sort_by(|(x, _), (y, _)| x.cmp(y));
         let next = here.and_then(|h| places.iter().find(|(k, _)| *k > h));
-        next.or(places.first()).map(|(_, at)| (*at).clone())
+        next.or(places.first()).map(|(_, o)| *o)
     }
 }
 
-/// Select the next change without a card; false when there is none to go to.
+/// Select the next change without a card; false when there is none to go to. Accept and Reject
+/// settle that change for as long as it stays selected, whatever else is in the same place.
 pub fn go_to_next_other(s: &mut Session, open: &OpenChanges) -> bool {
-    let Some((anchor, focus)) = open.next_other(&s.sel) else { return false };
+    let Some(change) = open.next_other(&s.sel).cloned() else { return false };
+    let Some((anchor, focus)) = change.at.clone() else { return false };
     s.sel = Selection { anchor, focus };
     s.clamp_selection();
+    s.shown_change = Some(Box::new((s.sel.clone(), change)));
     true
 }
 
@@ -110,7 +158,7 @@ pub fn open_changes(s: &Session) -> OpenChanges {
             cards.extend(groups);
         } else {
             let shown = order.contains_key(&story);
-            walk.others.extend(groups.map(|g| OtherChange { at: shown.then_some((g.start, g.end)) }));
+            walk.others.extend(groups.map(|g| OtherChange { at: shown.then(|| (g.start.clone(), g.end.clone())), what: What::Words(Box::new(g)) }));
         }
     }
     for sep in [&doc.footnote_separators, &doc.endnote_separators] {
@@ -141,6 +189,9 @@ enum Sort {
     Row,
 }
 
+/// A formatting change of a table, row or cell: which of them, its path and its revision.
+type Format = (Part, Vec<u32>, u32);
+
 /// Who added and who removed words.
 #[derive(Default)]
 struct By<'a> {
@@ -151,8 +202,9 @@ struct By<'a> {
 struct Walk<'a> {
     doc: &'a Document,
     others: Vec<OtherChange>,
-    /// The last paragraph of the latest change of each sort, person and moment here.
-    latest: BTreeMap<(Sort, &'a str, &'a str), usize>,
+    /// The latest change of each sort, person and moment here: its last paragraph, and its place
+    /// in `others`.
+    latest: BTreeMap<(Sort, &'a str, &'a str), (usize, usize)>,
     /// The change each move is, by its name.
     moves: BTreeMap<&'a str, usize>,
     place: Place,
@@ -185,16 +237,25 @@ impl<'a> Walk<'a> {
         self.pos(path, a).zip(self.pos(path, b))
     }
 
+    /// The mark `part` of revision `rev` at `path`.
+    fn spot(&self, path: &[u32], part: Part, rev: u32) -> Option<Spot> {
+        let Place::Story(story) = self.place else { return None };
+        Some(Spot { story, path: Path(path.to_vec()), part, rev })
+    }
+
     /// A change of revision `rev` in the paragraphs `first..=last`.
-    fn add(&mut self, sort: Sort, rev: u32, (first, last): (usize, usize), at: Option<(Pos, Pos)>) {
+    fn add(&mut self, sort: Sort, rev: u32, (first, last): (usize, usize), at: Option<(Pos, Pos)>, spot: Option<Spot>) {
         let date = self.doc.revisions.get(rev as usize).map_or("", |r| r.date.as_str());
         let key = (sort, self.author(rev), date);
-        if let Some(end) = self.latest.get_mut(&key).filter(|end| first <= end.saturating_add(1)) {
+        if let Some((end, i)) = self.latest.get_mut(&key).filter(|(end, _)| first <= end.saturating_add(1)) {
             *end = last.max(*end);
+            if let Some(What::Marks(spots)) = self.others.get_mut(*i).map(|o| &mut o.what) {
+                spots.extend(spot);
+            }
             return;
         }
-        self.latest.insert(key, last);
-        self.others.push(OtherChange { at });
+        self.latest.insert(key, (last, self.others.len()));
+        self.others.push(OtherChange { at, what: What::Marks(spot.into_iter().collect()) });
     }
 
     fn blocks(&mut self, blocks: &'a Blocks, path: &mut Vec<u32>, depth: usize) {
@@ -216,20 +277,21 @@ impl<'a> Walk<'a> {
         self.para = self.para.saturating_add(1);
         let len = p.len();
         if let Some(c) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref()) {
-            self.add(Sort::Format, c.rev, here, self.range(path, (len, len)));
+            self.add(Sort::Format, c.rev, here, self.range(path, (len, len)), self.spot(path, Part::Section, c.rev));
         }
         if self.place == Place::Separator && depth > 0 {
             return;
         }
-        let numbering = p.props.num_change.as_ref().map(|c| c.rev);
-        for rev in p.props.fmt_change.as_ref().map(|c| c.rev).into_iter().chain(numbering) {
-            self.add(Sort::Format, rev, here, self.range(path, (0, len)));
+        let formatting = p.props.fmt_change.as_ref().map(|c| (Part::Paragraph, c.rev));
+        let numbering = p.props.num_change.as_ref().map(|c| (Part::Numbering, c.rev));
+        for (part, rev) in formatting.into_iter().chain(numbering) {
+            self.add(Sort::Format, rev, here, self.range(path, (0, len)), self.spot(path, part, rev));
         }
-        let runs = p.run_ranges().filter(|(r, _)| r.start < r.end).map(|(r, c)| ((r.start, r.end), c));
-        for (at, c) in runs.chain(std::iter::once(((len, len), &p.mark))) {
+        let runs = p.run_ranges().filter(|(r, _)| r.start < r.end).map(|(r, c)| (Part::Letters(r.start, r.end), (r.start, r.end), c));
+        for (part, at, c) in runs.chain(std::iter::once((Part::Mark, (len, len), &p.mark))) {
             let at = self.range(path, at);
             if let Some(f) = &c.fmt_change {
-                self.add(Sort::Format, f.rev, here, at.clone());
+                self.add(Sort::Format, f.rev, here, at.clone(), self.spot(path, part, f.rev));
             }
             self.words((c.ins, c.del), here, at);
         }
@@ -250,14 +312,14 @@ impl<'a> Walk<'a> {
             match self.others.get_mut(i) {
                 // The other end may be where nobody can go.
                 Some(o) => o.at = o.at.take().or_else(|| at.clone()),
-                None => self.others.push(OtherChange { at: at.clone() }),
+                None => self.others.push(OtherChange { at: at.clone(), what: What::Move((*name).to_string()) }),
             }
         }
         if !names.is_empty() {
             return;
         }
         if self.place == Place::Separator {
-            self.add(Sort::Words, rev, here, None);
+            self.add(Sort::Words, rev, here, None, None);
         } else {
             self.words = true;
         }
@@ -265,29 +327,27 @@ impl<'a> Walk<'a> {
 
     fn table(&mut self, t: &'a Table, path: &mut Vec<u32>, depth: usize) {
         let first = self.para;
-        path.push(0);
-        // Each formatting change of the table, its rows and cells, and the block it starts at.
-        let mut formats: Vec<(u32, Vec<u32>)> = t.props.fmt_change.iter().map(|c| (c.rev, cell_start(path, 0))).collect();
-        path.pop();
+        // Each formatting change of the table, its rows and cells: whose it is and where.
+        let mut formats: Vec<Format> = t.props.fmt_change.iter().map(|c| (Part::Table, path.clone(), c.rev)).collect();
         for (r, row) in t.rows.iter().enumerate() {
             path.push(r as u32);
-            formats.extend(row.props.fmt_change.iter().map(|c| (c.rev, cell_start(path, 0))));
+            formats.extend(row.props.fmt_change.iter().map(|c| (Part::RowFormat, path.clone(), c.rev)));
             self.row(row, path, depth, &mut formats);
             path.pop();
         }
         // The whole table is one place: cells shaded together are one change.
         let all = (first, self.para.saturating_sub(1).max(first));
-        for (rev, start) in formats {
-            self.add(Sort::Format, rev, all, self.caret(&start));
+        for (part, path, rev) in formats {
+            self.add(Sort::Format, rev, all, self.caret(&path, part), self.spot(&path, part, rev));
         }
     }
 
-    fn row(&mut self, row: &'a Row, path: &mut Vec<u32>, depth: usize, formats: &mut Vec<(u32, Vec<u32>)>) {
+    fn row(&mut self, row: &'a Row, path: &mut Vec<u32>, depth: usize, formats: &mut Vec<Format>) {
         let first = self.para;
         self.by.push(By::default());
         for (c, cell) in row.cells.iter().enumerate() {
-            formats.extend(cell.props.fmt_change.iter().map(|x| (x.rev, cell_start(path, c))));
             path.push(c as u32);
+            formats.extend(cell.props.fmt_change.iter().map(|x| (Part::Cell, path.clone(), x.rev)));
             self.blocks(&cell.blocks, path, depth.saturating_add(1));
             path.pop();
         }
@@ -297,7 +357,7 @@ impl<'a> Walk<'a> {
         let ins = row.props.ins.filter(|r| !by.ins.contains(self.author(*r)));
         let del = row.props.del.filter(|r| !by.del.contains(self.author(*r)));
         for rev in [ins, del].into_iter().flatten() {
-            self.add(Sort::Row, rev, all, self.caret(&cell_start(path, 0)));
+            self.add(Sort::Row, rev, all, self.caret(path, Part::Row), self.spot(path, Part::Row, rev));
         }
         if let Some(outer) = self.by.last_mut() {
             outer.ins.extend(by.ins);
@@ -305,9 +365,15 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The nearest caret place to `path`, which may hold a table or nothing at all.
-    fn caret(&self, path: &[u32]) -> Option<(Pos, Pos)> {
-        let at = self.doc.clamp(&self.pos(path, 0)?);
+    /// The caret place nearest to the first block of the table, row or cell at `path`, which may
+    /// be a table itself or nothing at all.
+    fn caret(&self, path: &[u32], part: Part) -> Option<(Pos, Pos)> {
+        let first: &[u32] = match part {
+            Part::Cell => &[0],
+            Part::RowFormat | Part::Row => &[0, 0],
+            _ => &[0, 0, 0],
+        };
+        let at = self.doc.clamp(&self.pos(&[path, first].concat(), 0)?);
         Some((at.clone(), at))
     }
 
@@ -316,11 +382,7 @@ impl<'a> Walk<'a> {
         let Some(c) = &section.fmt_change else { return };
         let last = self.para.saturating_sub(1);
         let end = self.doc.end_of(StoryRef::Body);
-        self.add(Sort::Format, c.rev, (last, last), Some((end.clone(), end)));
+        let spot = self.spot(&end.path.0, Part::LastSection, c.rev);
+        self.add(Sort::Format, c.rev, (last, last), Some((end.clone(), end)), spot);
     }
-}
-
-/// The first block of cell `cell` of the row at `row`.
-fn cell_start(row: &[u32], cell: usize) -> Vec<u32> {
-    [row, &[cell as u32, 0]].concat()
 }
