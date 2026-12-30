@@ -12,6 +12,7 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 mod changes;
 mod comments;
 mod findings;
+mod open_changes;
 mod proofing;
 mod refuse;
 mod rows;
@@ -29,6 +30,7 @@ use comments::{
 };
 pub use comments::{comment_list, comment_range_at_caret};
 pub use findings::{Checked, Finding, Findings, Step, finding_at};
+pub use open_changes::{OpenChanges, OtherChange, go_to_next_other, open_changes};
 pub use proofing::ignored_count;
 use proofing::{
     add_to_dictionary, all_issues, apply_suggestion, ignore_grammar, ignore_once, ignored, issue_at, next_issue, suggestions, thesaurus, word_count,
@@ -132,6 +134,8 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+#[cfg(test)]
+mod open_changes_tests;
 #[cfg(test)]
 mod suggestions_tests;
 #[cfg(test)]
