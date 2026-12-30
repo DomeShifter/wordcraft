@@ -534,15 +534,15 @@ fn made_up(seed: u64) -> MadeUp {
     (widths, height, parts, after)
 }
 
-/// The same for made-up documents. A row that starts low on a page can run off it without any
-/// levelling, so only those are held to the paper where the levelling alone decides.
+/// The same for made-up documents, and nothing runs off the paper. Four are not held to that: a row
+/// beside its footnotes on a page with nothing else is placed there even without room.
 #[test]
 fn levelling_made_up_columns_loses_nothing() {
-    let on_paper = [95, 275, 281, 299, 306, 310, 313, 331, 378, 393, 401, 414, 432, 477, 479, 529, 562];
+    let off_paper = [23, 79, 203, 250];
     for seed in 0..600 {
         let (widths, height, parts, after) = made_up(seed);
         let (missing, below) = lost(&levelled(&widths, height, &parts, &after));
-        let ok = missing.is_empty() && (below.is_empty() || !on_paper.contains(&seed));
+        let ok = missing.is_empty() && (below.is_empty() || off_paper.contains(&seed));
         assert!(ok, "{seed}: {widths:?} {height} {parts:?} {after:?}: {missing:?} {below:?}");
     }
 }

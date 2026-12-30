@@ -56,6 +56,12 @@ fn start_at_least_moves_only_what_starts_before_it() {
         let now = props(&s);
         assert_eq!((now.indent_left, now.indent_right, now.indent_first), (start, old.indent_right, Some(-36.0)));
     }
+    // A first line that hangs as far already, or further, needs no more room than it had.
+    for first in [-36.0, -50.0] {
+        let mut s = with(ParaProps { indent_first: Some(first), ..Default::default() });
+        s.run("para.set", &json!({"props": {"indentFirst": -36}, "onPage": {"startAtLeast": 36}})).unwrap();
+        assert_eq!((props(&s).indent_left, props(&s).indent_first), (None, Some(-36.0)));
+    }
     // An indent in characters gives way too.
     let mut s = with(chars());
     s.run("para.set", &json!({"props": {}, "onPage": {"startAtLeast": 200}})).unwrap();
