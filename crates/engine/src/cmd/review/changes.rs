@@ -98,6 +98,9 @@ struct Change {
     b: Pos,
     kind: &'static str,
     rev: Option<u32>,
+    /// For words: the revision that removed them or moved them away; `rev` is the one that added
+    /// them, if any did.
+    del: Option<u32>,
     props: Vec<Value>,
     /// For a formatting change: of what.
     part: Option<Part>,
@@ -105,7 +108,7 @@ struct Change {
 
 impl Change {
     fn format((a, b): (Pos, Pos), part: Part, rev: u32, props: Vec<Value>) -> Change {
-        Change { a, b, kind: "format", rev: Some(rev), props, part: Some(part) }
+        Change { a, b, kind: "format", rev: Some(rev), del: None, props, part: Some(part) }
     }
 }
 
@@ -123,7 +126,7 @@ fn mark_change(s: &Session, story: StoryRef, path: &wordcraft_doc::Path) -> Opti
     } else {
         a.clone()
     };
-    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), part: None })
+    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), del: p.mark.del, props: Vec::new(), part: None })
 }
 
 /// The kind of an insertion / deletion change: `insert`, `delete`, or for one end of a move
@@ -364,7 +367,8 @@ fn changes(s: &Session) -> Vec<Change> {
         for (r, c) in p.run_ranges() {
             let kind = run_kind(&s.doc, c.ins, c.del);
             if !kind.is_empty() {
-                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new(), part: None });
+                let rev = c.ins.or(c.del);
+                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev, del: c.del, props: Vec::new(), part: None });
             }
             let Some(ch) = &c.fmt_change else { continue };
             let props = fmt_revisions::char_diff(c);
@@ -526,7 +530,8 @@ fn select(s: &mut Session, c: &Change) {
 /// The change without a card that `c` is, or is a part of.
 fn shown_as(s: &Session, c: &Change) -> Option<OtherChange> {
     let rev = c.rev?;
-    let name = s.doc.move_name(c.rev);
+    // New words can have been moved away: then the move is what is open there.
+    let name = s.doc.move_name(c.rev).or_else(|| s.doc.move_name(c.del));
     if c.part.is_none() && name.is_none() {
         return None;
     }

@@ -261,26 +261,39 @@ fn with_direct<T: Serialize + DeserializeOwned>(old: &T, before: &T, after: &T) 
 /// switch of a table style.
 const PARTS: [&str; 3] = ["borders", "pageBorders", "look"];
 
+/// Settings of which one can win over the other: automatic spacing over the number, an indent in
+/// characters over the one in points. Who sets one of them means both as they are then.
+const PAIRS: [[&str; 2]; 5] = [
+    ["spaceBefore", "spaceBeforeAuto"],
+    ["spaceAfter", "spaceAfterAuto"],
+    ["indentLeft", "indentLeftChars"],
+    ["indentRight", "indentRightChars"],
+    ["indentFirst", "indentFirstChars"],
+];
+
 static NOTHING: Value = Value::Null;
 
 fn set_changed(old: &mut Value, before: &Value, after: &Value) {
     let Value::Object(old) = old else { return };
-    let keys: BTreeSet<&String> = [before, after].into_iter().filter_map(Value::as_object).flat_map(|x| x.keys()).collect();
-    for key in keys {
-        let (x, y) = (before.get(key).unwrap_or(&NOTHING), after.get(key));
-        if x == y.unwrap_or(&NOTHING) {
-            continue;
+    let differs = |key: &&str| before.get(*key).unwrap_or(&NOTHING) != after.get(*key).unwrap_or(&NOTHING);
+    let all = [before, after].into_iter().filter_map(Value::as_object).flat_map(|x| x.keys());
+    let mut keys: BTreeSet<&str> = all.map(String::as_str).filter(differs).collect();
+    for pair in PAIRS {
+        if pair.iter().any(|key| keys.contains(key)) {
+            keys.extend(pair);
         }
-        match y {
-            Some(y) if y.is_object() && PARTS.contains(&key.as_str()) => {
-                let part = old.entry(key.clone()).or_insert(Value::Null);
+    }
+    for key in keys {
+        match after.get(key) {
+            Some(y) if y.is_object() && PARTS.contains(&key) => {
+                let part = old.entry(key).or_insert(Value::Null);
                 if !part.is_object() {
                     *part = json!({});
                 }
-                set_changed(part, x, y);
+                set_changed(part, before.get(key).unwrap_or(&NOTHING), y);
             }
             Some(y) => {
-                old.insert(key.clone(), y.clone());
+                old.insert(key.to_string(), y.clone());
             }
             // Left out: as it is by default.
             None => {
