@@ -5,11 +5,13 @@ use std::io::Write;
 use std::sync::Arc;
 
 use serde_json::json;
-use wordcraft_doc::props::{Align, Border, Borders, CellProps, PropChange, VAlign};
+use wordcraft_doc::props::{Align, Border, Borders, CellProps, CharProps, ParaProps, PropChange, VAlign};
+use wordcraft_doc::resolve::ResolvedPara;
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, SectionProps, StoryRef};
 
-use super::open_changes_tests::{KINDS, Kind, by, change, fixture, letters, revision, revision_of, run, table, tracked};
+use super::open_changes_tests::{KINDS, Kind, by, change, fixture, letters, revision, revision_of, run, select, table, tracked};
 use super::{go_to_next_other, open_changes};
+use crate::cmd::para::selected_on_page;
 use crate::cmd::{fmt_revisions, pos_json};
 use crate::io::{open_bytes, save_bytes};
 use crate::{Selection, Session};
@@ -421,6 +423,42 @@ fn a_move_and_the_formatting_in_it_are_settled_one_by_one() {
     }
 }
 
+/// Bo's new words, which Cy put in italics, were then moved away by Ana: "Next suggestion" selects
+/// the words, and Accept or Reject settles their move, not the formatting in the same place.
+#[test]
+fn next_on_added_words_that_were_moved_settles_the_move() {
+    for accept in [true, false] {
+        let what = format!("accept {accept}");
+        let mut s = moved_headings(1);
+        let added = revision(&mut s.doc, RevisionKind::Insert, "Bo", None);
+        let slanted = revision(&mut s.doc, RevisionKind::Format, "Cy", None);
+        let p = para_mut(&mut s, 2);
+        let len = p.len();
+        p.format(0, len, &|c| {
+            c.ins = Some(added);
+            c.italic = Some(true);
+            c.fmt_change = PropChange::boxed(slanted, Default::default());
+        })
+        .unwrap();
+        p.touch();
+        let open = open_changes(&s);
+        assert_eq!((open.cards.len(), open.others.len()), (0, 2), "{what}: the move and the formatting: {open:?}");
+        run(&mut s, "caret.set", json!({"pos": {"block": 1, "off": 10}}));
+        run(&mut s, "review.nextChange", json!({}));
+        assert_eq!(s.sel.ordered(), (Pos::body(2, 0), Pos::body(2, len)), "{what}: the words are selected");
+        settle(&mut s, accept);
+        let text: Vec<String> = styles(&s.doc).into_iter().map(|(text, _)| text).collect();
+        let open = open_changes(&s);
+        if accept {
+            assert_eq!(text, ["Second one.", "First one.", "Third one."], "{what}");
+            assert!(open.is_empty(), "{what}: the old place went with all that was on it: {open:?}");
+        } else {
+            assert_eq!(text, ["First one.", "Second one.", "Third one."], "{what}");
+            assert_eq!((open.cards.len(), open.others.len()), (1, 1), "{what}: Bo's words and Cy's formatting: {open:?}");
+        }
+    }
+}
+
 /// Somebody else's deletion inside moved words has no card while the move is open; settling the
 /// move leaves it open, as a card.
 #[test]
@@ -657,6 +695,138 @@ fn a_direct_change_over_a_suggestion_can_be_undone_and_saved() {
         assert!(s.doc.same_content(&before), "{what}: one Undo takes Bo's back whole");
         run(&mut s, "review.rejectAll", json!({}));
         assert!(!hers(&s) && !his(&s), "{what}: and then nothing is left");
+    }
+}
+
+/// Ana suggests a number where automatic spacing or an indent in characters was; Bo then sets
+/// another number directly. Automatic spacing would win over his number if it came back.
+#[test]
+fn a_direct_number_stays_where_automatic_spacing_was() {
+    let shown: [(&str, fn(&ResolvedPara) -> f32); 5] = [
+        ("spaceBefore", |r| r.space_before),
+        ("spaceAfter", |r| r.space_after),
+        ("indentLeft", |r| r.indent_left),
+        ("indentRight", |r| r.indent_right),
+        ("indentFirst", |r| r.indent_first),
+    ];
+    for (key, read) in shown {
+        for accept in [true, false] {
+            let what = format!("{key}, accept {accept}");
+            let mut s = tracked("One line.\nTwo lines.");
+            para_mut(&mut s, 0).props = ParaProps {
+                space_before_auto: Some(true),
+                space_after_auto: Some(true),
+                indent_left_chars: Some(2.0),
+                indent_right_chars: Some(2.0),
+                indent_first_chars: Some(2.0),
+                ..Default::default()
+            };
+            para_mut(&mut s, 0).touch();
+            run(&mut s, "caret.docStart", json!({}));
+            run(&mut s, "para.set", json!({"props": {key: 12, "keepNext": true}}));
+            assert_eq!(total(&s), 1, "{what}: Ana's change");
+            s.author = "Bo".into();
+            run(&mut s, "review.trackChanges", json!({"value": false}));
+            run(&mut s, "para.set", json!({"props": {key: 6}}));
+            assert_eq!(total(&s), 1, "{what}: Ana's other setting is still open");
+            go_to(&mut s);
+            settle(&mut s, accept);
+            assert_eq!(total(&s), 0, "{what}");
+            assert_eq!(read(&selected_on_page(&s)[0]), 6.0, "{what}: Bo's number shows");
+            assert_eq!(para(&s, 0).props.keep_next, accept.then_some(true), "{what}");
+        }
+    }
+    // The same in a file from Word.
+    let was = r#"<w:pPr><w:spacing w:before="100" w:beforeAutospacing="1"/></w:pPr>"#;
+    let change = format!("<w:pPrChange {}>{was}</w:pPrChange>", by("Ana", 1));
+    let now = format!(r#"<w:pPr><w:spacing w:before="240" w:beforeAutospacing="0"/>{change}</w:pPr>"#);
+    let mut s = word_file(&format!("<w:p>{now}<w:r><w:t>One</w:t></w:r></w:p>"));
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "para.spacing", json!({"before": 6}));
+    run(&mut s, "review.rejectAll", json!({}));
+    assert_eq!(selected_on_page(&s)[0].space_before, 6.0, "Word's automatic spacing doesn't win over it");
+}
+
+/// Format the letters `from..to` of the first paragraph, as a command does.
+fn format_letters(s: &mut Session, (from, to): (usize, usize), f: &dyn Fn(&mut CharProps)) {
+    let before = s.doc.clone();
+    para_mut(s, 0).format(from, to, f).unwrap();
+    para_mut(s, 0).touch();
+    fmt_revisions::record(s, "x", &before);
+}
+
+/// Ana suggested two words in bold; Bo directly formats the start, the middle or the end of them,
+/// or goes on past them.
+#[test]
+fn a_direct_change_over_part_of_the_suggested_words() {
+    let bold = |on: bool| move |c: &mut CharProps| c.bold = on.then_some(true);
+    let italic = |c: &mut CharProps| c.italic = Some(true);
+    for at in [(0, 5), (3, 8), (6, 11), (6, 16)] {
+        for same in [false, true] {
+            for accept in [true, false] {
+                let what = format!("{at:?}, the same setting {same}, accept {accept}");
+                let mut s = tracked("First words here.");
+                format_letters(&mut s, (0, 11), &bold(true));
+                s.author = "Bo".into();
+                s.doc.settings.track_changes = false;
+                if same {
+                    format_letters(&mut s, at, &bold(false));
+                } else {
+                    format_letters(&mut s, at, &italic);
+                }
+                assert_eq!(total(&s), 1, "{what}: Ana's is open");
+                go_to(&mut s);
+                settle(&mut s, accept);
+                assert_eq!(total(&s), 0, "{what}");
+                let mut want = tracked("First words here.");
+                let p = para_mut(&mut want, 0);
+                p.format(0, 11, &bold(accept)).unwrap();
+                if same {
+                    p.format(at.0, at.1, &bold(false)).unwrap();
+                } else {
+                    p.format(at.0, at.1, &italic).unwrap();
+                }
+                assert_eq!(para(&s, 0).runs, para(&want, 0).runs, "{what}");
+            }
+        }
+    }
+}
+
+/// The suggestion came in a file from Word: another setting, and the same one, on all or on part
+/// of the words.
+#[test]
+fn a_direct_change_over_a_suggestion_from_word() {
+    let letters = format!("<w:rPr><w:b/><w:rPrChange {}><w:rPr/></w:rPrChange></w:rPr>", by("Ana", 1));
+    let whole = format!(r#"<w:pPr><w:jc w:val="center"/><w:pPrChange {}><w:pPr/></w:pPrChange></w:pPr>"#, by("Ana", 2));
+    let body = format!("<w:p>{whole}<w:r>{letters}<w:t>One line.</w:t></w:r></w:p>");
+    for to in [9, 3] {
+        for accept in [true, false] {
+            let what = format!("up to {to}, accept {accept}");
+            let mut s = word_file(&body);
+            s.author = "Bo".into();
+            assert_eq!(total(&s), 2, "{what}: the letters and the paragraph");
+            select(&mut s, (0, 0), (0, to));
+            run(&mut s, "format.italic", json!({"value": true}));
+            run(&mut s, "para.spacing", json!({"before": 6}));
+            assert_eq!(total(&s), 2, "{what}: both are still open");
+            run(&mut s, if accept { "review.acceptAll" } else { "review.rejectAll" }, json!({}));
+            let p = para(&s, 0);
+            let (first, last) = (&p.runs[0].props, &p.runs[p.runs.len() - 1].props);
+            assert_eq!((p.props.align, p.props.space_before), (accept.then_some(Align::Center), Some(6.0)), "{what}");
+            assert_eq!((first.bold == Some(true), last.bold == Some(true)), (accept, accept), "{what}");
+            assert_eq!((first.italic, last.italic == Some(true)), (Some(true), to == 9), "{what}");
+        }
+        // The same settings: Bo's count, whatever becomes of the rest.
+        let mut s = word_file(&body);
+        select(&mut s, (0, 0), (0, to));
+        run(&mut s, "format.bold", json!({"value": false}));
+        run(&mut s, "para.alignRight", json!({}));
+        assert_eq!(total(&s), usize::from(to < 9), "up to {to}: what he didn't touch is open");
+        run(&mut s, "review.acceptAll", json!({}));
+        let p = para(&s, 0);
+        assert_eq!(p.props.align, Some(Align::Right));
+        let (first, last) = (&p.runs[0].props, &p.runs[p.runs.len() - 1].props);
+        assert_eq!((first.bold == Some(true), last.bold == Some(true)), (false, to < 9), "up to {to}");
     }
 }
 
