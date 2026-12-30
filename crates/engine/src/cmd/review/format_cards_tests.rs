@@ -92,18 +92,24 @@ fn bold_on_somebody_elses_new_words_is_a_card_of_its_own() {
     }
 }
 
+/// Bold and then not bold is no way back to the start: the letters say "not bold" themselves now, which
+/// differs from saying nothing where a style is bold. The card stays, and refusing it cleans up.
 #[test]
-fn bold_and_then_not_bold_leaves_no_card() {
+fn known_limit_bold_and_then_not_bold_leaves_a_card() {
     let mut s = tracked("One line.\nTwo lines.");
     let clean = content(&s);
     bold(&mut s, "Ana", ((0, 0), (0, 3)));
     assert_eq!(cards(&s).len(), 1);
     on(&mut s, "Ana", ((0, 0), (0, 3)), "format.bold", json!({"value": false}));
+    assert_eq!(cards(&s), [(CardKind::Letters, "Ana".to_string(), (0, 0), (0, 3))]);
+    assert_eq!(looks(&s.doc)[0].3, "");
+    let id = format_card(&s).unwrap();
+    on_card(&mut s, &id, false);
     assert_eq!(cards(&s), []);
     assert!(content(&s).same_content(&clean));
 }
 
-/// One Bold is one card, whatever is in the middle of the words. Two known limits are below:
+/// One Bold is one card, whatever is in the middle of the words. The known limits are below:
 /// `known_limits_of_one_command_one_card`.
 #[test]
 fn one_command_is_one_card() {
@@ -177,14 +183,19 @@ fn bold_over_partly_bold_words_is_one_card() {
 /// One command can still be more than one card: what it changed isn't the same everywhere.
 #[test]
 fn known_limits_of_one_command_one_card() {
-    let mut s = tracked("One line here.");
-    run(&mut s, "review.trackChanges", json!({"value": false}));
-    bold(&mut s, "Bo", ((0, 0), (0, 3)));
-    bold(&mut s, "Bo", ((0, 9), (0, 13)));
-    run(&mut s, "review.trackChanges", json!({"value": true}));
-    on(&mut s, "Ana", ((0, 0), (0, 13)), "format.bold", json!({"value": false}));
-    let places: Vec<_> = cards(&s).into_iter().map(|c| (c.2, c.3)).collect();
-    assert_eq!(places, [((0, 0), (0, 3)), ((0, 9), (0, 13))], "bold taken from two words with a plain one between them");
+    let whole = vec![((0, 0), (0, 13))];
+    let each = vec![((0, 0), (0, 3)), ((0, 9), (0, 13))];
+    // Taking bold away says "not bold" on every letter; clearing changes only those that had something.
+    for (command, how, want) in [("format.bold", json!({"value": false}), whole), ("format.clear", json!({}), each)] {
+        let mut s = tracked("One line here.");
+        run(&mut s, "review.trackChanges", json!({"value": false}));
+        bold(&mut s, "Bo", ((0, 0), (0, 3)));
+        bold(&mut s, "Bo", ((0, 9), (0, 13)));
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        on(&mut s, "Ana", ((0, 0), (0, 13)), command, how);
+        let places: Vec<_> = cards(&s).into_iter().map(|c| (c.2, c.3)).collect();
+        assert_eq!(places, want, "{command} over two bold words with a plain one between them");
+    }
 }
 
 /// Ana's bold and Bo's italic lie partly over each other: refusing every card, in either order, brings

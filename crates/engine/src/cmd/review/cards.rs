@@ -7,9 +7,10 @@
 //! formatting of paragraphs that follow each other. The same way means the same settings with the
 //! same values, so what the card says is true of all of it.
 //!
-//! So one command can still give more cards: bold taken from words that were partly bold gives one for
-//! each bold part, and Clear formatting one for each part that had other settings, beside one for the
-//! paragraphs.
+//! So one command can still give more cards: Clear formatting gives one for each part that had
+//! settings, beside one for the paragraphs, and the alignment of a table cell one for its paragraphs
+//! beside the change of the cell. And bold that is taken off again leaves a card: the letters say "not
+//! bold" then, which is not the same as nothing where a style is bold.
 
 use std::collections::BTreeSet;
 

@@ -738,13 +738,15 @@ fn a_direct_change_over_a_suggestion_can_be_undone_and_saved() {
             run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 9}}));
         }
         run(&mut s, suggest, how);
-        assert_eq!(total(&s), 1, "{what}: Ana's change");
+        // The alignment of a cell is up or down in the cell, and left or right in its paragraphs: two.
+        let open = if suggest == "table.cellAlign" { 2 } else { 1 };
+        assert_eq!(total(&s), open, "{what}: Ana's change");
         s.author = "Bo".into();
         run(&mut s, "review.trackChanges", json!({"value": false}));
         let before = s.doc.clone();
         run(&mut s, direct, with);
         assert!(his(&s), "{what}: Bo's shows");
-        assert_eq!(total(&s), 1, "{what}: Ana's is still open");
+        assert_eq!(total(&s), open, "{what}: Ana's is still open");
         let bytes = save_bytes("a.docx", &s.doc).unwrap();
         for accept in [true, false] {
             let mut again = Session::new(open_bytes("a.docx", &bytes).unwrap());
