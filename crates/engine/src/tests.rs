@@ -32,6 +32,7 @@ mod row_marks;
 mod row_suggest;
 mod stardocs;
 mod suggest_insert;
+mod not_suggested;
 pub(crate) mod table_refused;
 mod typing;
 mod wordart;
