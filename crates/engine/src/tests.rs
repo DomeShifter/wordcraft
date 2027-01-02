@@ -25,6 +25,7 @@ mod para_tools;
 mod paste_table;
 mod paste_hidden;
 mod paste_mso_list;
+mod reader_copy;
 mod revision_checks;
 mod row_marks;
 mod row_suggest;
