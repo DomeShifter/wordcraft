@@ -12,10 +12,11 @@ use super::changes::{resolve_para, resolve_rest};
 use super::rows::{Settling, row_at};
 use crate::{CmdError, Selection, Session};
 
-/// Refuse every open suggestion in `s`.
-pub(crate) fn refuse_all(s: &mut Session) -> Result<(), CmdError> {
+/// Refuse every open suggestion in `s`. The tables and rows of the body that went, in the order
+/// they did: each path is the place at that moment.
+pub(crate) fn refuse_all(s: &mut Session) -> Result<Vec<Path>, CmdError> {
     if s.doc.revisions.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut kept = Kept::new(&s.doc, &s.sel);
     let notes: BTreeSet<u32> = s.doc.parts.iter().filter(|(id, part)| only_suggested(**id, part, &s.doc)).map(|(id, _)| *id).collect();
@@ -46,9 +47,10 @@ pub(crate) fn refuse_all(s: &mut Session) -> Result<(), CmdError> {
         }
     }
     resolve_rest(s, false)?;
+    let went = std::mem::take(&mut kept.went);
     s.sel = kept.selection(&s.doc);
     s.clamp_selection();
-    Ok(())
+    Ok(went)
 }
 
 fn refuse_para(s: &mut Session, story: StoryRef, path: &Path, notes: &BTreeSet<u32>, kept: &mut Kept) -> Result<(), CmdError> {
@@ -206,6 +208,8 @@ fn suggested_tables(doc: &Document, story: StoryRef, notes: &BTreeSet<u32>) -> B
 struct Kept {
     anchor: Vec<Pos>,
     focus: Vec<Pos>,
+    /// The tables and rows of the body that went.
+    went: Vec<Path>,
 }
 
 impl Kept {
@@ -218,7 +222,7 @@ impl Kept {
             }
             out
         };
-        Kept { anchor: places(&sel.anchor), focus: places(&sel.focus) }
+        Kept { anchor: places(&sel.anchor), focus: places(&sel.focus), went: Vec::new() }
     }
 
     fn each(&mut self, story: StoryRef, f: impl Fn(&mut Pos)) {
@@ -258,6 +262,9 @@ impl Kept {
 
     /// The table or row at `path` went: a caret in it goes to what is there now.
     fn gone(&mut self, story: StoryRef, path: &Path) {
+        if story == StoryRef::Body {
+            self.went.push(path.clone());
+        }
         self.each(story, |p| {
             if p.path.0.starts_with(&path.0) {
                 p.path.0.truncate(path.0.len());

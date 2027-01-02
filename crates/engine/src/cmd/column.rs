@@ -8,13 +8,16 @@
 //! Extending the selection from one cell into another (Shift+arrows, Shift+click, a drag) makes
 //! such cells, as in Word (`table::extend_selection`).
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use wordcraft_doc::edit::Fragment;
 use wordcraft_doc::props::CharProps;
-use wordcraft_doc::{Block, Paragraph, Pos};
+use wordcraft_doc::{Block, Paragraph, Part, Pos};
 use wordcraft_layout::hit::ColumnSelection;
 
 use super::{parse_pos, pos_json};
+use crate::output::without_suggestions;
 use crate::{CmdError, CmdResult, ColumnBlock, CommandSpec, Selection, Session, p};
 
 /// Most lines a block covers (hostile params: a block over a huge document).
@@ -210,10 +213,12 @@ pub(crate) fn dispatch(s: &mut Session, id: &str, mutates: bool, run: fn(&mut Se
 }
 
 /// Copy: one paragraph per block row (formatting kept); the plain text joins rows with newlines.
+/// Who only reads gets the rows as they were before the open suggestions (StarDocs card 497).
 fn copy(s: &mut Session, segs: &[(Pos, Pos)]) -> CmdResult {
     let mut blocks = Vec::new();
-    let mut parts = std::collections::BTreeMap::new();
+    let mut parts = BTreeMap::new();
     let mut rows = Vec::new();
+    let mut added = Vec::new();
     for (a, b) in segs {
         let (a, b) = (s.doc.clamp(a), s.doc.clamp(b));
         let frag = if a.path == b.path && a.story == b.story && a != b { s.doc.copy_range(&a, &b) } else { Fragment::default() };
@@ -228,12 +233,51 @@ fn copy(s: &mut Session, segs: &[(Pos, Pos)]) -> CmdResult {
             })
             .unwrap_or_else(|| Paragraph::with_text("", CharProps::default()));
         para.section = None;
+        added.push(s.doc.para_at(&a).is_some_and(|p| p.mark.ins.is_some()));
         rows.push(row_text(s, &a, &b));
         blocks.push(Block::Para(para));
+    }
+    if super::edit::only_reads(s) && !s.doc.revisions.is_empty() {
+        (blocks, rows) = before(s, blocks, &rows, &added, &mut parts)?;
     }
     s.clipboard_text = rows.join("\n");
     s.clipboard = Some(Fragment { blocks, parts });
     Ok(super::edit::copy_result(s))
+}
+
+/// The block's rows and their text before the open suggestions. A row with nothing left stays, as
+/// an empty one, unless its paragraph is a suggestion itself (`added`).
+fn before(
+    s: &Session,
+    mut blocks: Vec<Block>,
+    rows: &[String],
+    added: &[bool],
+    parts: &mut BTreeMap<u32, Part>,
+) -> Result<(Vec<Block>, Vec<String>), CmdError> {
+    for b in &mut blocks {
+        if let Block::Para(p) = b {
+            // Each row is a paragraph here: refusing its end would join it to the next one.
+            (p.mark.ins, p.mark.del) = (None, None);
+        }
+    }
+    let Some(old) = without_suggestions(&super::edit::alone(s, blocks.clone()))? else { return Ok((blocks, rows.to_vec())) };
+    for (id, part) in parts {
+        if let Some(p) = old.parts.get(id) {
+            part.clone_from(p);
+        }
+    }
+    let mut out = (Vec::new(), Vec::new());
+    for (i, block) in old.body.iter().enumerate() {
+        let Block::Para(p) = &**block else { continue };
+        if !p.text.is_empty() || !added.get(i).is_some_and(|a| *a) {
+            out.0.push(Block::Para(p.clone()));
+            out.1.push(p.text.clone());
+        }
+    }
+    if out.1.iter().all(String::is_empty) && rows.iter().any(|r| !r.is_empty()) {
+        return Err(CmdError::Failed(super::edit::ONLY_SUGGESTED.into()));
+    }
+    Ok(out)
 }
 
 /// Delete each row's piece (bottom up, so earlier positions stay valid) and leave the caret at

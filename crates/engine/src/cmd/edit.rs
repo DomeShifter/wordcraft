@@ -4,10 +4,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use wordcraft_doc::edit::Fragment;
-use wordcraft_doc::{Block, Path, Pos, StoryRef};
+use wordcraft_doc::{Block, Document, Path, Pos, StoryRef};
 
 use super::{delete_selection, find_pattern, pos_json, sel_result};
-use crate::output::without_suggestions;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 /// Undo several steps at once: the Undo button's list (#701). `count` is validated here and
@@ -216,17 +215,17 @@ fn selected(s: &Session, whole: Option<&Path>) -> Option<Fragment> {
 
 /// StarDocs card 497: who may only read or comment sees the open suggestions as marks. (Viewing
 /// without marks is somebody's own choice, who may change the document.)
-fn only_reads(s: &Session) -> bool {
+pub(super) fn only_reads(s: &Session) -> bool {
     s.view.commenting || (s.view.viewing && s.view.show_markup)
 }
 
 /// [`selected`] in the text as it was before the open suggestions, as a PDF has it; `None` when
 /// all of it is only suggested.
 fn selected_before(s: &Session, whole: Option<&Path>) -> Result<Option<Fragment>, CmdError> {
-    let (a, _) = s.sel.ordered();
-    let table = match (whole, s.cell_range()) {
-        (Some(tp), _) => s.doc.table(a.story, tp).cloned(),
-        (None, Some(r)) => s.doc.table(r.story, &r.table).map(|t| t.slice(r.rows, r.cols)),
+    let cells = s.cell_range().filter(|_| whole.is_none());
+    let table = match (whole, cells) {
+        (Some(tp), _) => s.doc.table(s.sel.ordered().0.story, tp),
+        (None, Some(r)) => s.doc.table(r.story, &r.table),
         (None, None) => None,
     };
     let Some(table) = table else {
@@ -234,12 +233,36 @@ fn selected_before(s: &Session, whole: Option<&Path>) -> Result<Option<Fragment>
         let (a, b) = before.sel.ordered();
         return Ok((a != b).then(|| before.doc.copy_range(&a, &b)));
     };
-    // The selected cells alone, so that no row that goes moves the others.
-    let mut doc = s.doc.clone();
-    doc.body = std::iter::once(Arc::new(Block::Table(table))).collect();
-    let doc = without_suggestions(&doc)?.unwrap_or(doc);
+    // The whole table, by itself: which of its rows were there is seen from all their cells, not
+    // from the selected ones.
+    let mut old = Session::new(alone(s, vec![Block::Table(table.clone())]));
+    let mut left: Vec<usize> = (0..table.rows.len()).collect();
+    for path in super::review::refuse_all(&mut old)? {
+        if let [0, row] = path.0[..]
+            && (row as usize) < left.len()
+        {
+            left.remove(row as usize);
+        }
+    }
     let top = Path::top(0);
-    Ok(doc.table(StoryRef::Body, &top).and_then(|_| doc.copy_block(StoryRef::Body, &top)))
+    let Some(r) = cells else {
+        return Ok(old.doc.table(StoryRef::Body, &top).and_then(|_| old.doc.copy_block(StoryRef::Body, &top)));
+    };
+    let mut rows = left.iter().enumerate().filter(|(_, was)| (r.rows.0..=r.rows.1).contains(*was)).map(|(now, _)| now);
+    let Some(first) = rows.next() else { return Ok(None) };
+    let now = old.doc.copy_table_cells(StoryRef::Body, &top, (first, rows.last().unwrap_or(first)), r.cols);
+    let nothing = |f: &Fragment| {
+        let doc = f.to_document();
+        doc.para_paths(StoryRef::Body).iter().filter_map(|p| doc.para(StoryRef::Body, p)).all(|p| p.text.trim().is_empty())
+    };
+    Ok(now.filter(|f| !nothing(f) || selected(s, whole).is_some_and(|f| nothing(&f))))
+}
+
+/// `blocks` as a document of their own, with the notes, styles and suggestions of this one.
+pub(super) fn alone(s: &Session, blocks: Vec<Block>) -> Document {
+    let mut doc = s.doc.clone();
+    doc.body = blocks.into_iter().map(Arc::new).collect();
+    doc
 }
 
 /// What Copy and Cut return: the clipboard's text, and the copy as HTML (equations as MathML,
