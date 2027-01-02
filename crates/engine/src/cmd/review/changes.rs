@@ -221,8 +221,9 @@ pub(super) fn resolve_rest(s: &mut Session, accept: bool) -> Result<(), CmdError
 /// Accept or Reject All; with `stopTracking`, Track Changes is turned off as well.
 pub(super) fn resolve_all_then(s: &mut Session, v: &Value, accept: bool) -> CmdResult {
     let out = resolve_all(s, accept)?;
-    if p::bool(v, "stopTracking") == Some(true) {
+    if p::bool(v, "stopTracking") == Some(true) && s.doc.settings.track_changes {
         s.doc.settings.track_changes = false;
+        s.step_stopped_tracking();
     }
     Ok(out)
 }

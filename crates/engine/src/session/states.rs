@@ -30,7 +30,7 @@ impl Session {
         let step = |u: &Arc<Undo>, doc: Document| {
             let to = |p: &Pos| moved(&u.doc, &doc, p);
             let (sel, column) = (moved_sel(&u.sel, &to), u.column.as_ref().map(|c| moved_column(c, &to)));
-            Arc::new(Undo { label: u.label.clone(), sel, pending: u.pending.clone(), column, doc })
+            Arc::new(Undo { label: u.label.clone(), sel, pending: u.pending.clone(), column, doc, stopped_tracking: u.stopped_tracking })
         };
         let history: Vec<Arc<Undo>> = self.history.iter().zip(new.by_ref()).map(|(u, d)| step(u, d)).collect();
         let Some(doc) = new.next() else { return Ok(false) };

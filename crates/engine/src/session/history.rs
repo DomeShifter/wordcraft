@@ -15,6 +15,7 @@ impl Session {
             sel: self.sel.clone(),
             pending: self.pending.clone(),
             column: self.column.clone(),
+            stopped_tracking: false,
         }));
         if self.history.len() > MAX_UNDO {
             self.history.remove(0);
@@ -29,7 +30,14 @@ impl Session {
     /// Record `doc`/`sel` as their own undo step after the fact and close the typing group, so
     /// Undo right after an automatic change (AutoFormat, AutoCorrect) reverts only that change.
     pub fn push_undo(&mut self, label: &str, doc: Document, sel: Selection) {
-        self.history.push(Arc::new(Undo { label: label.to_string(), doc, sel, pending: self.pending.clone(), column: None }));
+        self.history.push(Arc::new(Undo {
+            label: label.to_string(),
+            doc,
+            sel,
+            pending: self.pending.clone(),
+            column: None,
+            stopped_tracking: false,
+        }));
         if self.history.len() > MAX_UNDO {
             self.history.remove(0);
             self.undo_evicted += 1;
@@ -194,8 +202,11 @@ impl Session {
             sel: std::mem::replace(&mut self.sel, u.sel),
             pending: std::mem::replace(&mut self.pending, u.pending),
             column: std::mem::replace(&mut self.column, u.column),
+            stopped_tracking: u.stopped_tracking,
         };
-        self.keep_suggesting(suggesting);
+        if !u.stopped_tracking {
+            self.keep_suggesting(suggesting);
+        }
         self.redo.push(Arc::new(cur));
         // Undo swaps the whole body back: a composition belongs to the text it showed.
         self.note_body_replaced();
@@ -225,7 +236,7 @@ impl Session {
         para.insert_text(from, straight.encode_utf8(&mut [0; 4]), &props).ok()?;
         para.touch();
         let sel = Selection::caret(Pos { off: from + straight.len_utf8(), ..at });
-        Some(Undo { label: "AutoFormat".into(), doc, sel, pending: self.pending.clone(), column: None })
+        Some(Undo { label: "AutoFormat".into(), doc, sel, pending: self.pending.clone(), column: None, stopped_tracking: false })
     }
 
     /// Would Undo (or Redo) take the document's protection away? Only Stop Protection lifts it.
@@ -246,8 +257,11 @@ impl Session {
             sel: std::mem::replace(&mut self.sel, u.sel),
             pending: std::mem::replace(&mut self.pending, u.pending),
             column: std::mem::replace(&mut self.column, u.column),
+            stopped_tracking: u.stopped_tracking,
         };
-        self.keep_suggesting(suggesting);
+        if !u.stopped_tracking {
+            self.keep_suggesting(suggesting);
+        }
         self.history.push(Arc::new(cur));
         self.note_body_replaced();
         self.refresh_math_session();
@@ -258,10 +272,18 @@ impl Session {
     /// A step put a whole document back, its settings too. Editing or Suggesting is the person's own
     /// choice of the moment and no edit (StarDocs card 497), so it stays as it was before the step:
     /// otherwise Undo would turn Suggesting off without a word. A document that only allows
-    /// suggestions stays in Suggesting.
+    /// suggestions stays in Suggesting. Not for a step that turned it off itself
+    /// ([`Self::step_stopped_tracking`]).
     fn keep_suggesting(&mut self, was: bool) {
         let set = &mut self.doc.settings;
         set.track_changes = was || set.protection.as_deref() == Some("trackedChanges");
+    }
+
+    /// The newest step turned Track Changes off together with its edit: one Undo brings both back.
+    pub(crate) fn step_stopped_tracking(&mut self) {
+        if let Some(u) = self.history.last_mut() {
+            Arc::make_mut(u).stopped_tracking = true;
+        }
     }
 
     /// An equation's editing session cannot ride across Undo/Redo: the equation tree, or the

@@ -133,3 +133,21 @@ fn redo_of_a_protection_that_only_allows_suggestions_is_suggesting() {
     assert!(s.doc.settings.track_changes);
     assert_eq!(suggested(&s), "b");
 }
+
+/// Accept All and Stop Tracking is one step with the switch in it: Undo and Redo take both along,
+/// and the steps around it leave the switch alone.
+#[test]
+fn a_step_that_stops_tracking_takes_the_switch_along() {
+    let mut s = blank();
+    suggesting(&mut s, true);
+    typed(&mut s, "a");
+    run(&mut s, "review.acceptAll", json!({"stopTracking": true}));
+    typed(&mut s, "b");
+    let mut seen = vec![s.doc.settings.track_changes];
+    for id in ["edit.undo", "edit.undo", "edit.redo", "edit.redo"] {
+        run(&mut s, id, json!({}));
+        seen.push(s.doc.settings.track_changes);
+    }
+    assert_eq!(seen, [false, false, true, false, false]);
+    assert_eq!((text(&s).as_str(), suggested(&s).as_str()), ("ab", ""));
+}

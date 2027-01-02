@@ -143,6 +143,9 @@ pub(super) struct Undo {
     /// The column block or whole cells the selection was (undoing brings the selection back as
     /// it was).
     pub(super) column: Option<ColumnBlock>,
+    /// The step itself turned Track Changes off (Accept All and Stop Tracking), so Undo turns it
+    /// on again. Any other step leaves Track Changes as it is.
+    pub(super) stopped_tracking: bool,
 }
 
 /// The number of edit locations Go Back cycles through (Word: four).
