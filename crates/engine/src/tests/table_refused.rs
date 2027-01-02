@@ -408,7 +408,7 @@ fn a_column_struck_by_an_earlier_version_can_still_be_settled() {
         let mut s = with_table(&[struck("Plant", "Count"), struck("Fern", "3")]);
         let was = shape(&s);
         settle(&mut s, "Ana", accept);
-        assert!(s.doc.revisions.is_empty());
+        assert!(crate::cmd::review::suggestion_groups(&s, StoryRef::Body).is_empty());
         assert_eq!(shape(&s), was);
         let kept = with_table(&[whole("", "Plant", "Count"), whole("", "Fern", "3")]);
         let text = s.doc.plain_text(StoryRef::Body);

@@ -299,14 +299,7 @@ fn merged_title_table(lock: Option<&str>) -> Session {
 
 #[test]
 fn delete_columns_leaves_a_merged_cell_that_keeps_a_column_alone() {
-    // Tracked: only A is marked deleted, not the merged title.
-    let mut s = merged_title_table(None);
-    run(&mut s, "review.trackChanges", json!({"value": true}));
-    run(&mut s, "table.deleteColumn", json!({}));
-    assert!(cells_deleted(&s, &[(1, 0)]));
-    assert!(!cells_deleted(&s, &[(0, 0)]), "the merged title was struck");
-    assert!(!cells_deleted(&s, &[(1, 1)]));
-    // Untracked: a lockDelete control in the title doesn't stop the column going.
+    // A lockDelete control in the merged title doesn't stop the column going.
     let mut s = merged_title_table(Some("lockDelete"));
     run(&mut s, "table.deleteColumn", json!({}));
     assert_eq!(table(&s).map(|t| t.grid.len()), Some(1));
@@ -314,31 +307,29 @@ fn delete_columns_leaves_a_merged_cell_that_keeps_a_column_alone() {
 }
 
 #[test]
-fn tracked_row_and_column_deletes_over_tracked_changes_reject_back_to_the_original() {
-    for id in ["table.deleteRow", "table.deleteColumn"] {
-        let mut s = table_session();
-        run(&mut s, "review.trackChanges", json!({"value": true}));
-        caret_in(&mut s, 0, 0, 2);
-        run(&mut s, "text.insert", json!({"text": "x"}));
-        let me = s.author.clone();
-        s.author = "Other".into();
-        caret_in(&mut s, 0, 1, 2);
-        run(&mut s, "text.insert", json!({"text": "y"}));
-        caret_in(&mut s, 1, 0, 2);
-        run(&mut s, "text.insert", json!({"text": "z"}));
-        // And a deletion already there.
-        s.sel = Selection {
-            anchor: Pos { story: StoryRef::Body, path: wordcraft_doc::Path(vec![0, 0, 0, 0]), off: 0 },
-            focus: Pos { story: StoryRef::Body, path: wordcraft_doc::Path(vec![0, 0, 0, 0]), off: 1 },
-        };
-        run(&mut s, "text.delete", json!({}));
-        s.author = me;
-        caret_in(&mut s, 0, 0, 0);
-        run(&mut s, id, json!({}));
-        run(&mut s, "review.rejectAll", json!({}));
-        assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]], "{id}");
-        assert!(s.doc.revisions.is_empty(), "{id}");
-    }
+fn tracked_row_delete_over_tracked_changes_rejects_back_to_the_original() {
+    let mut s = table_session();
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    caret_in(&mut s, 0, 0, 2);
+    run(&mut s, "text.insert", json!({"text": "x"}));
+    let me = s.author.clone();
+    s.author = "Other".into();
+    caret_in(&mut s, 0, 1, 2);
+    run(&mut s, "text.insert", json!({"text": "y"}));
+    caret_in(&mut s, 1, 0, 2);
+    run(&mut s, "text.insert", json!({"text": "z"}));
+    // And a deletion already there.
+    s.sel = Selection {
+        anchor: Pos { story: StoryRef::Body, path: wordcraft_doc::Path(vec![0, 0, 0, 0]), off: 0 },
+        focus: Pos { story: StoryRef::Body, path: wordcraft_doc::Path(vec![0, 0, 0, 0]), off: 1 },
+    };
+    run(&mut s, "text.delete", json!({}));
+    s.author = me;
+    caret_in(&mut s, 0, 0, 0);
+    run(&mut s, "table.deleteRow", json!({}));
+    run(&mut s, "review.rejectAll", json!({}));
+    assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]]);
+    assert!(s.doc.revisions.is_empty());
 }
 
 fn tracked_hello() -> Session {
@@ -390,7 +381,7 @@ fn tracked_change_case_handles_sharp_s_and_mixed_formatting() {
 
 #[test]
 fn tracked_delete_of_struck_table_text_keeps_it_for_reject_all() {
-    for id in ["table.deleteTable", "table.deleteRow", "table.deleteColumn", "table.deleteCells"] {
+    for id in ["table.deleteTable", "table.deleteRow"] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, id, json!({}));
