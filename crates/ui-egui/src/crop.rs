@@ -236,10 +236,14 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
             app.canvas.crop_drag = Some(d);
         } else if d.moved {
             let c = d.now;
-            let _ = app.run(
+            let done = app.run(
                 "picture.crop",
                 json!({"left": c.crop[0], "top": c.crop[1], "right": c.crop[2], "bottom": c.crop[3], "width": c.w, "height": c.h}),
             );
+            // Suggesting was turned on meanwhile: nothing more to crop.
+            if done.is_err_and(|e| wordcraft_engine::cmd::refused::is_refusal(&e)) {
+                leave(app);
+            }
         }
         return Some(true);
     }
@@ -254,6 +258,10 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
     let Picture { pos, w, h, crop, flip_h, flip_v, .. } = picture(app)?;
     let f = screen(pages, scale, page, rect)?;
     if let Some(handle) = frame::handle_at(f, 0.0, at) {
+        if app.not_a_suggestion("picture.crop", &json!({})).is_some() {
+            leave(app);
+            return Some(true);
+        }
         let now = Cropped { crop, w, h, dx: 0.0, dy: 0.0 };
         app.canvas.crop_drag = Some(CropDrag { pos, handle, flip_h, flip_v, page, start: rect, w, h, crop, press: at, moved: false, now });
         return Some(true);

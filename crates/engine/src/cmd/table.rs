@@ -31,7 +31,7 @@ pub use convert::{text_table_cells, text_table_lines};
 use layout::{autofit, borders, fix_caret, properties, set_column_widths};
 pub(crate) use layout::{sync_cell_widths, text_direction, touch_cells};
 pub(crate) use refused::not_a_suggestion;
-pub use refused::{NOT_A_SUGGESTION, refused_while_suggesting};
+pub use refused::NOT_A_SUGGESTION;
 pub(crate) use select::{extend_selection, grow_select_all, select_cell_first, select_range};
 use select::{select_cells, select_column};
 pub use structure::split_targets;

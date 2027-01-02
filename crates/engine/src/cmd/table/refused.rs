@@ -2,6 +2,7 @@
 //! or went, for merged or split cells, or for a column's width, so such a change would be made at
 //! once, for everybody, and Reject couldn't take it back. It is refused instead. Rows, a whole
 //! table and words have marks; looks and row heights change at once, as in Word.
+//! Images, columns and the page are in `cmd/refused.rs`, which also asks this list.
 
 use std::collections::BTreeSet;
 
@@ -13,13 +14,6 @@ use serde_json::Value;
 
 /// Why such a change is refused, in the words the person reads.
 pub const NOT_A_SUGGESTION: &str = "This table change can't be a suggestion. Switch to Editing to make it.";
-
-/// Whether the command `id` with `v` is refused now because changes are tracked. For front ends,
-/// which would otherwise open a dialog or start a drag for it.
-pub fn refused_while_suggesting(s: &mut Session, id: &str, v: &Value) -> bool {
-    let suggesting = s.doc.settings.track_changes || s.doc.settings.protection.as_deref() == Some("trackedChanges");
-    suggesting && id.starts_with("table.") && s.why_disabled(id).is_none() && not_a_suggestion(s, id, v)
-}
 
 /// Whether `id` with `v` changes a table in a way no tracked change can hold. What the command
 /// would refuse for a reason of its own (nothing to merge, no border there) is `false`: it says so.

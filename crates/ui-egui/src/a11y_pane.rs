@@ -90,14 +90,20 @@ pub fn alt_text(app: &mut WordApp, ui: &mut Ui) {
         let decorative = obj.is_decorative();
         ui.label(egui::RichText::new(tl!("Describe what this object shows, for people who can't see it.")).weak());
         ui.add_space(4.0);
-        if let Some(text) = draft_box(ui, ("alt_obj", &pos), obj.alt_text(), !decorative, true)
+        // Open since before changes were suggested (StarDocs card 497): nothing to type for nothing.
+        let refused = wordcraft_engine::cmd::refused::why_not_a_suggestion(&mut app.session, "object.altText", &json!({}));
+        if let Some(why) = refused {
+            ui.label(why);
+            ui.add_space(4.0);
+        }
+        if let Some(text) = draft_box(ui, ("alt_obj", &pos), obj.alt_text(), !decorative && refused.is_none(), true)
             && still_selected(app, &pos)
         {
             let _ = app.run("object.altText", json!({"text": text}));
         }
         ui.add_space(6.0);
         let mut d = decorative;
-        if ui.checkbox(&mut d, tl!("Mark as decorative")).changed() {
+        if ui.add_enabled(refused.is_none(), egui::Checkbox::new(&mut d, tl!("Mark as decorative"))).changed() {
             let _ = app.run("object.altText", json!({"decorative": d}));
         }
         ui.label(egui::RichText::new(tl!("Decorative objects only add visual interest: screen readers skip them.")).small().weak());

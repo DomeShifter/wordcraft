@@ -53,6 +53,12 @@ impl Session {
         self.join_next = true;
     }
 
+    /// Take that back: the command it was for is refused before it runs, and the next one, typing
+    /// perhaps, is a step of its own.
+    pub fn forget_undo_join(&mut self) {
+        self.join_next = false;
+    }
+
     /// Make the next equation typing command (`equation.type` or `equation.backspace`) join the
     /// previous equation deletion's undo step. Unlike [`Self::join_next_undo`], the promise is
     /// not generic: any other command consumes and discards it, so unrelated edits get their own

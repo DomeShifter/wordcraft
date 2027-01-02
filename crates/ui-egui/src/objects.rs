@@ -280,6 +280,9 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
                     d.end = Some((which, (x, y)));
                     d.drag.moved = true;
                 }
+                if d.drag.moved && refused(app, &d) {
+                    return true;
+                }
                 app.canvas.obj_drag = Some(d);
             } else if d.drag.moved
                 && let Some((_, (x, y))) = d.end
@@ -317,6 +320,10 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
                 {
                     snap_move(layout, &mut d, scale, locked_axis);
                 }
+            }
+            // Said as the drag starts, not after all of it; the object stays where it is.
+            if d.drag.moved && refused(app, &d) {
+                return true;
             }
             if d.drag.moved && d.preview.is_none() && shows_pixels(&d) {
                 d.preview = preview(app, ui.ctx(), layout, &d.object, scale);
@@ -748,6 +755,19 @@ fn preview(app: &WordApp, ctx: &egui::Context, layout: &DocLayout, o: &ObjectHit
 }
 
 /// Commit a finished drag as one command.
+/// Whether the drag can't be a suggestion while changes are suggested (StarDocs card 497); the
+/// status line says so.
+fn refused(app: &mut WordApp, d: &ObjectDrag) -> bool {
+    let id = match d.drag.grab {
+        _ if d.end.is_some() => "shape.connect",
+        Grab::Rotate => "arrange.rotation",
+        Grab::Move if d.copy => "arrange.copyTo",
+        Grab::Resize(_) if size_only(app, &d.object) => "picture.size",
+        Grab::Move | Grab::Resize(_) => "arrange.bounds",
+    };
+    app.not_a_suggestion(id, &json!({})).is_some()
+}
+
 fn drop(app: &mut WordApp, d: &ObjectDrag) {
     if !d.drag.moved {
         return;
@@ -969,8 +989,12 @@ pub fn key(app: &mut WordApp, key: egui::Key, m: egui::Modifiers) -> bool {
         egui::Key::Enter => return enter_text_box(app),
         _ => return false,
     };
-    // Inline objects move with the text: arrows move the caret as usual.
-    app.run("arrange.nudge", json!({"dx": dx, "dy": dy})).is_ok()
+    // Inline objects move with the text: arrows move the caret as usual. A refusal was for this
+    // object: the caret doesn't leave it.
+    match app.run("arrange.nudge", json!({"dx": dx, "dy": dy})) {
+        Ok(_) => true,
+        Err(e) => wordcraft_engine::cmd::refused::is_refusal(&e),
+    }
 }
 
 /// With a text box selected, put the caret at the end of its text (typing goes there).

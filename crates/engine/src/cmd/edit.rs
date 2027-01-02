@@ -361,16 +361,17 @@ fn paste(s: &mut Session, v: &Value) -> CmdResult {
     let _ = wordcraft_formats::html::take_cut_cols();
     let pasted = super::paste::paste_content(s, v)?;
     let cut = wordcraft_formats::html::take_cut_cols();
+    let mut left_out = false;
     match pasted {
         super::paste::Pasted::Fragment(mut frag) => {
             // StarDocs card 359: our own cut, pasted in the document it came from, brings its comments.
             let carried = super::review::take_clip_comments(s, &mut frag);
-            super::paste::insert(s, frag)?;
+            left_out = super::paste::insert(s, frag)?;
             super::review::restore_clip_comments(s, carried)?;
         }
         super::paste::Pasted::Text(text) => super::paste::insert_text(s, &text)?,
     }
-    let mut r = sel_result(s)?;
+    let mut r = super::paste::pasted(s, left_out)?;
     // A table wider than the editor's limit lost its last columns: (kept, had), for the host to say.
     if let (Some((kept, had)), Some(o)) = (cut, r.as_object_mut()) {
         o.insert("cutCols".into(), json!([kept, had]));
@@ -382,8 +383,8 @@ fn paste(s: &mut Session, v: &Value) -> CmdResult {
 fn paste_merge(s: &mut Session, v: &Value) -> CmdResult {
     let mut frag = super::paste::paste_fragment(s, v)?;
     super::paste::merge_formatting(s, &mut frag);
-    super::paste::insert(s, frag)?;
-    sel_result(s)
+    let left_out = super::paste::insert(s, frag)?;
+    super::paste::pasted(s, left_out)
 }
 
 /// Most items the Clipboard pane keeps.
@@ -514,8 +515,13 @@ fn paste_clip_item(s: &mut Session, v: &Value) -> CmdResult {
 fn paste_all_clips(s: &mut Session, _: &Value) -> CmdResult {
     let all: Vec<Fragment> = s.clip_history.items.iter().rev().map(|x| x.fragment.clone()).collect();
     let mut r = sel_result(s)?;
+    let mut left_out = false;
     for f in all {
         r = paste_clip(s, f)?;
+        left_out |= r.get(super::paste::SECTION_BREAK_LEFT_OUT).is_some();
+    }
+    if left_out {
+        r[super::paste::SECTION_BREAK_LEFT_OUT] = json!(true);
     }
     Ok(r)
 }

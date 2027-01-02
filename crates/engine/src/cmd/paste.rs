@@ -155,8 +155,8 @@ fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
         "html" => adopt(s, import_html(&src)),
         _ => adopt(s, wordcraft_formats::rtf::import(src.as_bytes()).map_err(|e| CmdError::Failed(format!("bad RTF: {e}")))?),
     };
-    insert(s, frag)?;
-    let mut r = sel_result(s)?;
+    let left_out = insert(s, frag)?;
+    let mut r = pasted(s, left_out)?;
     r["pastedAs"] = json!(fmt);
     Ok(r)
 }
@@ -354,12 +354,27 @@ pub fn merge_formatting(s: &Session, frag: &mut Fragment) {
     }
 }
 
-/// Replace the selection with `frag`, marking it as an insertion under Track Changes.
-pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
+/// What a paste answers when it left a section break out while tracking: it has no mark, so Reject
+/// couldn't take it back (StarDocs card 497). The host says so, as for `cutCols`.
+pub const SECTION_BREAK_LEFT_OUT: &str = "sectionBreakLeftOut";
+
+/// The selection, and whether a section break was left out.
+pub(super) fn pasted(s: &Session, section_break_left_out: bool) -> CmdResult {
+    let mut r = sel_result(s)?;
+    if section_break_left_out && let Some(o) = r.as_object_mut() {
+        o.insert(SECTION_BREAK_LEFT_OUT.into(), json!(true));
+    }
+    Ok(r)
+}
+
+/// Replace the selection with `frag`, marking it as an insertion under Track Changes. Returns
+/// whether a section break was left out of it then.
+pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<bool, CmdError> {
     super::controls::prepare_edit(s)?;
     let at = delete_selection(s)?;
     let track = s.doc.settings.track_changes;
     let mut rid = None;
+    let mut left_out = false;
     if track {
         // What the last command cut, pasted again: the two ends of a move.
         let r = match super::moves::take_paste(s, &frag) {
@@ -378,6 +393,7 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
                 }
                 p.mark.ins = mark;
                 p.mark.del = None;
+                left_out |= p.section.take().is_some();
             });
         }
     }
@@ -405,7 +421,7 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
         }
     }
     s.sel = Selection::caret(end);
-    Ok(())
+    Ok(left_out)
 }
 
 /// Every paragraph in a block, tables included (bounded depth).

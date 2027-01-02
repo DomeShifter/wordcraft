@@ -3,7 +3,7 @@ use super::{
     file_dialogs, i18n, json, keeps_everything, keytips, now_ms, options, panes, paste_picture, printing, push_recent_font, system_clipboard,
     table_pen, theme, widgets, zotero,
 };
-use wordcraft_engine::cmd::table;
+use wordcraft_engine::cmd::{paste, refused};
 
 impl WordApp {
     /// `run` for a command a mouse drag on a table sends: the view stays where it is.
@@ -46,9 +46,9 @@ impl WordApp {
             self.ui.backstage = true;
             self.ui.backstage_page = "recover".into();
         }
-        // No dialog for what will be refused anyway (StarDocs card 497).
-        if table::refused_while_suggesting(&mut self.session, id, &params) {
-            return Err(table::NOT_A_SUGGESTION.into());
+        // No dialog, file picker or crop mode for what will be refused anyway (StarDocs card 497).
+        if let Some(why) = self.not_a_suggestion(id, &params) {
+            return Err(why.into());
         }
         // A button whose command needs input the user hasn't given yet opens its dialog (#240).
         if let Some(name) = input_dialog(id, &params)
@@ -107,6 +107,10 @@ impl WordApp {
             && v.get("cutCols").is_some()
         {
             self.status(crate::CUT_COLUMNS_NOTE);
+        }
+        // Whichever of the pastes it was: the words came, the section break with them didn't.
+        if r.as_ref().is_ok_and(|v| v.get(paste::SECTION_BREAK_LEFT_OUT).is_some()) {
+            self.status(refused::SECTION_BREAK_LEFT_OUT);
         }
         if let (Ok(_), Some(name)) = (&r, applied) {
             push_recent_font(&mut self.ui.recent_fonts, &name);

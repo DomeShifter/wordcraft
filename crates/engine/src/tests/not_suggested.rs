@@ -8,26 +8,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use wordcraft_doc::{Block, Document, InlineObject, Path, Pos, StoryRef};
 
-use self::refused::{IMAGE, OBJECT, PAGE, why_not_a_suggestion};
+use crate::cmd::refused::{self, IMAGE, OBJECT, PAGE, why_not_a_suggestion};
 use crate::cmd::table::NOT_A_SUGGESTION as TABLE;
 use crate::{CommandSpec, Registry, Selection, Session};
-
-/// Until there are refusals: nothing is refused.
-mod refused {
-    use super::{Session, Value};
-    pub const IMAGE: &str = "This image change can't be a suggestion. Switch to Editing to make it.";
-    pub const PAGE: &str = "Columns and page setup can't be a suggestion. Switch to Editing to change them.";
-    pub const OBJECT: &str = "This change can't be a suggestion. Switch to Editing to make it.";
-    pub fn is_refusal(said: &str) -> bool {
-        [IMAGE, PAGE, OBJECT].contains(&said)
-    }
-    pub fn why_not_a_suggestion(_: &mut Session, _: &str, _: &Value) -> Option<&'static str> {
-        None
-    }
-    pub fn reason(_: &mut Session, _: &str, _: &Value) -> Option<&'static str> {
-        None
-    }
-}
 
 fn run(s: &mut Session, id: &str, v: Value) -> Value {
     s.run(id, &v).unwrap_or_else(|e| panic!("{id} {v}: {e}"))
@@ -447,6 +430,7 @@ fn a_refused_drag_leaves_no_join_behind() {
     run(&mut s, "caret.docEnd", json!({}));
     s.join_next_undo();
     assert!(why_not_a_suggestion(&mut s, "layout.margins", &json!({"left": 30})).is_some());
+    s.forget_undo_join();
     run(&mut s, "text.insert", json!({"text": " two"}));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(text(&s), "one First line");

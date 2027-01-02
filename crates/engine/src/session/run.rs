@@ -89,8 +89,11 @@ impl Session {
             self.doc.settings.track_changes = true;
         }
         // Before the command and its records (Undo, Repeat, a macro): refused, it leaves no trace.
-        if spec.mutates && self.doc.settings.track_changes && crate::cmd::table::not_a_suggestion(self, id, params) {
-            return Err(CmdError::Failed(crate::cmd::table::NOT_A_SUGGESTION.into()));
+        if spec.mutates
+            && self.doc.settings.track_changes
+            && let Some(why) = crate::cmd::refused::reason(self, id, params)
+        {
+            return Err(CmdError::Failed(why.into()));
         }
         // Macro recording and Repeat.
         let record = !matches!(id, "tools.recordMacro" | "tools.macros" | "edit.undo" | "edit.redo" | "edit.repeat")
@@ -217,6 +220,14 @@ impl Session {
             && !crate::cmd::protect::outside_unchanged(before, &self.doc, &self.author)
         {
             result = Err(CmdError::Disabled(format!("{id}: only the editable regions of this protected document can change")));
+        }
+        // And the net under `refused::reason`: what came without a mark while suggesting goes back.
+        if result.is_ok()
+            && !replaces_document
+            && let Some((before, ..)) = &before_doc
+            && let Some(why) = crate::cmd::refused::slipped_past(id, before, &self.doc, &self.author)
+        {
+            result = Err(CmdError::Failed(why.into()));
         }
         #[cfg(test)]
         if result.is_ok()
