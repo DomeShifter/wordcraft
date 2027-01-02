@@ -2,6 +2,8 @@
 //! leaves no trace. Everything that can be one, or has no suggestion form in Word either (looks,
 //! row heights), still works.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 use wordcraft_doc::{Block, Document, Path, Pos, StoryRef, Table};
 use wordcraft_geom::Rect;
@@ -65,8 +67,8 @@ const ALLOWS: &[&str] = &[
 
 /// Every table of `blocks`, nested ones too: its columns, and its rows that aren't a suggestion
 /// yet with each cell's merges and width.
-fn shapes(blocks: &[Block], out: &mut Vec<String>) {
-    for t in blocks.iter().filter_map(Block::as_table) {
+fn shapes(blocks: &[Arc<Block>], out: &mut Vec<String>) {
+    for t in blocks.iter().filter_map(|b| b.as_table()) {
         let rows: Vec<_> = t.rows.iter().filter(|r| r.props.ins.is_none()).collect();
         if rows.is_empty() {
             continue;
