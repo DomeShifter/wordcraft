@@ -255,7 +255,11 @@ fn text_direction_in_a_cell_says_the_tables_words() {
 fn drawings_and_charts_are_refused_too() {
     for (insert, v, changes) in [
         ("insert.shape", json!({"kind": "ellipse"}), vec![("shape.fill", json!({"color": "FF0000"})), ("arrange.rotation", json!({"degrees": 30}))]),
-        ("insert.textBox", json!({"text": "Box"}), vec![("shape.outline", json!({"color": "FF0000"})), ("shape.alignText", json!({"anchor": "ctr"}))]),
+        (
+            "insert.textBox",
+            json!({"text": "Box"}),
+            vec![("shape.outline", json!({"color": "FF0000"})), ("shape.alignText", json!({"anchor": "ctr"}))],
+        ),
         ("insert.chart", json!({"type": "pie"}), vec![("chart.title", json!({"text": "Sheds"})), ("object.altText", json!({"text": "pie"}))]),
         ("insert.smartArt", json!({}), vec![("smartArt.addShape", json!({}))]),
         ("insert.canvas", json!({}), vec![("canvas.scale", json!({"factor": 0.5}))]),
@@ -483,8 +487,30 @@ fn a_command_nobody_listed_is_caught_afterwards() {
 const FAMILIES: &[&str] = &["picture", "arrange", "object", "shape", "chart", "smartArt", "wordArt", "canvas", "draw", "layout"];
 /// The families whose changes are words, looks or settings. The net is behind them.
 const ELSEWHERE: &[&str] = &[
-    "caret", "developer", "document", "edit", "equation", "fields", "file", "font", "format", "hf", "link", "list", "mailings", "outline", "para",
-    "proof", "readAloud", "references", "review", "select", "styles", "text", "tools", "view",
+    "caret",
+    "developer",
+    "document",
+    "edit",
+    "equation",
+    "fields",
+    "file",
+    "font",
+    "format",
+    "hf",
+    "link",
+    "list",
+    "mailings",
+    "outline",
+    "para",
+    "proof",
+    "readAloud",
+    "references",
+    "review",
+    "select",
+    "styles",
+    "text",
+    "tools",
+    "view",
 ];
 /// What stays allowed in `design` and `insert`.
 const ALLOWED: &[&str] = &[
