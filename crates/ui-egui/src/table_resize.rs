@@ -110,11 +110,12 @@ fn target_at(app: &WordApp, layout: &DocLayout, rects: &[Rect], scale: f32, p: P
 
 /// A column's width can't be a suggestion (StarDocs card 497): while suggesting the press itself
 /// says so, and no preview follows the pointer to a place the border can't go. Rows do move.
+/// Who may not change the document at all (viewing, commenting) is told nothing: no mode helps them.
 fn refuses(app: &mut WordApp, edge: Edge) -> bool {
     let set = &app.session.doc.settings;
     let suggesting = set.track_changes || set.protection.as_deref() == Some("trackedChanges");
     let refused = suggesting && matches!(edge, Edge::Column(_) | Edge::Corner);
-    if refused {
+    if refused && app.session.why_disabled("table.resizeDrag").is_none() {
         app.status(table::NOT_A_SUGGESTION);
     }
     refused
