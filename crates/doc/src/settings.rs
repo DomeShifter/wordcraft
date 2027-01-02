@@ -316,7 +316,11 @@ impl Settings {
 
     /// Whether a saved file says that changes are recorded. Every writer asks here.
     pub fn saved_track_changes(&self) -> bool {
-        self.track_changes
+        match self.file_tracking {
+            None => self.track_changes,
+            // Made to allow only suggestions since: that turned it on for everybody.
+            Some(file) => file.on || (self.only_suggestions() && !file.only_suggestions),
+        }
     }
 }
 

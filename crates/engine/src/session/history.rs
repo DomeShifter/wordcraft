@@ -195,7 +195,8 @@ impl Session {
             c.add_exceptions(&mut self.prefs.autocorrect);
         }
         let Some(u) = straight.or_else(|| self.history.pop().map(Arc::unwrap_or_clone)) else { return false };
-        let suggesting = self.doc.settings.track_changes;
+        let own = if u.stopped_tracking { &u.doc } else { &self.doc };
+        let now = (own.settings.track_changes, self.doc.settings.file_tracking);
         let cur = Undo {
             label: u.label.clone(),
             doc: std::mem::replace(&mut self.doc, u.doc),
@@ -204,9 +205,7 @@ impl Session {
             column: std::mem::replace(&mut self.column, u.column),
             stopped_tracking: u.stopped_tracking,
         };
-        if !u.stopped_tracking {
-            self.keep_suggesting(suggesting);
-        }
+        self.keep_suggesting(now);
         self.redo.push(Arc::new(cur));
         // Undo swaps the whole body back: a composition belongs to the text it showed.
         self.note_body_replaced();
@@ -250,7 +249,8 @@ impl Session {
     pub fn redo(&mut self) -> bool {
         self.typing_open = false;
         let Some(u) = self.redo.pop().map(Arc::unwrap_or_clone) else { return false };
-        let suggesting = self.doc.settings.track_changes;
+        let own = if u.stopped_tracking { &u.doc } else { &self.doc };
+        let now = (own.settings.track_changes, self.doc.settings.file_tracking);
         let cur = Undo {
             label: u.label.clone(),
             doc: std::mem::replace(&mut self.doc, u.doc),
@@ -259,9 +259,7 @@ impl Session {
             column: std::mem::replace(&mut self.column, u.column),
             stopped_tracking: u.stopped_tracking,
         };
-        if !u.stopped_tracking {
-            self.keep_suggesting(suggesting);
-        }
+        self.keep_suggesting(now);
         self.history.push(Arc::new(cur));
         self.note_body_replaced();
         self.refresh_math_session();
@@ -274,9 +272,10 @@ impl Session {
     /// otherwise Undo would turn Suggesting off without a word. A document that only allows
     /// suggestions stays in Suggesting. Not for a step that turned it off itself
     /// ([`Self::step_stopped_tracking`]).
-    fn keep_suggesting(&mut self, was: bool) {
+    fn keep_suggesting(&mut self, (was, file): (bool, Option<wordcraft_doc::FileTracking>)) {
         let set = &mut self.doc.settings;
-        set.track_changes = was || set.protection.as_deref() == Some("trackedChanges");
+        set.track_changes = was || set.only_suggestions();
+        set.file_tracking = file;
     }
 
     /// The newest step turned Track Changes off together with its edit: one Undo brings both back.

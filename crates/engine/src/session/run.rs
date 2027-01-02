@@ -347,7 +347,7 @@ impl Session {
             // stack alone. What it left behind is compared with what it started from,
             // after the reroute: a reroute that moved a connector is an edit of its own.
             no_op = !changed && !rerouted && unchanged(self);
-            // Editing or Suggesting is saved with the document but is no edit (StarDocs card 497):
+            // Editing or Suggesting may be saved with the document but is no edit (StarDocs card 497):
             // no undo step either. Typing after it is a step of its own.
             let switched = id == "review.trackChanges" && !no_op;
             if no_op || switched {
@@ -355,7 +355,13 @@ impl Session {
                 // they were, so the redo stack survives and no step is evicted. The
                 // group it belonged to is left without a step of its own, so the next
                 // command in it starts one.
-                if let Some((_, _, history, redo, typing_open, evicted, _)) = before_doc {
+                if let Some((doc, _, history, redo, typing_open, evicted, _)) = before_doc {
+                    // Where it isn't saved with the document there is nothing to save either.
+                    if let Some(dirty) = dirty_before
+                        && doc.settings.saved_track_changes() == self.doc.settings.saved_track_changes()
+                    {
+                        self.dirty = dirty;
+                    }
                     self.history = history.clone();
                     self.redo = redo.clone();
                     self.typing_open = *typing_open && !switched;
