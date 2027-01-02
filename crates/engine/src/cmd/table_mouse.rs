@@ -471,6 +471,19 @@ fn beside_line(t: &Table, line: usize) -> Option<(usize, usize, bool)> {
     })
 }
 
+/// Whether `table.insertAt` with `v` would insert a column (not a row, and there is a button).
+pub(crate) fn inserts_column(s: &mut Session, v: &Value) -> bool {
+    let Ok((page, x, y, reach)) = point(v) else { return false };
+    target(s, page, x, y, reach).is_ok_and(|t| matches!(t.spot, Spot::InsertColumn(_)))
+}
+
+/// Whether `table.fitColumn` with `v` is on a column border.
+pub(crate) fn fits_column(s: &mut Session, v: &Value) -> bool {
+    let Ok((page, x, y, reach)) = point(v) else { return false };
+    let l = s.layout();
+    table_resize::resize_target(&l, &s.doc, page, x, y, reach).is_some_and(|t| matches!(t.edge, Edge::Column(_)))
+}
+
 fn insert_at(s: &mut Session, v: &Value) -> CmdResult {
     let (page, x, y, reach) = point(v)?;
     let Target { spot, geom } = target(s, page, x, y, reach)?;

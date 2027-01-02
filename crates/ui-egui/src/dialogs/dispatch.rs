@@ -533,12 +533,15 @@ fn table_properties_dialog(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bo
     let Dialog::TableProperties { form, basis } = d else {
         return false;
     };
-    table_properties(ui, form);
+    // Column widths can't be suggestions (StarDocs card 497): greyed out, the rest works.
+    table_properties(ui, form, !app.session.doc.settings.track_changes);
     let (ok, cancel) = buttons(ui, tl!("OK"));
     if ok {
         let changes = form.changes(basis);
         if changes.as_object().is_some_and(|m| !m.is_empty()) {
-            let _ = app.run("table.properties", changes);
+            if let Err(e) = app.run("table.properties", changes) {
+                app.status(e);
+            }
         }
     }
     ok || cancel

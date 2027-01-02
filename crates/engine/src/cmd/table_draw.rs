@@ -101,6 +101,21 @@ fn page_param(v: &Value) -> Result<usize, CmdError> {
     p::u64(v, "page").map(|n| usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| CmdError::Params("`page` (number) is required".into()))
 }
 
+/// Whether `table.draw` with `v` draws a line that splits cells (not a new table).
+pub(crate) fn draws_line(s: &mut Session, v: &Value) -> bool {
+    let (Ok(page), Some((x0, y0)), Some((x1, y1))) = (page_param(v), p::f32(v, "x0").zip(p::f32(v, "y0")), p::f32(v, "x1").zip(p::f32(v, "y1")))
+    else {
+        return false;
+    };
+    matches!(stroke(&s.layout(), page, x0, y0, x1, y1), Some(Stroke::Vertical { .. } | Stroke::Horizontal { .. }))
+}
+
+/// Whether `table.eraser` with `v` is on a border between two cells.
+pub(crate) fn erases_line(s: &mut Session, v: &Value) -> bool {
+    let (Ok(page), Some((x, y))) = (page_param(v), p::f32(v, "x").zip(p::f32(v, "y"))) else { return false };
+    erase_target(&s.layout(), page, x, y).is_some()
+}
+
 fn draw(s: &mut Session, v: &Value) -> CmdResult {
     let page = page_param(v)?;
     let (x0, y0, x1, y1) = (p::req_f32(v, "x0")?, p::req_f32(v, "y0")?, p::req_f32(v, "x1")?, p::req_f32(v, "y1")?);

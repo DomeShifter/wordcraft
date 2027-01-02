@@ -4,7 +4,8 @@ use super::{CmdError, CmdResult, Paragraph, Path, Pos, RevisionKind, Selection, 
 /// Backspace with whole cells selected (#1844): whole rows go like Delete Rows (every row: the
 /// table, like Delete Table), whole columns like Delete Columns, with their undo and Track
 /// Changes. `None` for any other block of cells, and for a single cell of a table with more
-/// (Backspace then clears them).
+/// (Backspace then clears them); also for whole columns while changes are tracked: a column has no
+/// mark, so its words are struck and it stays (StarDocs card 497).
 pub(crate) fn backspace_cells(s: &mut Session) -> Option<CmdResult> {
     let cr = s.cell_range()?.clone();
     let (tp, _, _) = s.sel.focus.path.cell()?;
@@ -21,7 +22,7 @@ pub(crate) fn backspace_cells(s: &mut Session) -> Option<CmdResult> {
     let (last_row, last_col) = (t.rows.len().saturating_sub(1), t.cols().saturating_sub(1));
     let r = if cr.cols == (0, last_col) {
         del_row(s, &Value::Null)
-    } else if cr.rows == (0, last_row) {
+    } else if cr.rows == (0, last_row) && !s.doc.settings.track_changes {
         del_col(s, &Value::Null)
     } else {
         return None;
@@ -156,11 +157,12 @@ pub(super) fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Opti
     sel_result(s).map(Some)
 }
 
-/// The refusal of a deletion with nothing left to mark.
+/// The refusal of a deletion with nothing left to mark, in the words the person reads.
+pub const ALREADY_DELETED: &str = "The table's text is already marked deleted; accept or reject the change first.";
+
 pub(super) fn already_deleted(s: &mut Session) -> CmdError {
-    let msg = "The table's text is already marked deleted; accept or reject the change first.";
-    s.status = msg.to_string();
-    CmdError::Failed(msg.to_string())
+    s.status = ALREADY_DELETED.to_string();
+    CmdError::Failed(ALREADY_DELETED.to_string())
 }
 
 /// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.

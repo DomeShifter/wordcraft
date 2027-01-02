@@ -488,7 +488,8 @@ pub fn resize_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32,
     best.map(|b| b.2)
 }
 
-fn resize_drag(s: &mut Session, v: &Value) -> CmdResult {
+/// What `table.resizeDrag` with `v` drags, the page it is on, and what comes of it.
+fn drag_plan(s: &mut Session, v: &Value) -> Result<(usize, ResizeTarget, Plan), CmdError> {
     let page =
         p::u64(v, "page").map(|n| usize::try_from(n).unwrap_or(usize::MAX)).ok_or_else(|| CmdError::Params("`page` (number) is required".into()))?;
     let (x, y) = (p::req_f32(v, "x")?, p::req_f32(v, "y")?);
@@ -504,6 +505,16 @@ fn resize_drag(s: &mut Session, v: &Value) -> CmdResult {
         resize_target(&l, &s.doc, page, x, y, reach).ok_or_else(|| CmdError::Failed("there's no table border or resize handle there".into()))?;
     target.limit_to_selection(s, y);
     let plan = target.plan(to_x - x, to_y - y, share);
+    Ok((page, target, plan))
+}
+
+/// Whether `table.resizeDrag` with `v` gives a column or a cell another width.
+pub(crate) fn moves_columns(s: &mut Session, v: &Value) -> bool {
+    drag_plan(s, v).is_ok_and(|(_, _, plan)| plan.widths.is_some() || !plan.cells.is_empty())
+}
+
+fn resize_drag(s: &mut Session, v: &Value) -> CmdResult {
+    let (page, target, plan) = drag_plan(s, v)?;
     if plan.widths.is_none() && plan.heights.is_empty() && plan.cells.is_empty() {
         return sel_result(s);
     }

@@ -44,17 +44,13 @@ pub(super) fn del_row(s: &mut Session, _: &Value) -> CmdResult {
     if delete_rows(s, story, &tp, &rows)? { sel_result(s) } else { fix_caret(s, &tp, r, 0) }
 }
 
-pub(super) fn del_col(s: &mut Session, _: &Value) -> CmdResult {
-    let (tp, r, c) = cell(s)?;
-    let cells = selected_cells(s);
-    let story = s.sel.focus.story;
-    let Some(t) = s.doc.table(story, &tp) else { return Err(CmdError::Failed("no table".into())) };
-    if t.grid.len() <= 1 {
-        return del_table(s, &Value::Null);
-    }
-    // Every grid column a selected cell covers goes (the caret's alone without a selection).
+/// The grid columns Delete Columns takes from the table at `tp`, the caret in its cell (`r`, `c`):
+/// every one a selected cell covers (the caret's alone without a selection). `None` when that is
+/// all of them, so the table goes.
+pub(super) fn cols_to_delete(s: &Session, tp: &Path, r: usize, c: usize) -> Option<std::collections::BTreeSet<usize>> {
+    let t = s.doc.table(s.sel.focus.story, tp)?;
     let mut cols = std::collections::BTreeSet::new();
-    for (rr, cc) in cells {
+    for (rr, cc) in selected_cells(s) {
         let g = t.grid_col(rr, cc);
         let span = t.rows.get(rr).and_then(|x| x.cells.get(cc)).map_or(1, wordcraft_doc::Cell::span);
         cols.extend(g..g.saturating_add(span).min(t.grid.len()));
@@ -62,9 +58,14 @@ pub(super) fn del_col(s: &mut Session, _: &Value) -> CmdResult {
     if cols.is_empty() {
         cols.insert(t.grid_col(r, c));
     }
-    if cols.len() >= t.grid.len() {
-        return del_table(s, &Value::Null);
-    }
+    (cols.len() < t.grid.len()).then_some(cols)
+}
+
+pub(super) fn del_col(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let story = s.sel.focus.story;
+    let Some(t) = s.doc.table(story, &tp) else { return Err(CmdError::Failed("no table".into())) };
+    let Some(cols) = cols_to_delete(s, &tp, r, c) else { return del_table(s, &Value::Null) };
     // The cells that go with those columns, and their text: those all of whose columns go
     // (a merged cell that also spans a kept column just narrows, keeping its text).
     let mut prefixes = Vec::new();

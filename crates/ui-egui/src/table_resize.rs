@@ -8,6 +8,7 @@
 
 use egui::{Pos2, Rect, Stroke, Ui, pos2};
 use serde_json::json;
+use wordcraft_engine::cmd::table;
 use wordcraft_engine::cmd::table_resize::{self, Edge, Plan, ResizeTarget, Share};
 use wordcraft_layout::DocLayout;
 
@@ -107,6 +108,18 @@ fn target_at(app: &WordApp, layout: &DocLayout, rects: &[Rect], scale: f32, p: P
     Some((page, x, y, t))
 }
 
+/// A column's width can't be a suggestion (StarDocs card 497): while suggesting the press itself
+/// says so, and no preview follows the pointer to a place the border can't go. Rows do move.
+fn refuses(app: &mut WordApp, edge: Edge) -> bool {
+    let set = &app.session.doc.settings;
+    let suggesting = set.track_changes || set.protection.as_deref() == Some("trackedChanges");
+    let refused = suggesting && matches!(edge, Edge::Column(_) | Edge::Corner);
+    if refused {
+        app.status(table::NOT_A_SUGGESTION);
+    }
+    refused
+}
+
 /// Mouse input: a press on a border starts a drag (in the selected cells' rows only, when it's a
 /// border of theirs), moving updates it, releasing applies it with the keys held then (Ctrl: the
 /// columns right of the border share the change). `false` (nothing done) when the pointer isn't
@@ -155,6 +168,9 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, rects: &[Rect]
     }
     let Some(p) = latest else { return false };
     let Some((page, x, y, mut target)) = target_at(app, layout, rects, scale, p) else { return false };
+    if refuses(app, target.edge) {
+        return true;
+    }
     target.limit_to_selection(&app.session, y);
     app.canvas.table_resize = Some(ResizeDrag { page, from: (x, y), to: (x, y), target, ruler: false });
     true
@@ -168,6 +184,9 @@ pub(crate) fn grab(app: &mut WordApp, layout: &DocLayout, page: usize, x: f32, y
         return;
     }
     if let Some(mut target) = table_resize::resize_target(layout, &app.session.doc, page, x, y, 1.0) {
+        if refuses(app, target.edge) {
+            return;
+        }
         target.limit_to_selection(&app.session, y);
         app.canvas.table_resize = Some(ResizeDrag { page, from: (x, y), to: (x, y), target, ruler: true });
     }

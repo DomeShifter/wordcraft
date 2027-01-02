@@ -143,7 +143,9 @@ pub(super) fn context_menu(app: &mut WordApp, ui: &mut Ui) {
             None => r,
         };
         if r.clicked() {
-            let _ = app.run(id, params);
+            if let Err(e) = app.run(id, params) {
+                app.status(e);
+            }
             ui.close();
         }
     };

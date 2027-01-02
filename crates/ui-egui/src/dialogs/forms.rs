@@ -379,8 +379,9 @@ pub fn table_grid_picker(ui: &mut Ui, app: &mut WordApp) {
     }
 }
 
-/// The Table Properties dialog's fields: Table, Row, Column and Cell sections.
-pub(super) fn table_properties(ui: &mut Ui, f: &mut TableForm) {
+/// The Table Properties dialog's fields: Table, Row, Column and Cell sections. `widths`: the
+/// columns' and cells' widths may change.
+pub(super) fn table_properties(ui: &mut Ui, f: &mut TableForm, widths: bool) {
     let unit = crate::options::unit();
     fn len(v: &mut f32, lo: f32, unit: wordcraft_geom::Unit) -> egui::DragValue<'_> {
         egui::DragValue::new(v).speed(0.01).range(lo..=22.0).measure(unit).max_decimals(2)
@@ -448,14 +449,14 @@ pub(super) fn table_properties(ui: &mut Ui, f: &mut TableForm) {
     crate::rtl::Table::new("tp_col").columns(2).spacing(vec2(10.0, 6.0)).show(ui, |t| {
         t.row(|r| {
             r.cell(|ui| ui.label(tl!("Preferred width:")));
-            r.cell(|ui| ui.add(len(&mut f.column_width, 0.1, unit)));
+            r.cell(|ui| ui.add_enabled(widths, len(&mut f.column_width, 0.1, unit)));
         });
     });
     heading(ui, "Cell");
     crate::rtl::Table::new("tp_cell").columns(2).spacing(vec2(10.0, 6.0)).show(ui, |t| {
         t.row(|r| {
-            r.cell(|ui| ui.checkbox(&mut f.cell_width_on, tl!("Preferred width:")));
-            r.cell(|ui| ui.add_enabled(f.cell_width_on, len(&mut f.cell_width, 0.1, unit)));
+            r.cell(|ui| ui.add_enabled(widths, egui::Checkbox::new(&mut f.cell_width_on, tl!("Preferred width:"))));
+            r.cell(|ui| ui.add_enabled(widths && f.cell_width_on, len(&mut f.cell_width, 0.1, unit)));
         });
         t.row(|r| {
             r.cell(|ui| ui.label(tl!("Vertical alignment:")));
