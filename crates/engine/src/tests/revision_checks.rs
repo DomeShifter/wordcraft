@@ -98,22 +98,29 @@ fn tracked_table_delete_marks_the_text_deleted_and_reject_all_restores_it() {
 }
 
 #[test]
-fn tracked_row_column_and_cell_deletes_mark_their_text_deleted() {
-    for (id, gone, kept) in [
-        ("table.deleteRow", vec![(0, 0), (0, 1)], vec![(1, 0), (1, 1)]),
-        ("table.deleteColumn", vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]),
-        ("table.deleteCells", vec![(0, 0)], vec![(0, 1), (1, 0), (1, 1)]),
-    ] {
+fn tracked_row_deletes_mark_their_text_deleted() {
+    let mut s = table_session();
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    run(&mut s, "table.deleteRow", json!({}));
+    assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]], "the structure changed");
+    assert!(cells_deleted(&s, &[(0, 0), (0, 1)]), "text not marked deleted");
+    for k in [(1, 0), (1, 1)] {
+        assert!(!cells_deleted(&s, &[k]), "{k:?} marked deleted");
+    }
+    run(&mut s, "review.rejectAll", json!({}));
+    assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]]);
+    assert!(s.doc.revisions.is_empty());
+}
+
+/// Columns and cells have no mark of their own, so deleting them is refused while tracking
+/// (StarDocs card 497; `table_refused` has the other changes).
+#[test]
+fn tracked_column_and_cell_deletes_are_refused() {
+    for id in ["table.deleteColumn", "table.deleteCells"] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
-        run(&mut s, id, json!({}));
-        assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]], "{id} changed the structure");
-        assert!(cells_deleted(&s, &gone), "{id}: text not marked deleted");
-        for k in &kept {
-            assert!(!cells_deleted(&s, &[*k]), "{id}: {k:?} marked deleted");
-        }
-        run(&mut s, "review.rejectAll", json!({}));
-        assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]]);
+        assert!(s.run(id, &json!({})).is_err(), "{id}");
+        assert_eq!(cells(&s), [["A1", "B1"], ["A2", "B2"]], "{id}");
         assert!(s.doc.revisions.is_empty(), "{id}");
     }
 }

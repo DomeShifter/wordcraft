@@ -108,6 +108,70 @@ fn dragging_a_column_border_with_the_mouse_is_one_undo_step() {
     assert_eq!(cell(&mut h, 0, 0), a);
 }
 
+const REFUSED: &str = "This table change can't be a suggestion. Switch to Editing to make it.";
+
+/// StarDocs card 497: while suggesting, a press on a column border or the corner handle says at
+/// once that it can't be a suggestion, and nothing follows the pointer; a row's border still moves.
+#[test]
+fn while_suggesting_a_column_border_isnt_picked_up() {
+    let mut h = table_window();
+    h.state_mut().session.doc.settings.track_changes = true;
+    let (a, last) = (cell(&mut h, 0, 0), cell(&mut h, 1, 2));
+    let depth = h.state().session.undo_depth();
+    let (sel, doc) = (h.state().session.sel.clone(), h.state().session.doc.clone());
+    for (x, y) in [(a.right(), a.y + a.h / 2.0), (last.right() + 4.0, last.bottom() + 4.0)] {
+        h.state_mut().status_msg = None;
+        let (start, end) = (screen(&mut h, x, y), screen(&mut h, x + 30.0, y + 10.0));
+        h.event(egui::Event::PointerMoved(start));
+        steps(&mut h, 2);
+        button(&h, start, true);
+        h.step();
+        assert_eq!(h.state().status_msg.as_ref().map(|m| m.0.as_str()), Some(REFUSED), "at the press");
+        for k in 1..=3 {
+            h.event(egui::Event::PointerMoved(start + (end - start) * (k as f32 / 3.0)));
+            h.step();
+            assert!(h.state().canvas.table_resize.is_none(), "no border follows the pointer");
+        }
+        button(&h, end, false);
+        steps(&mut h, 3);
+        assert_eq!(h.state().session.undo_depth(), depth);
+        assert!(h.state().session.doc.same_content(&doc));
+        assert_eq!(h.state().session.sel, sel, "the press selects nothing");
+    }
+    h.state_mut().status_msg = None;
+    let (x, y) = (a.x + 20.0, a.bottom());
+    let (start, end) = (screen(&mut h, x, y), screen(&mut h, x, y + 25.0));
+    h.event(egui::Event::PointerMoved(start));
+    steps(&mut h, 2);
+    button(&h, start, true);
+    h.step();
+    h.event(egui::Event::PointerMoved(end));
+    h.step();
+    button(&h, end, false);
+    steps(&mut h, 3);
+    assert!(cell(&mut h, 0, 0).h > a.h + 15.0, "the row grew");
+    assert!(h.state().status_msg.is_none());
+}
+
+/// No dialog asks for numbers that are refused afterwards; the one with other settings opens.
+#[test]
+fn while_suggesting_no_dialog_opens_for_a_refused_change() {
+    let mut h = table_window();
+    for id in ["table.split", "table.sort", "table.toText"] {
+        let a = h.state_mut();
+        a.session.doc.settings.track_changes = true;
+        assert_eq!(a.run(id, json!({})), Err(REFUSED.to_string()), "{id}");
+        assert!(a.dialog.is_none(), "{id}");
+        a.session.doc.settings.track_changes = false;
+        a.run(id, json!({})).unwrap();
+        assert!(a.dialog.take().is_some(), "{id} while editing");
+    }
+    let a = h.state_mut();
+    a.session.doc.settings.track_changes = true;
+    a.run("table.properties", json!({})).unwrap();
+    assert!(a.dialog.is_some());
+}
+
 /// #1738: releasing a column-border drag leaves the view where it is, not scrolled back to
 /// the caret; typing afterwards still follows the caret.
 #[test]
