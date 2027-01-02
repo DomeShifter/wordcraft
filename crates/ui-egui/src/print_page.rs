@@ -206,7 +206,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                     app.ui.print.copies = app.printing.settings.copies;
                 } else if hook {
                     ui.label(tl!("Send the document straight to the system print dialog, or save a copy in another format below."));
-                } else {
+                } else if !app.host_look.print_only_pdf {
                     ui.label(tl!("Save a copy in another format. Printing goes through a PDF you can print from any viewer."));
                 }
                 if ui
@@ -298,13 +298,15 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                         ui.add(egui::Label::new(egui::RichText::new(e.to_string()).color(t.red)).selectable(true));
                     }
                 }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-                if hook {
-                    ui.label(tl!("Or save a copy in another format:"));
+                if !app.host_look.print_only_pdf {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    if hook {
+                        ui.label(tl!("Or save a copy in another format:"));
+                    }
+                    export_formats(app, ui);
                 }
-                export_formats(app, ui);
             });
         }
     };

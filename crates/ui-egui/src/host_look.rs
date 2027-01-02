@@ -17,6 +17,9 @@ pub struct HostLook {
     /// AutoCorrect's dialog shows the list of replacements only, without tabs, switches and
     /// exceptions: the host has its own switches (StarDocs 0083).
     pub autocorrect_list: bool,
+    /// The Print page offers its pages as a PDF and no other format: for a page whose visitor only
+    /// looks at somebody else's document (StarDocs).
+    pub print_only_pdf: bool,
 }
 
 /// A dialog's frame, title, text sizes and buttons.
