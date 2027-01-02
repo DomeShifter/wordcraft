@@ -1,10 +1,13 @@
 //! Undo, clipboard, find & replace, Go To, Format Painter.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 use wordcraft_doc::edit::Fragment;
-use wordcraft_doc::{Path, Pos, StoryRef};
+use wordcraft_doc::{Block, Path, Pos, StoryRef};
 
 use super::{delete_selection, find_pattern, pos_json, sel_result};
+use crate::output::without_suggestions;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 /// Undo several steps at once: the Undo button's list (#701). `count` is validated here and
@@ -183,8 +186,23 @@ fn copy(s: &mut Session, _: &Value) -> CmdResult {
     copy_with(s, whole.as_ref())
 }
 
+/// What a copy of words that are only suggested says to who may only read or comment.
+pub const ONLY_SUGGESTED: &str = "Nothing was copied: these words are only a suggestion so far.";
+
 /// Copy, `whole` being the table the selection covers whole, if it does.
 fn copy_with(s: &mut Session, whole: Option<&Path>) -> CmdResult {
+    let Some(mut f) = selected(s, whole) else { return Ok(json!({"text": ""})) };
+    if only_reads(s) && !s.doc.revisions.is_empty() {
+        f = selected_before(s, whole)?.ok_or_else(|| CmdError::Failed(ONLY_SUGGESTED.into()))?;
+    }
+    s.clipboard_text = f.clipboard_text();
+    s.clip_history.push(&f, &s.clipboard_text);
+    s.clipboard = Some(f);
+    Ok(copy_result(s))
+}
+
+/// The selection as a fragment; `None` for a caret alone.
+fn selected(s: &Session, whole: Option<&Path>) -> Option<Fragment> {
     let (a, b) = s.sel.ordered();
     // Whole table cells selected copy as a table, even empty ones (their selection has no
     // length): the whole table, or a table of just the selected rows or cells (#1744).
@@ -193,15 +211,35 @@ fn copy_with(s: &mut Session, whole: Option<&Path>) -> CmdResult {
         (None, Some(r)) => s.doc.copy_table_cells(r.story, &r.table, r.rows, r.cols),
         (None, None) => None,
     };
-    let f = match table {
-        Some(f) => f,
-        None if a == b => return Ok(json!({"text": ""})),
-        None => s.doc.copy_range(&a, &b),
+    table.or_else(|| (a != b).then(|| s.doc.copy_range(&a, &b)))
+}
+
+/// StarDocs card 497: who may only read or comment sees the open suggestions as marks. (Viewing
+/// without marks is somebody's own choice, who may change the document.)
+fn only_reads(s: &Session) -> bool {
+    s.view.commenting || (s.view.viewing && s.view.show_markup)
+}
+
+/// [`selected`] in the text as it was before the open suggestions, as a PDF has it; `None` when
+/// all of it is only suggested.
+fn selected_before(s: &Session, whole: Option<&Path>) -> Result<Option<Fragment>, CmdError> {
+    let (a, _) = s.sel.ordered();
+    let table = match (whole, s.cell_range()) {
+        (Some(tp), _) => s.doc.table(a.story, tp).cloned(),
+        (None, Some(r)) => s.doc.table(r.story, &r.table).map(|t| t.slice(r.rows, r.cols)),
+        (None, None) => None,
     };
-    s.clipboard_text = f.clipboard_text();
-    s.clip_history.push(&f, &s.clipboard_text);
-    s.clipboard = Some(f);
-    Ok(copy_result(s))
+    let Some(table) = table else {
+        let before = s.for_output(false)?;
+        let (a, b) = before.sel.ordered();
+        return Ok((a != b).then(|| before.doc.copy_range(&a, &b)));
+    };
+    // The selected cells alone, so that no row that goes moves the others.
+    let mut doc = s.doc.clone();
+    doc.body = std::iter::once(Arc::new(Block::Table(table))).collect();
+    let doc = without_suggestions(&doc)?.unwrap_or(doc);
+    let top = Path::top(0);
+    Ok(doc.table(StoryRef::Body, &top).and_then(|_| doc.copy_block(StoryRef::Body, &top)))
 }
 
 /// What Copy and Cut return: the clipboard's text, and the copy as HTML (equations as MathML,
