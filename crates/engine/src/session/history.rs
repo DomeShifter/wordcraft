@@ -187,6 +187,7 @@ impl Session {
             c.add_exceptions(&mut self.prefs.autocorrect);
         }
         let Some(u) = straight.or_else(|| self.history.pop().map(Arc::unwrap_or_clone)) else { return false };
+        let suggesting = self.doc.settings.track_changes;
         let cur = Undo {
             label: u.label.clone(),
             doc: std::mem::replace(&mut self.doc, u.doc),
@@ -194,6 +195,7 @@ impl Session {
             pending: std::mem::replace(&mut self.pending, u.pending),
             column: std::mem::replace(&mut self.column, u.column),
         };
+        self.keep_suggesting(suggesting);
         self.redo.push(Arc::new(cur));
         // Undo swaps the whole body back: a composition belongs to the text it showed.
         self.note_body_replaced();
@@ -237,6 +239,7 @@ impl Session {
     pub fn redo(&mut self) -> bool {
         self.typing_open = false;
         let Some(u) = self.redo.pop().map(Arc::unwrap_or_clone) else { return false };
+        let suggesting = self.doc.settings.track_changes;
         let cur = Undo {
             label: u.label.clone(),
             doc: std::mem::replace(&mut self.doc, u.doc),
@@ -244,11 +247,21 @@ impl Session {
             pending: std::mem::replace(&mut self.pending, u.pending),
             column: std::mem::replace(&mut self.column, u.column),
         };
+        self.keep_suggesting(suggesting);
         self.history.push(Arc::new(cur));
         self.note_body_replaced();
         self.refresh_math_session();
         self.touch();
         true
+    }
+
+    /// A step put a whole document back, its settings too. Editing or Suggesting is the person's own
+    /// choice of the moment and no edit (StarDocs card 497), so it stays as it was before the step:
+    /// otherwise Undo would turn Suggesting off without a word. A document that only allows
+    /// suggestions stays in Suggesting.
+    fn keep_suggesting(&mut self, was: bool) {
+        let set = &mut self.doc.settings;
+        set.track_changes = was || set.protection.as_deref() == Some("trackedChanges");
     }
 
     /// An equation's editing session cannot ride across Undo/Redo: the equation tree, or the

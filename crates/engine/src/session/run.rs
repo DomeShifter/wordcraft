@@ -347,7 +347,10 @@ impl Session {
             // stack alone. What it left behind is compared with what it started from,
             // after the reroute: a reroute that moved a connector is an edit of its own.
             no_op = !changed && !rerouted && unchanged(self);
-            if no_op {
+            // Editing or Suggesting is saved with the document but is no edit (StarDocs card 497):
+            // no undo step either. Typing after it is a step of its own.
+            let switched = id == "review.trackChanges" && !no_op;
+            if no_op || switched {
                 // The step the dispatch pushed is not an edit: put the stacks back as
                 // they were, so the redo stack survives and no step is evicted. The
                 // group it belonged to is left without a step of its own, so the next
@@ -355,9 +358,14 @@ impl Session {
                 if let Some((_, _, history, redo, typing_open, evicted, _)) = before_doc {
                     self.history = history.clone();
                     self.redo = redo.clone();
-                    self.typing_open = *typing_open;
+                    self.typing_open = *typing_open && !switched;
                     self.undo_evicted = *evicted;
                 }
+                if pushed {
+                    self.join_anchor = false;
+                }
+            }
+            if no_op {
                 if let Some(dirty) = dirty_before {
                     self.dirty = dirty;
                 }
@@ -365,9 +373,6 @@ impl Session {
                     let touched = self.rev;
                     self.restore_rev(rev);
                     crate::cmd::draw::rekey_lasso(self, touched, rev);
-                }
-                if pushed {
-                    self.join_anchor = false;
                 }
             }
         }
