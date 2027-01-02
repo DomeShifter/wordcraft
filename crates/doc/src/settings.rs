@@ -68,10 +68,24 @@ pub struct CoreProps {
     pub revision: u32,
 }
 
+/// What an open file said about recording changes when it was opened ([`Settings::file_tracking`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileTracking {
+    /// Its own switch.
+    pub on: bool,
+    /// It only allowed suggestions (protected as `trackedChanges`).
+    pub only_suggestions: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub track_changes: bool,
+    /// Set by a program in which recording changes is the person's own choice and not the file's
+    /// (StarDocs card 497): `track_changes` is then only how this person works now, and a saved
+    /// file says what it said before ([`Settings::saved_track_changes`]).
+    #[serde(skip)]
+    pub file_tracking: Option<FileTracking>,
     /// Record a tracked cut and paste of a sentence or paragraph as a move (Track moves); off
     /// when the file has `w:doNotTrackMoves` (ECMA-376 §17.15.1.29), and then it is an
     /// ordinary deletion and insertion.
@@ -288,10 +302,29 @@ pub const THEME_COLORS: [Rgb; 12] = [
     Rgb(0x96, 0x60, 0x7D),
 ];
 
+impl Settings {
+    /// The document only allows suggestions (protected as `trackedChanges`).
+    pub fn only_suggestions(&self) -> bool {
+        self.protection.as_deref() == Some("trackedChanges")
+    }
+
+    /// From now on `track_changes` is the person's own choice: what the file said is kept as it is now.
+    pub fn keep_file_tracking(&mut self) -> FileTracking {
+        let now = FileTracking { on: self.track_changes, only_suggestions: self.only_suggestions() };
+        *self.file_tracking.get_or_insert(now)
+    }
+
+    /// Whether a saved file says that changes are recorded. Every writer asks here.
+    pub fn saved_track_changes(&self) -> bool {
+        self.track_changes
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             track_changes: false,
+            file_tracking: None,
             track_moves: true,
             default_tab: 36.0,
             even_odd_headers: false,

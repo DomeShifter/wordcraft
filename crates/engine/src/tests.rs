@@ -18,6 +18,7 @@ mod find_apostrophes;
 mod font_sizes;
 mod fonts;
 mod ime_noop;
+mod kept_switch;
 mod mode_undo;
 mod output;
 mod para_set;

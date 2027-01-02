@@ -1118,10 +1118,10 @@ fn export_as(doc: &Document, mime: &str) -> Result<Vec<u8>, String> {
         }
     }
     w.close_ins(&mut body);
-    let tracked = if w.regions.is_empty() && !doc.settings.track_changes {
+    let tracked = if w.regions.is_empty() && !doc.settings.saved_track_changes() {
         String::new()
     } else {
-        format!("<text:tracked-changes text:track-changes=\"{}\">{}</text:tracked-changes>\n", doc.settings.track_changes, w.regions.concat())
+        format!("<text:tracked-changes text:track-changes=\"{}\">{}</text:tracked-changes>\n", doc.settings.saved_track_changes(), w.regions.concat())
     };
     // The sequences fields count (§7.4.11), declared after any tracked changes.
     // The variables, declared (§7.4.2).

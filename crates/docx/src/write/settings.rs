@@ -56,7 +56,7 @@ pub(super) fn settings_xml(doc: &Document, footnotes: bool, endnotes: bool, temp
     if s.link_styles {
         w.empty("w:linkStyles", &[]);
     }
-    if s.track_changes {
+    if s.saved_track_changes() {
         w.empty("w:trackRevisions", &[]);
     }
     if !s.track_moves {
